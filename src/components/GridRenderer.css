@@ -1785,6 +1785,62 @@
 .line-vfx--tone-necro { --vfx-tone-primary: var(--path-necro-primary); --vfx-tone-glow: var(--path-necro-glow); --vfx-tone-deep: var(--path-necro-deep); }
 .line-vfx--tone-ember { --vfx-tone-primary: var(--path-ember-primary); --vfx-tone-glow: var(--path-ember-glow); --vfx-tone-deep: var(--path-ember-deep); }
 
+.line-vfx--soul-wisp,
+.line-vfx--soul-wisp-strand {
+  fill: none;
+  stroke: var(--vfx-tone-glow);
+  stroke-width: 4px;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px var(--vfx-tone-primary));
+  animation: soulWisp var(--line-vfx-duration) ease-out var(--line-vfx-delay) forwards;
+}
+.line-vfx--soul-wisp-strand { stroke-width: 1.5px; }
+@keyframes soulWisp {
+  0% { opacity: 0; stroke-dashoffset: 1; }
+  20% { opacity: 0.7; }
+  70% { opacity: 0.7; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dashoffset: 0; }
+}
+:root.reduce-motion .line-vfx--soul-wisp,
+:root.reduce-motion .line-vfx--soul-wisp-strand {
+  stroke-dashoffset: 0;
+  animation-name: spellCastReducedMotion;
+}
+
+.tile--grave-curse {
+  --grave-curse-pulse-duration: 2.4s;
+  animation: graveCursePulse var(--grave-curse-pulse-duration) ease-in-out infinite;
+}
+@keyframes graveCursePulse {
+  0%, 100% { box-shadow: inset 0 0 8px color-mix(in srgb, var(--path-necro-deep) 20%, transparent); }
+  50% { box-shadow: inset 0 0 14px color-mix(in srgb, var(--path-necro-primary) 40%, transparent); }
+}
+:root.reduce-motion .tile--grave-curse {
+  animation: none;
+  box-shadow: inset 0 0 10px color-mix(in srgb, var(--path-necro-primary) 30%, transparent);
+}
+.anim-rise .unit-main-emoji,
+.anim-rise .unit-main-img,
+.anim-rise .missing-sprite {
+  animation: unitRise var(--unit-rise-duration) ease-out both;
+}
+@keyframes unitRise {
+  from { clip-path: inset(100% 0 0 0); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+:root.reduce-motion .anim-rise .unit-main-emoji,
+:root.reduce-motion .anim-rise .unit-main-img,
+:root.reduce-motion .anim-rise .missing-sprite {
+  animation-name: unitRiseReduced;
+}
+@keyframes unitRiseReduced {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @keyframes spellCastLayer {
   0%   { opacity: 0;    stroke-width: 3; }
   15%  { opacity: 1;    stroke-width: var(--concentrated-line-width, 7px); }

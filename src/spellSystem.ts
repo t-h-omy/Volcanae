@@ -327,6 +327,14 @@ export function getTransposeTerrainBlockedTargets(
     .map((unit) => ({ ...unit.position }));
 }
 
+export function getGraveMarkCandidates(state: GameState | Draft<GameState>, center: Position): Unit[] {
+  return Object.values(state.units).filter((unit) =>
+    unit.faction === Faction.ENEMY
+    && !unit.tags.includes(UnitTag.GRAVE_MARKED)
+    && !!state.grid[unit.position.y]?.[unit.position.x]?.isRevealed
+    && isTileWithinEdgeCircleRange(center.x, center.y, unit.position.x, unit.position.y, MAGE.GRAVE_MARK_RADIUS));
+}
+
 /** Returns the legal target tiles for a spell. Keep this rule set aligned with explainInvalidSpellTarget. */
 export function getValidSpellTargets(
   state: GameState | Draft<GameState>,
@@ -509,12 +517,14 @@ export function getValidSpellTargets(
     }
 
     case 'GRAVE_MARK': {
-      return Object.values(state.units)
-        .filter((unit) =>
-          unit.faction === Faction.ENEMY
-          && !unit.tags.includes(UnitTag.GRAVE_MARKED)
-          && isTileInSpellRange(state, mage, unit.position, range))
-        .map((unit) => ({ ...unit.position }));
+      const targets: Position[] = [];
+      for (const row of state.grid) {
+        for (const tile of row) {
+          if (tile.isRevealed && isTileInSpellRange(state, mage, tile.position, range)
+            && getGraveMarkCandidates(state, tile.position).length > 0) targets.push({ ...tile.position });
+        }
+      }
+      return targets;
     }
 
     case 'DEATHS_DOOR': {
@@ -699,13 +709,13 @@ export function explainInvalidSpellTarget(
     }
 
     case 'GRAVE_MARK': {
-      if (!tile.unitId) return null;
-      const target = state.units[tile.unitId];
-      if (!target || target.faction !== Faction.ENEMY) return null;
-      if (!isTileInSpellRange(state, mage, target.position, range)) return null;
-      return target.tags.includes(UnitTag.GRAVE_MARKED)
-        ? SPELL_TARGET_REASONS.GRAVE_MARK_ALREADY_MARKED
-        : null;
+      if (!tile.isRevealed || !isTileInSpellRange(state, mage, pos, range)
+        || getGraveMarkCandidates(state, pos).length > 0) return null;
+      return Object.values(state.units).some((unit) =>
+        unit.faction === Faction.ENEMY && unit.tags.includes(UnitTag.GRAVE_MARKED)
+        && !!state.grid[unit.position.y]?.[unit.position.x]?.isRevealed
+        && isTileWithinEdgeCircleRange(pos.x, pos.y, unit.position.x, unit.position.y, MAGE.GRAVE_MARK_RADIUS))
+        ? SPELL_TARGET_REASONS.GRAVE_MARK_ALREADY_MARKED : null;
     }
 
     case 'DEATHS_DOOR': {
@@ -2029,10 +2039,12 @@ export function castSpell(
       break;
     }
     case 'GRAVE_MARK': {
-      const targetId = state.grid[targetPosition.y]?.[targetPosition.x]?.unitId;
-      const target = targetId ? state.units[targetId] : undefined;
-      if (!target || target.faction !== Faction.ENEMY || target.tags.includes(UnitTag.GRAVE_MARKED)) return false;
-      target.tags.push(UnitTag.GRAVE_MARKED);
+      const targets = getGraveMarkCandidates(state, targetPosition);
+      if (targets.length === 0) return false;
+      for (const target of targets) {
+        target.tags.push(UnitTag.GRAVE_MARKED);
+        target.graveMarkedByUnitId = mage.id;
+      }
       success = true;
       break;
     }

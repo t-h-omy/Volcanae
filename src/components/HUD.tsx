@@ -86,7 +86,7 @@ import {
   type GameState,
 } from '../types';
 import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, getNorthermostPlayerY, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
-import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isTagConditionActive } from '../combatSystem';
+import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isTagConditionActive } from '../combatSystem';
 import { isSpecialistEffectActive } from '../specialistSystem';
 import { RENDER } from '../../config/render';
 import { useZoneClearedStore } from '../zoneClearedStore';
@@ -2038,6 +2038,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   // ── Contextual runtime bonuses (not baked into unit.stats) ───────────────
   const phalanxAttack = getPhalanxAttackBonus(gameState, unit);
   const phalanxDefense = getPhalanxDefenseBonus(gameState, unit);
+  const graveCurse = getGravestoneDefensePenalty(gameState, unit);
 
   const contextualDef = useMemo(() => {
     let def = 0;
@@ -2116,12 +2117,13 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
     // Runtime penalty (matches combat's applyReloadPenalty); surfaced so it shows in red.
     const reloadPenalty = getReloadDefensePenalty(
       unit,
-      unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty,
+      Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
     );
     if (reloadPenalty > 0) addC('defense', -reloadPenalty);
     if (attackDisplayMods.appliedAttackBonus !== 0) addA('attack', attackDisplayMods.appliedAttackBonus);
     if (attackDisplayMods.contextualAttackBonus !== 0) addC('attack', attackDisplayMods.contextualAttackBonus);
     if (phalanxDefense !== 0) addC('defense', phalanxDefense);
+    if (graveCurse !== 0) addC('defense', -graveCurse);
     if (contextualDef !== 0) addC('defense', contextualDef);
     if (contextualMov.total !== 0) addC('moveRange', contextualMov.total);
     if (contextualRange !== 0) addC('attackRange', contextualRange);
@@ -2133,7 +2135,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
       netMap[k] = (appliedMap[k] ?? 0) + (contextualMap[k] ?? 0);
     }
     return { applied: appliedMap, net: netMap, hasAny: hasAnyMap };
-  }, [unit, gameState, attackDisplayMods, phalanxDefense, contextualDef, contextualMov, contextualRange]);
+  }, [unit, gameState, attackDisplayMods, phalanxDefense, graveCurse, contextualDef, contextualMov, contextualRange]);
 
   const showNetMod = (statKey: string) => {
     if (!hasAny[statKey]) return null;
@@ -2154,6 +2156,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
       .map((effect) => ({ ...effect, source: t(effect.source) })),
   );
   if (phalanxDefense > 0) mods.push({ stat: statAbbr('defense'), value: phalanxDefense, kind: 'active', source: t('hud.statSource.phalanxDefense') });
+  if (graveCurse > 0) mods.push({ stat: statAbbr('defense'), value: -graveCurse, kind: 'active', source: t('hud.statSource.gravestoneCurse') });
   if (contextualDef > 0) mods.push({ stat: statAbbr('defense'), value: contextualDef, kind: 'active', source: t('hud.statSource.holdGround') });
   if (unit.tags.includes(UnitTag.SKIRMISHER)) mods.push({ stat: statAbbr('moveRange'), value: ABILITIES.SKIRMISHER_MOVE_BONUS, kind: 'active', source: t('hud.statSource.skirmisher') });
   if (unit.tags.includes(UnitTag.OUTRIDER)) mods.push({ stat: statAbbr('moveRange'), value: ABILITIES.OUTRIDER_MOVE_BONUS, kind: 'active', source: t('hud.statSource.outrider') });
@@ -2177,7 +2180,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   if (unit.distractionDefPenalty > 0) mods.push({ stat: statAbbr('defense'), value: -unit.distractionDefPenalty, kind: 'applied', source: t('hud.statSource.distractionArrows') });
   const reloadPenalty = getReloadDefensePenalty(
     unit,
-    unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty,
+    Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
   );
   if (reloadPenalty > 0) mods.push({ stat: statAbbr('defense'), value: -reloadPenalty, kind: 'active', source: t('hud.statSource.reload', { penalty: ABILITIES.RELOAD_DEF_PENALTY_PCT }) });
 
@@ -2526,6 +2529,7 @@ function SelectedUnitPanel({
   // Compute PHALANX formation bonuses (works for both factions)
   const phalanxAttack = useMemo(() => getPhalanxAttackBonus(gameState, unit), [gameState, unit]);
   const phalanxDefense = useMemo(() => getPhalanxDefenseBonus(gameState, unit), [gameState, unit]);
+  const graveCurse = getGravestoneDefensePenalty(gameState, unit);
   const { rageBonus, rageAdjacentCount } = useMemo(() => getRageAttackContext(gameState, unit), [gameState, unit]);
   const batteryBonus = useMemo(() => getBatteryAttackBonus(gameState, unit), [gameState, unit]);
   const attackDisplayMods = useMemo(() => getAttackDisplayModifiers(unit, {
@@ -2578,12 +2582,13 @@ function SelectedUnitPanel({
     if (attackDisplayMods.appliedAttackBonus !== 0) addApplied('attack', attackDisplayMods.appliedAttackBonus);
     if (attackDisplayMods.contextualAttackBonus !== 0) addContextual('attack', attackDisplayMods.contextualAttackBonus);
     if (phalanxDefense !== 0) addContextual('defense', phalanxDefense);
+    if (graveCurse !== 0) addContextual('defense', -graveCurse);
     if (statBonuses.def !== 0) addContextual('defense', statBonuses.def);
     if (statBonuses.mov !== 0) addContextual('moveRange', statBonuses.mov);
     if (statBonuses.rng !== 0) addContextual('attackRange', statBonuses.rng);
     const reloadPenalty = getReloadDefensePenalty(
       unit,
-      unit.stats.defense + phalanxDefense + statBonuses.def - unit.distractionDefPenalty,
+      Math.max(0, unit.stats.defense + phalanxDefense + statBonuses.def - unit.distractionDefPenalty - graveCurse),
     );
     if (reloadPenalty > 0) addContextual('defense', -reloadPenalty);
 
@@ -2595,7 +2600,7 @@ function SelectedUnitPanel({
     }
 
     return { applied, net, hasAny };
-  }, [unit, gameState, attackDisplayMods, phalanxDefense, statBonuses]);
+  }, [unit, gameState, attackDisplayMods, phalanxDefense, graveCurse, statBonuses]);
 
   // Renders one green/red/neutral badge for the net modifier of a stat key.
   // Returns null when there are no modifiers at all for that stat.

@@ -6,6 +6,8 @@ import { MagicPath, SpellId, UnitType } from '../src/types';
 
 
 export const MAGE = {
+  /** Edge-circle radius around the target tile marked by Grave Mark. */
+  GRAVE_MARK_RADIUS: 1,
   /** Maximum HP multiplier applied by Blood Frenzy. */
   BLOOD_FRENZY_MAX_HP_MULTIPLIER: 0.5,
   /** Structural tile adjacency used by Grave Trap's blast radius. */
@@ -167,6 +169,7 @@ export const SPELL_DEFINITIONS: Record<SpellId, SpellDefinition> = {
     id: SpellId.GRAVE_MARK,
     emoji: '🪦',
     casters: [UnitType.NECROMANCER],
+    textParams: { radius: MAGE.GRAVE_MARK_RADIUS },
   },
   [SpellId.DEATHS_DOOR]: {
     id: SpellId.DEATHS_DOOR,

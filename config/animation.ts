@@ -5,6 +5,11 @@
  */
 
 export const ANIMATION = {
+  SOUL_WISP_LINE_MS: 900,
+  SOUL_WISP_STAGGER_MS: 90,
+  SOUL_WISP_SWAY_PATTERN: [0, 0.18, -0.12, 0.2, -0.08, 0],
+  SOUL_WISP_STRAND_OFFSETS: [-0.07, 0.06],
+  UNIT_RISE_MS: 700,
   /** Ambient Berserk pulse cycle. */
   BERSERK_PULSE_CYCLE_MS: 2800,
   /** Blood Rush transfer line duration. */

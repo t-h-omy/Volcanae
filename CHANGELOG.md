@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.134.19 - Restless graves
+
+Grave Mark now marks an area, Ghoul kills leave Gravestones, and enemies standing on Gravestones lose defense. New wisps and rising animations bring these Necromancer effects to the battlefield.
+
 ### v0.134.18 - Numb skeletons
 
 Skeletons can act immediately and take no counter-damage when attacking. Gravestone descriptions now reflect Necromancer spells and existing saves are updated for the new skeleton tags.

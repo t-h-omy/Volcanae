@@ -50,6 +50,7 @@ import {
 } from '../types';
 import { isTileWithinEdgeCircleRange } from '../rangeUtils';
 import { createResonanceLightningPaths, getResonanceOverviewZoom } from '../resonanceVfx';
+import { createSoulWispPaths } from '../soulWispVfx';
 import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
 import { attachCameraContainer, setCameraTarget } from '../cameraRig';
 import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
@@ -57,7 +58,7 @@ import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlo
 import { explainBlockedMagePortalEntry } from '../portalSystem';
 import { getMagePath, isMageUnit } from '../unitTraits';
 import { resolveUnitBackgroundEffect, useProtectiveLayerFx } from '../unitPresentation';
-import { isBerserkActive } from '../combatSystem';
+import { getGravestoneDefensePenalty, isBerserkActive } from '../combatSystem';
 import './GridRenderer.css';
 
 // ============================================================================
@@ -1363,6 +1364,9 @@ function TileCellInner({
   const isResonating =
     (building?.type === BuildingType.CRYSTAL_CHAMBER || building?.type === BuildingType.CRYSTAL_CAVE) &&
     (building?.resonanceTurnsRemaining ?? 0) > 0;
+  const isGraveCurseActive = useGameStore((state) =>
+    !!tile.isRevealed && !!unit && getGravestoneDefensePenalty(state, unit) > 0,
+  );
   const isCrystalActivating = useCombatAnimationStore((s) => {
     const animation = building ? s.buildingAnimations.get(building.id) : undefined;
     return animation === 'CRYSTAL_ACTIVATE' || animation === 'CRYSTAL_RECHARGE' ||
@@ -1411,6 +1415,7 @@ function TileCellInner({
         'grid-tile',
         isSelected && 'tile-selected',
         isResonating && 'tile--resonating',
+        isGraveCurseActive && 'tile--grave-curse',
         isCrystalActivating && 'tile--crystal-activating',
         isCrystalRecharging && 'tile--crystal-recharging',
         isGravestoneRising && 'tile--gravestone-rise',
@@ -1801,6 +1806,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
     HIT: 'anim-hit',
     DYING: 'anim-dying',
     LEVEL_UP: 'anim-levelup',
+    RISE: 'anim-rise',
     XP_GAIN: 'anim-xpgain',
     CRYSTAL_ACTIVATE: 'unit--crystal-activating',
     TRANSFORM_TO_DEMON: 'unit--transforming',
@@ -1906,6 +1912,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
           '--die-flash-duration': `${ANIMATION.DIE_FLASH_DURATION_MS}ms`,
           '--die-fade-duration': `${ANIMATION.DIE_FADE_DURATION_MS}ms`,
           '--levelup-anim-duration': `${ANIMATION.LEVEL_UP_ANIM_DURATION_MS}ms`,
+          ...(anim?.type === 'RISE' && { '--unit-rise-duration': `${ANIMATION.UNIT_RISE_MS}ms` }),
           '--levelup-scale-peak': ANIMATION.LEVEL_UP_SCALE_PEAK,
           '--levelup-scale-mid1': ANIMATION.LEVEL_UP_SCALE_MID1,
           '--levelup-scale-mid2': ANIMATION.LEVEL_UP_SCALE_MID2,
@@ -2979,6 +2986,17 @@ function LineVfxLayer({ tileSize }: { tileSize: number }) {
             ? { '--concentrated-line-width': `${ANIMATION.CONCENTRATION_CAST_LINE_WIDTH}px` }
             : {}),
         } as React.CSSProperties;
+        if (vfx.variant === 'SOUL_WISP') {
+          const { mainPath, strandPaths } = createSoulWispPaths(vfx.fromPx, vfx.toPx, tileSize);
+          return (
+            <g key={vfx.id} style={style}>
+              <path className={`line-vfx line-vfx--soul-wisp${toneClass}`} d={mainPath} pathLength={1} onAnimationEnd={() => removeLineVfx(vfx.id)} />
+              {strandPaths.map((path, index) => (
+                <path key={index} className={`line-vfx line-vfx--soul-wisp-strand${toneClass}`} d={path} pathLength={1} />
+              ))}
+            </g>
+          );
+        }
         if (vfx.variant === 'RESONANCE_WAVE') {
           const { mainPath, branchPaths } = createResonanceLightningPaths(
             vfx.fromPx,

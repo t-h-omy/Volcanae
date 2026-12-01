@@ -29,7 +29,7 @@ import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
 import { cannotBeHealed } from './unitTraits';
-import { applyGhoulKillHeal } from './ghoulSystem';
+import { applyGhoulKillHeal, isPlayerGhoul } from './ghoulSystem';
 
 // Counter for generating unique gravestone building IDs within this module
 let combatSystemIdCounter = 0;
@@ -86,8 +86,9 @@ function isValidGravestoneTile(tile: Tile): boolean {
  */
 export function shouldLeaveGravestone(
   unit: Pick<Unit, 'faction' | 'tags'>,
-  options: { defaultOn: boolean },
+  options: { defaultOn: boolean; killedByPlayerGhoul?: boolean },
 ): boolean {
+  if (options.killedByPlayerGhoul) return !unit.tags.includes(UnitTag.NO_GRAVESTONE);
   if (unit.tags.includes(UnitTag.GRAVE_MARKED)) return true;
   if (unit.faction !== Faction.PLAYER) return false;
   if (cannotBeHealed(unit)) return false;
@@ -149,13 +150,22 @@ export function tryLeaveGravestone(
   state: Draft<GameState>,
   deceased: Pick<Unit, 'faction' | 'tags' | 'type'>,
   position: { x: number; y: number },
+  options?: { killedByPlayerGhoul?: boolean },
 ): string | null {
-  if (!shouldLeaveGravestone(deceased, { defaultOn: false })) return null;
+  if (!shouldLeaveGravestone(deceased, { defaultOn: false, ...options })) return null;
   return createGravestoneAt(
     state,
     position,
     deceased.faction === Faction.PLAYER ? deceased.type : null,
   );
+}
+
+export function getGravestoneDefensePenalty(state: GameState | Draft<GameState>, unit: Unit): number {
+  if (unit.faction === Faction.PLAYER) return 0;
+  const buildingId = state.grid[unit.position.y]?.[unit.position.x]?.buildingId;
+  const building = buildingId ? state.buildings[buildingId] : undefined;
+  return building?.type === BuildingType.GRAVESTONE && building.faction === Faction.PLAYER
+    ? ABILITIES.GRAVESTONE_CURSE_DEFENSE_PENALTY : 0;
 }
 
 /**
@@ -686,6 +696,7 @@ export function calculateCrystalLightningDamage(
   };
   const defenderCombatant = unitToCombatant(defender);
   defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
+  defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
   defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense);
 
   const damage = calculateCombatFromStats(attacker, defenderCombatant).defenderHpLost;
@@ -1093,6 +1104,7 @@ function resolveAttackInner(
   // PHALANX: attacker gains attack bonus, defender gains defense bonus
   attackerCombatant.attack += getPhalanxAttackBonus(state, attacker);
   defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
+  defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
 
   // RAGE: attacker gains +ATK per adjacent enemy unit, capped at ABILITIES.RAGE_MAX_ADJACENT_COUNT.
   // Suppressed on CORRUPTED tile.
@@ -1108,7 +1120,7 @@ function resolveAttackInner(
   // Suppressed on CORRUPTED tile.
   if (attacker.tags.includes(UnitTag.PUNCTURE) && !isUnitTagSuppressed(state, attacker, UnitTag.PUNCTURE)) {
     const bonusPresent = defenderCombatant.defense > defender.stats.defense;
-    defenderCombatant.defense = defender.stats.defense;
+    defenderCombatant.defense = Math.max(0, defender.stats.defense - getGravestoneDefensePenalty(state, defender));
     if (bonusPresent) {
       outEvents?.push({
         type: 'DEFENSE_BONUS_IGNORED',
@@ -1280,7 +1292,7 @@ function resolveAttackInner(
       else if (defenderFaction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
       // When a player unit with the right conditions dies from a counter-attack,
       // leave a Gravestone on their tile.
-      tryLeaveGravestone(state, { faction: attackerFaction, tags: attackerTags, type: attackerType }, attackerPos);
+      tryLeaveGravestone(state, { faction: attackerFaction, tags: attackerTags, type: attackerType }, attackerPos, { killedByPlayerGhoul: isPlayerGhoul(state, defenderId) });
     }
     creditedKillIds.add(defenderId);
     primaryDeathEffects.push(attacker);
@@ -1348,7 +1360,7 @@ function resolveAttackInner(
     // Summoned and NO_GRAVESTONE units never leave gravestones.
     // BRANDMARKED units are handled separately above (deferred via pendingBrandmarkTransforms).
     if (!defenderTags.includes(UnitTag.BRANDMARKED)) {
-      tryLeaveGravestone(state, { faction: defenderFaction, tags: defenderTags, type: defenderType }, defenderPosition);
+      tryLeaveGravestone(state, { faction: defenderFaction, tags: defenderTags, type: defenderType }, defenderPosition, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
       cleanupPortals(state);
     }
 
@@ -1567,7 +1579,7 @@ function resolveAttackInner(
           splashTile.unitId = null;
           recordKhyronKill(state, attackerId, splashTarget.faction, splashTarget.tags, splashTarget.stats.attackRange);
           delete state.units[splashTargetId];
-          tryLeaveGravestone(state, splashTarget, { x: nx, y: ny });
+          tryLeaveGravestone(state, splashTarget, { x: nx, y: ny }, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
           grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
           state.gameStats.unitsKilled += 1;
           outEvents?.push({
@@ -1639,7 +1651,7 @@ function resolveAttackInner(
               delete state.units[cleaveTargetId];
               if (cleaveTarget.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
               else if (attacker.faction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
-              tryLeaveGravestone(state, cleaveTarget, { x: cx, y: cy });
+              tryLeaveGravestone(state, cleaveTarget, { x: cx, y: cy }, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
               cleanupPortals(state);
             }
             creditedKillIds.add(attackerId);
@@ -1718,7 +1730,7 @@ function resolveAttackInner(
                   delete state.units[rearUnitId];
                   if (rearUnit.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
                   else if (attacker.faction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
-                  tryLeaveGravestone(state, rearUnit, behindPos);
+                  tryLeaveGravestone(state, rearUnit, behindPos, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
                   cleanupPortals(state);
                 }
                 grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
@@ -1916,6 +1928,7 @@ export function resolveBuildingAttack(
 
   // PHALANX: defender gains defense bonus from adjacent PHALANX allies
   defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
+  defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
 
   // RELOAD: a unit that has already fired this turn defends at reduced DEF until its next turn.
   defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense);
@@ -2459,7 +2472,7 @@ function resolveAttackOnBuildingInner(
           splashTile.unitId = null;
           recordKhyronKill(state, attackerId, splashTarget.faction, splashTarget.tags, splashTarget.stats.attackRange);
           delete state.units[splashTargetId];
-          tryLeaveGravestone(state, splashTarget, { x: nx, y: ny });
+          tryLeaveGravestone(state, splashTarget, { x: nx, y: ny }, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
           grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
           state.gameStats.unitsKilled += 1;
           outEvents?.push({
@@ -2520,7 +2533,7 @@ function resolveAttackOnBuildingInner(
             cleaveTile.unitId = null;
             recordKhyronKill(state, attackerId, cleaveTarget.faction, cleaveTarget.tags, cleaveTarget.stats.attackRange);
             delete state.units[cleaveTargetId];
-            tryLeaveGravestone(state, cleaveTarget, { x: cx, y: cy });
+            tryLeaveGravestone(state, cleaveTarget, { x: cx, y: cy }, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
             if (cleaveTarget.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
             else if (attacker.faction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
             grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
@@ -2598,7 +2611,7 @@ function resolveAttackOnBuildingInner(
               } else {
                 behindTile.unitId = null;
                 delete state.units[rearUnitId];
-                tryLeaveGravestone(state, rearUnit, behindPos);
+                tryLeaveGravestone(state, rearUnit, behindPos, { killedByPlayerGhoul: isPlayerGhoul(state, attackerId) });
                 if (rearUnit.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
                 else if (attacker.faction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
               }

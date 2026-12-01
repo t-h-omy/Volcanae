@@ -111,6 +111,8 @@ export const ABILITIES = {
   GARGOYLE_CRYSTAL_COST: 1,
   /** Starting and maximum HP of a newly spawned Gravestone building */
   GRAVESTONE_MAX_HP: 25,
+  /** DEF lost by a non-player unit standing on a player Gravestone. */
+  GRAVESTONE_CURSE_DEFENSE_PENALTY: 10,
   /** Damage dealt by a PREVENTIVE_STRIKE shot as a percentage of normal attack damage */
   PREVENTIVE_STRIKE_DAMAGE_PERCENT: 50,
   // ── Mage system ability constants ────────────────────────────────────────────

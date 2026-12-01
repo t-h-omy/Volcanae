@@ -109,7 +109,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 💢 Blood Frenzy | Permanently halve an allied non-Mage unit's maximum HP and grant it permanent Berserk |
 | 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors |
 | 💀 Raise Skeleton | Animate a Gravestone as a Skeleton that acts at once and takes no counter-damage when attacking. |
-| 🪦 Grave Mark | Mark an enemy unit to leave an empty player Gravestone when it dies on a valid tile |
+| 🪦 Grave Mark | Mark enemies around a target tile to leave player Gravestones when they die on valid tiles |
 | ⏳ Death's Door | Protect an own unit from lethal damage until the end of the next player turn, then it dies and leaves a Gravestone |
 | ⚰️ Embalm | Turn an own unit on a player Gravestone into a permanent undead unit. It no longer needs population or can build, capture, heal or trade |
 | 🧟 Summon Ghoul | Summon a Ghoul from an empty player Gravestone |
@@ -121,7 +121,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
 
-New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect.
+New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect. Enemies standing on player Gravestones lose DEF, and units raised from them rise from the ground.
 | 🎯 Taunt | Mark a friendly unit so hostile units must attack it whenever it is a legal target in range |
 | 🪨 Stone Skin | Grant a friendly non-Mech unit a separate 50 HP pool that absorbs damage before normal HP and prevents voluntary movement while it remains |
 | ⚡ Crystal Lightning | Fire a 20-power lightning volley from a Crystal Chamber; resonating Chambers chain the spell to nearby active Chambers |
@@ -130,9 +130,9 @@ Resonance is a spatial wave from a Crystal Chamber consumed by lava, or from a u
 
 The **Crystal Khyron** tech (child of Crystal Mage) unlocks a population-free Mech recruitable from a resonating Crystal Chamber for 3 Arcane Crystals, sharing the Chamber's recruitment limit with Mages. During active **Resonance**, its first eligible enemy kill, destroyed enemy building, or neutralized enemy Watchtower banks one persistent level, and each later Resonance can bank one more up to level 3. Capturing buildings does not count. Earned levels survive resonance expiration, later turns, and saves. One **Level Up** confirmation applies every banked level, the standard maximum-HP bonuses, a full HP restore, and the union of the defeated sources' transferable tags: Cleave, Pierce, Rage, Alert, Ironblood, Block, Puncture, Burn, Build & Capture, and Ranged. Inheriting Ranged also raises attack range to the defeated unit or building's range when higher. Khyrons never gain XP, cannot be healed or traded at a Market, and leave no Gravestone; their explicit Resonance self-heal remains available and triggers camera feedback when HP is restored. The unit panel shows remaining Resonance turns while active.
 
-The **Summon Ghoul** tech unlocks a Ghoul spell after Raise Skeleton. A Ghoul has 30 base attack and can consume a Gravestone after moving. Each level adds one movement range, up to level 3, and each kill heals it for 50% of the defeated unit's remaining HP. It never gains XP.
+The **Summon Ghoul** tech unlocks a Ghoul spell after Raise Skeleton. A Ghoul has 30 base attack and can consume a Gravestone after moving. Each level adds one movement range, up to level 3, and each kill heals it for 50% of the defeated unit's remaining HP and leaves a player Gravestone on a valid tile. It never gains XP.
 
-The **Grave Mark** tech unlocks a spell after Raise Skeleton. A marked enemy leaves a player Gravestone when it dies on a valid tile.
+The **Grave Mark** tech unlocks a spell after Raise Skeleton. It marks enemies in an area around a target tile. A marked enemy leaves a player Gravestone when it dies on a valid tile.
 
 The **Lava Mold** tech unlocks a spell after Explode. Infested units take damage at the end of their faction's turn; when they die, nearby surviving units of either faction become Infested.
 

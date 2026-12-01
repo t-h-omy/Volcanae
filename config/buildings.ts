@@ -212,6 +212,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
     destroyBehavior: DestroyBehavior.NONE,
     constructionCost: { iron: 0, wood: 0 },
     maxHp: ABILITIES.GRAVESTONE_MAX_HP,
+    textParams: { defensePenalty: ABILITIES.GRAVESTONE_CURSE_DEFENSE_PENALTY },
   },
   GRAVE_TRAP: {
     discoverRadius: 1,
