@@ -1,4 +1,7 @@
 {
+  "floater.attackGain": {
+    "sameAsSource": ["de"]
+  },
   "spell.AMPLIFICATION.name": {
     "sameAsSource": ["fr"]
   },

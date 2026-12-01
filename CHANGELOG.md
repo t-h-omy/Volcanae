@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.134.20 - Last stand and buried traps
+
+Death's Door grants a base attack bonus while it protects a unit. Grave Traps can now be placed under units and trigger at the start of the enemy turn when occupied by an enemy.
+
 ### v0.134.19 - Restless graves
 
 Grave Mark now marks an area, Ghoul kills leave Gravestones, and enemies standing on Gravestones lose defense. New wisps and rising animations bring these Necromancer effects to the battlefield.
