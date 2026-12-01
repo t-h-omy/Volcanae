@@ -4440,6 +4440,7 @@ export function runEnemyTurn(
         if (currentUnit.pinnedUntilTurn >= draft.turn) {
           currentUnit.hasMovedThisTurn = true;   // block movement
           currentUnit.hasAttackedThisTurn = true; // block attack
+          break;
         }
         // Tunnel mechanic — pre-empts normal AI for TUNNEL-tagged units
         if (currentUnit.tags.includes(UnitTag.TUNNEL)) {

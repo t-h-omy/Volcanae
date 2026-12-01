@@ -27,6 +27,8 @@ import { useAnimationStore } from '../animationStore';
 import { useFloaterStore } from '../floaterStore';
 import { useAnimationEngine } from '../useAnimationEngine';
 import { runEnemyTurn } from '../enemySystem';
+import * as tunnelSystem from '../tunnelSystem';
+import * as portalSystem from '../portalSystem';
 import { ANIMATION } from '../../config/animation';
 
 const effects = vi.hoisted(() => ({ cleanup: undefined as (() => void) | undefined }));
@@ -252,11 +254,31 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
     expect(finalState.buildings[trap.id]).toBeUndefined();
     expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === enemy.id)).toBe(!alert);
     expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === adjacent.id)).toBe(true);
+    expect(events.find((event) => event.type === 'STUN_APPLIED' && event.unitId === adjacent.id))
+      .toMatchObject({ pinnedUntilTurn: state.turn + MAGE.GRAVE_TRAP_STUN_TURNS - 1 });
     const trigger = events.findIndex((event) => event.type === 'TRAP_TRIGGERED' && event.buildingId === trap.id);
     expect(trigger).toBeGreaterThanOrEqual(0);
     expect(events.slice(0, trigger).every((event) => event.type !== 'ENEMY_MOVE')).toBe(true);
     expect(finalState.units[adjacent.id].position).toEqual(adjacent.position);
     if (!alert) expect(finalState.units[enemy.id].position).toEqual(enemy.position);
+  });
+
+  it.each([UnitTag.TUNNEL, UnitTag.EMBER_PORTAL])('prevents a stunned unit from using %s', (tag) => {
+    const enemy = makeEnemyUnit({ position: { x: 4, y: 28 }, tags: [tag] });
+    const trap = makeGraveTrap(4, 28, MAGE.GRAVE_TRAP_STUN_TURNS);
+    const stronghold = { ...makeGraveTrap(4, 70), type: BuildingType.STRONGHOLD, hp: 500, maxHp: 500 };
+    const state = {
+      ...useGameStore.getInitialState(),
+      ...makeState({ units: [enemy], buildings: [trap, stronghold] }),
+      turn: 3, techFlags: [], portals: {}, activeCaveEncounters: [], pendingBrandmarkTransforms: [],
+    };
+    const tunnel = vi.spyOn(tunnelSystem, 'tryBeginTunnel');
+    const portal = vi.spyOn(portalSystem, 'tryPlanPortalCast');
+    runEnemyTurn(state);
+    expect(tunnel).not.toHaveBeenCalled();
+    expect(portal).not.toHaveBeenCalled();
+    tunnel.mockRestore();
+    portal.mockRestore();
   });
 
   it('emits STUN_APPLIED for trigger unit then TRAP_TRIGGERED', () => {

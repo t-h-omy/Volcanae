@@ -298,7 +298,7 @@ export function checkGraveTrapTrigger(
   if (!unit.tags.includes(UnitTag.ALERT) || isUnitTagSuppressed(state, unit, UnitTag.ALERT)) {
     unit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId, position: { ...trapPos } });
+      events.push({ type: 'STUN_APPLIED', unitId, position: { ...trapPos }, pinnedUntilTurn: unit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,
@@ -324,7 +324,7 @@ export function checkGraveTrapTrigger(
     if (adjUnit.tags.includes(UnitTag.ALERT) && !isUnitTagSuppressed(state, adjUnit, UnitTag.ALERT)) continue;
     adjUnit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId: adjTile.unitId, position: { x: nx, y: ny } });
+      events.push({ type: 'STUN_APPLIED', unitId: adjTile.unitId, position: { x: nx, y: ny }, pinnedUntilTurn: adjUnit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,

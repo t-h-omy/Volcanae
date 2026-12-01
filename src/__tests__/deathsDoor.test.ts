@@ -6,7 +6,9 @@ import { applyUnitDamage, getUnitDamageOutcome } from '../unitDamage';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets, getDeathsDoorAttackBonus } from '../spellSystem';
 import { resolveAttack, resolveBuildingAttack, tryLeaveGravestone } from '../combatSystem';
 import { processTileStatusEndOfTurn } from '../tileStatusSystem';
-import { processDeathlessExpiry } from '../gameStore';
+import { processDeathlessExpiry, useGameStore } from '../gameStore';
+import { useFloaterStore } from '../floaterStore';
+import { t } from '../i18n/i18n';
 import {
   BuildingType,
   Faction,
@@ -152,6 +154,21 @@ describe("Death's Door", () => {
       expect(castSpell(draft, mage.id, SpellId.DEATHS_DOOR, target.position)).toBe(true);
     });
     expect(result.units[target.id].stats.attack - target.stats.attack).toBe(getDeathsDoorAttackBonus(target.type));
+  });
+
+  it('shows the attack gain floater after a successful cast', () => {
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const target = makeUnit(UnitType.SWORDSMAN, { x: 5, y: 5 }, Faction.PLAYER);
+    const state = makeState([mage, target]);
+    state.unlockedSpells = [SpellId.DEATHS_DOOR];
+    state.pendingSpellCast = { mageId: mage.id, spellId: SpellId.DEATHS_DOOR };
+    useFloaterStore.setState({ floaters: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().castSpell(target.position);
+    expect(useFloaterStore.getState().floaters).toContainEqual(expect.objectContaining({
+      label: `⚔️ ${t('floater.attackGain', { amount: getDeathsDoorAttackBonus(target.type) })}`,
+      x: target.position.x, y: target.position.y, floaterType: 'levelup',
+    }));
   });
 
   it('rejects mages, Summoned units, Mechs, and already Deathless units', () => {
