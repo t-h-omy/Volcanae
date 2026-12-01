@@ -58,7 +58,7 @@ import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLo
 import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
-import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast } from './spellSystem';
+import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
 import { getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { useShockwaveStore } from './shockwaveStore';
@@ -2149,6 +2149,18 @@ export const useGameStore = create<GameStore>()(
       // Fire SFX triggers outside the immer mutation (side-effect).
       // triggerSpellSfx is a no-op until real audio assets are wired.
       if (castSpellId !== null) {
+        if (castSpellId === 'DEATHS_DOOR') {
+          const state = useGameStore.getState();
+          const targetId = state.grid[targetPosition.y]?.[targetPosition.x]?.unitId;
+          const target = targetId ? state.units[targetId] : undefined;
+          if (target) {
+            const amount = getDeathsDoorAttackBonus(target.type);
+            useFloaterStore.getState().addFloater({
+              value: 0, label: `⚔️ ${t('floater.attackGain', { amount })}`,
+              x: targetPosition.x, y: targetPosition.y, isEnemy: false, floaterType: 'levelup',
+            });
+          }
+        }
         if (castSpellId === 'EMBERBIND' || castSpellId === 'RAISE_SKELETON') {
           triggerSpellSfx('summon');
         } else if (castSpellId === 'FROSTCRAFT') {

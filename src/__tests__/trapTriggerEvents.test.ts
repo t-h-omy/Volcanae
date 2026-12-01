@@ -19,8 +19,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BuildingType, DestroyBehavior, Faction, TileStatus, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
 import type { GameEvent } from '../gameEvents';
-import { ABILITIES, MAP, UNIT_DEFINITIONS } from '../gameConfig';
-import { checkGraveTrapTrigger, checkScoutTrapTrigger } from '../movementSystem';
+import { ABILITIES, MAGE, MAP, UNIT_DEFINITIONS } from '../gameConfig';
+import { checkGraveTrapTrigger, checkScoutTrapTrigger, triggerOccupiedGraveTraps } from '../movementSystem';
 import { createInitialSpecialists } from '../specialistSystem';
 import { useGameStore } from '../gameStore';
 import { useAnimationStore } from '../animationStore';
@@ -224,6 +224,41 @@ function makeState(opts: {
 // ============================================================================
 
 describe('checkGraveTrapTrigger (enemy path, events array)', () => {
+  it('keeps a trap armed under a player after that unit leaves', () => {
+    const player = makeEnemyUnit({ faction: Faction.PLAYER });
+    const trap = makeGraveTrap(5, 5);
+    const state = makeState({ units: [player], buildings: [trap] });
+    const next = produce(state, (draft) => {
+      triggerOccupiedGraveTraps(draft, []);
+      draft.grid[5][5].unitId = null;
+      draft.units[player.id].position = { x: 5, y: 6 };
+      draft.grid[6][5].unitId = player.id;
+      triggerOccupiedGraveTraps(draft, []);
+    });
+    expect(next.buildings[trap.id]).toBeDefined();
+  });
+
+  it.each([false, true])('triggers an occupied trap before enemies act (ALERT: %s)', (alert) => {
+    const enemy = makeEnemyUnit({ position: { x: 4, y: 28 }, tags: alert ? [UnitTag.ALERT] : [] });
+    const adjacent = makeEnemyUnit({ position: { x: 5, y: 28 } });
+    const trap = makeGraveTrap(4, 28, MAGE.GRAVE_TRAP_STUN_TURNS);
+    const stronghold = { ...makeGraveTrap(4, 70), type: BuildingType.STRONGHOLD, hp: 500, maxHp: 500 };
+    const state = {
+      ...useGameStore.getInitialState(),
+      ...makeState({ units: [enemy, adjacent], buildings: [trap, stronghold] }),
+      turn: 3, techFlags: [], portals: {}, activeCaveEncounters: [], pendingBrandmarkTransforms: [],
+    };
+    const { finalState, events } = runEnemyTurn(state);
+    expect(finalState.buildings[trap.id]).toBeUndefined();
+    expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === enemy.id)).toBe(!alert);
+    expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === adjacent.id)).toBe(true);
+    const trigger = events.findIndex((event) => event.type === 'TRAP_TRIGGERED' && event.buildingId === trap.id);
+    expect(trigger).toBeGreaterThanOrEqual(0);
+    expect(events.slice(0, trigger).every((event) => event.type !== 'ENEMY_MOVE')).toBe(true);
+    expect(finalState.units[adjacent.id].position).toEqual(adjacent.position);
+    if (!alert) expect(finalState.units[enemy.id].position).toEqual(enemy.position);
+  });
+
   it('emits STUN_APPLIED for trigger unit then TRAP_TRIGGERED', () => {
     const enemy = makeEnemyUnit({ position: { x: 5, y: 5 } });
     const trap = makeGraveTrap(5, 5);

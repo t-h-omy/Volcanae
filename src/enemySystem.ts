@@ -23,7 +23,7 @@ import {
   getTauntRestrictedAttackTargets,
 } from './unitActions';
 import { sweepLeashes, sweepAmplifications } from './spellSystem';
-import { checkGraveTrapTrigger, checkScoutTrapTrigger, resolveSlide } from './movementSystem';
+import { checkGraveTrapTrigger, checkScoutTrapTrigger, resolveSlide, triggerOccupiedGraveTraps } from './movementSystem';
 import { tryBeginTunnel, processTunnelTurn } from './tunnelSystem';
 import { cleanupPortals, cleanupExpiredPortalsEndOfTurn, tryPlanPortalCast, castPortal, resolvePortalEntry, processPendingPortalTeleports, getPlayerFrontlineRow } from './portalSystem';
 import { cleanupRoostedUnits, getRoostedUnits } from './buildingRemoval';
@@ -4409,6 +4409,9 @@ export function runEnemyTurn(
 
     // 2a. Clean up expired/orphaned portals at the start of each enemy turn
     cleanupPortals(draft, events);
+
+    // 2a2. Armed Grave Traps with an enemy standing on them trigger now.
+    triggerOccupiedGraveTraps(draft, events);
 
     // 2b. Cave monster AI (dedicated, separate from standard enemy AI)
     if (traceCollector) traceCollector.setThreats(startThreats);

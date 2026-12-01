@@ -57,6 +57,8 @@ export const MAGE = {
   EXPLODE_DAMAGE_PERCENT: 50,
   /** Player-turn count through which Death's Door protects a unit. */
   DEATHS_DOOR_DURATION_TURNS: 1,
+  /** Share of the unit type's base ATK added while Deathless. */
+  DEATHS_DOOR_ATTACK_BONUS_PERCENT: 50,
   /** Minimum HP retained by a Deathless unit when damage would kill it. */
   DEATHLESS_MINIMUM_HP: 1,
 
@@ -175,6 +177,7 @@ export const SPELL_DEFINITIONS: Record<SpellId, SpellDefinition> = {
     id: SpellId.DEATHS_DOOR,
     emoji: '⏳',
     casters: [UnitType.NECROMANCER],
+    textParams: { attackBonusPercent: MAGE.DEATHS_DOOR_ATTACK_BONUS_PERCENT },
   },
   [SpellId.EMBALM]: {
     id: SpellId.EMBALM,

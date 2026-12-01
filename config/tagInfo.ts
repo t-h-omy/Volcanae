@@ -52,7 +52,7 @@ export const TAG_INFO: Record<UnitTag, { icon?: string; textParams?: { [name: st
   [UnitTag.NO_GRAVESTONE]: {},
   [UnitTag.LEAVES_GRAVESTONE]: {},
   [UnitTag.GRAVE_MARKED]: { icon: '🪦' },
-  [UnitTag.DEATHLESS]: { icon: '⏳', textParams: { minimumHp: MAGE.DEATHLESS_MINIMUM_HP } },
+  [UnitTag.DEATHLESS]: { icon: '⏳', textParams: { minimumHp: MAGE.DEATHLESS_MINIMUM_HP, attackBonusPercent: MAGE.DEATHS_DOOR_ATTACK_BONUS_PERCENT } },
   [UnitTag.EMBALMED]: { icon: '⚰️' },
   [UnitTag.NUMB]: { icon: '🦴' },
   [UnitTag.LAVA]: {},

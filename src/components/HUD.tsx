@@ -32,7 +32,7 @@ import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
 import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
-import { getCastableSpellIds } from '../spellSystem';
+import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
   hasSpawnSpaceAt,
   computePopulationUsage,
@@ -2113,6 +2113,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
       }
     }
     if (unit.distractionDefPenalty > 0) addA('defense', -unit.distractionDefPenalty);
+    if (unit.tags.includes(UnitTag.DEATHLESS)) addA('attack', getDeathsDoorAttackBonus(unit.type));
     // RELOAD: after firing, DEF is reduced by ABILITIES.RELOAD_DEF_PENALTY_PCT% until next turn.
     // Runtime penalty (matches combat's applyReloadPenalty); surfaced so it shows in red.
     const reloadPenalty = getReloadDefensePenalty(
@@ -2147,6 +2148,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
 
   // ── Full modifier list for breakdown section ───────────────────────────────
   const mods: StatModEntry[] = [];
+  if (unit.tags.includes(UnitTag.DEATHLESS)) mods.push({ stat: statAbbr('attack'), value: getDeathsDoorAttackBonus(unit.type), kind: 'applied', source: t('hud.statSource.deathsDoor') });
 
   const conditionalEffects = attackDisplayMods.effects.filter((effect) => effect.condition);
   mods.push(
@@ -2577,6 +2579,7 @@ function SelectedUnitPanel({
 
     // Accumulated DISTRACTION DEF penalty — baked into unit.stats.defense via combat hits
     if (unit.distractionDefPenalty > 0) addApplied('defense', -unit.distractionDefPenalty);
+    if (unit.tags.includes(UnitTag.DEATHLESS)) addApplied('attack', getDeathsDoorAttackBonus(unit.type));
 
     // Contextual bonuses — applied at runtime, not reflected in unit.stats
     if (attackDisplayMods.appliedAttackBonus !== 0) addApplied('attack', attackDisplayMods.appliedAttackBonus);

@@ -50,6 +50,10 @@ const BLOOD_RUSH_ADJACENT_OFFSETS: readonly [number, number][] = [
   [-1, 1], [0, 1], [1, 1],
 ];
 
+export function getDeathsDoorAttackBonus(unitType: UnitType): number {
+  return Math.round(UNIT_DEFINITIONS[unitType].attack * MAGE.DEATHS_DOOR_ATTACK_BONUS_PERCENT / 100);
+}
+
 /** Returns the effective spell range for a mage (its attack range). */
 export function getMageSpellRange(
   mage: Unit | Draft<Unit>,
@@ -586,7 +590,7 @@ export function getValidSpellTargets(
         if (building.type !== BuildingType.GRAVESTONE) continue;
         if (!isTileInSpellRange(state, mage, building.position, range)) continue;
         const tile = state.grid[building.position.y]?.[building.position.x];
-        if (!tile || tile.unitId !== null) continue;
+        if (!tile) continue;
         targets.push({ ...building.position });
       }
       return targets;
@@ -914,12 +918,6 @@ export function explainInvalidSpellTarget(
     }
 
     case 'GRAVE_TRAP': {
-      if (!tile.buildingId || !tile.unitId) return null;
-      if (!isTileInSpellRange(state, mage, pos, range)) return null;
-      const building = state.buildings[tile.buildingId];
-      if (building?.type === BuildingType.GRAVESTONE) {
-        return SPELL_TARGET_REASONS.OCCUPIED;
-      }
       return null;
     }
 
@@ -1559,8 +1557,6 @@ function handleGraveTrap(
   if (!graveId) return false;
   const grave = state.buildings[graveId];
   if (!grave || grave.type !== BuildingType.GRAVESTONE) return false;
-  if (tile.unitId !== null) return false;
-
   // Replace with a GRAVE_TRAP building
   const trapId = generateId('building');
   const trap = {
@@ -2060,6 +2056,7 @@ export function castSpell(
         || cannotBeHealed(target)
         || target.tags.includes(UnitTag.DEATHLESS)) return false;
       target.tags.push(UnitTag.DEATHLESS);
+      target.stats.attack += getDeathsDoorAttackBonus(target.type);
       target.deathlessUntilTurn = state.turn + MAGE.DEATHS_DOOR_DURATION_TURNS;
       success = true;
       break;

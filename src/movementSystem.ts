@@ -252,6 +252,21 @@ export function getReachableTiles(
 // MOVEMENT RESOLUTION
 // ============================================================================
 
+export function triggerOccupiedGraveTraps(state: Draft<GameState>, events: GameEvent[]): void {
+  const trapIds = Object.values(state.buildings)
+    .filter((building) => building.type === BuildingType.GRAVE_TRAP)
+    .map((building) => building.id)
+    .sort();
+  for (const id of trapIds) {
+    const trap = state.buildings[id];
+    if (!trap) continue;
+    const unitId = state.grid[trap.position.y]?.[trap.position.x]?.unitId;
+    if (unitId && state.units[unitId]?.faction !== Faction.PLAYER) {
+      checkGraveTrapTrigger(state, unitId, events);
+    }
+  }
+}
+
 /**
  * Checks whether the tile a unit just entered contains a GRAVE_TRAP building.
  * If it does, stuns the triggering unit and all enemy units in the 8-tile AOE

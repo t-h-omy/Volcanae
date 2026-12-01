@@ -297,17 +297,16 @@ describe('explainInvalidSpellTarget', () => {
       .toBe('Occupied');
   });
 
-  it('returns Occupied for Grave Trap on an occupied gravestone', () => {
+  it('does not report Occupied for Grave Trap on an occupied gravestone', () => {
     const mage = makeUnit(UnitType.NECROMANCER, { x: 5, y: 5 });
     const occupant = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
     const gravestone = makeBuilding(BuildingType.GRAVESTONE, { x: 6, y: 5 });
     const state = makeState({ units: [mage, occupant], buildings: [gravestone] });
 
-    expect(t(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_TRAP, gravestone.position)!))
-      .toBe('Occupied');
+    expect(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_TRAP, gravestone.position)).toBeNull();
   });
 
-  it('excludes occupied gravestones from Grave Trap targets and rejects the cast', () => {
+  it('converts an occupied gravestone into a Grave Trap', () => {
     const mage = makeUnit(UnitType.NECROMANCER, { x: 5, y: 5 });
     const occupant = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
     const occupiedGravestone = makeBuilding(BuildingType.GRAVESTONE, { x: 6, y: 5 });
@@ -321,21 +320,18 @@ describe('explainInvalidSpellTarget', () => {
 
     const targets = getValidSpellTargets(state, mage.id, SpellId.GRAVE_TRAP);
     expect(targets).toContainEqual(emptyGravestone.position);
-    expect(targets).not.toContainEqual(occupiedGravestone.position);
+    expect(targets).toContainEqual(occupiedGravestone.position);
 
     const next = produce(state, (draft) => {
-      expect(castSpell(draft, mage.id, SpellId.GRAVE_TRAP, occupiedGravestone.position)).toBe(false);
-      expect(castSpell(draft, mage.id, SpellId.GRAVE_TRAP, emptyGravestone.position)).toBe(true);
+      expect(castSpell(draft, mage.id, SpellId.GRAVE_TRAP, occupiedGravestone.position)).toBe(true);
     });
 
-    expect(next.grid[occupiedGravestone.position.y][occupiedGravestone.position.x].buildingId)
-      .toBe(occupiedGravestone.id);
     expect(next.grid[occupiedGravestone.position.y][occupiedGravestone.position.x].unitId)
       .toBe(occupant.id);
     const placedTrap = Object.values(next.buildings).find((building) =>
       building.type === BuildingType.GRAVE_TRAP
-      && building.position.x === emptyGravestone.position.x
-      && building.position.y === emptyGravestone.position.y);
+      && building.position.x === occupiedGravestone.position.x
+      && building.position.y === occupiedGravestone.position.y);
     expect(placedTrap).toBeDefined();
   });
 

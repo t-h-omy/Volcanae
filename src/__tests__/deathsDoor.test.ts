@@ -3,7 +3,7 @@ import { produce } from 'immer';
 import { BUILDING_DEFINITIONS, MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { generateInitialGameState } from '../mapGenerator';
 import { applyUnitDamage, getUnitDamageOutcome } from '../unitDamage';
-import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
+import { castSpell, explainInvalidSpellTarget, getValidSpellTargets, getDeathsDoorAttackBonus } from '../spellSystem';
 import { resolveAttack, resolveBuildingAttack, tryLeaveGravestone } from '../combatSystem';
 import { processTileStatusEndOfTurn } from '../tileStatusSystem';
 import { processDeathlessExpiry } from '../gameStore';
@@ -135,9 +135,23 @@ describe("Death's Door", () => {
       expect(castSpell(draft, mage.id, SpellId.DEATHS_DOOR, target.position)).toBe(true);
     });
     expect(marked.units[target.id].tags).toContain(UnitTag.DEATHLESS);
+    expect(marked.units[target.id].stats.attack).toBe(target.stats.attack + getDeathsDoorAttackBonus(target.type));
+    expect(getDeathsDoorAttackBonus(target.type)).toBe(Math.round(UNIT_DEFINITIONS[target.type].attack * MAGE.DEATHS_DOOR_ATTACK_BONUS_PERCENT / 100));
     expect(marked.units[target.id].deathlessUntilTurn).toBe(
       state.turn + MAGE.DEATHS_DOOR_DURATION_TURNS,
     );
+  });
+
+  it('adds only the base-derived bonus to an already modified attack', () => {
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const target = makeUnit(UnitType.SWORDSMAN, { x: 5, y: 5 }, Faction.PLAYER);
+    target.stats.attack += 17;
+    const state = makeState([mage, target]);
+    state.unlockedSpells = [SpellId.DEATHS_DOOR];
+    const result = produce(state, (draft) => {
+      expect(castSpell(draft, mage.id, SpellId.DEATHS_DOOR, target.position)).toBe(true);
+    });
+    expect(result.units[target.id].stats.attack - target.stats.attack).toBe(getDeathsDoorAttackBonus(target.type));
   });
 
   it('rejects mages, Summoned units, Mechs, and already Deathless units', () => {
