@@ -597,6 +597,12 @@ export const TECH_TREE: TechNodeDefinition[] = [
       { type: 'UNLOCK_SPELL', spellId: SpellId.DEATHS_DOOR },
     ],
   },
+  {
+    id: 'GRAVE_BLESSING',
+    requires: ['DEATHS_DOOR'],
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
+    effects: [{ type: 'UNLOCK_SPELL', spellId: SpellId.GRAVE_BLESSING }],
+  },
   // ── Necromancer path branch a: utility ──────────────────────────────────
   {
     id: 'GRAVE_TRAP',
@@ -605,6 +611,12 @@ export const TECH_TREE: TechNodeDefinition[] = [
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.GRAVE_TRAP },
     ],
+  },
+  {
+    id: 'EMBER_ROT',
+    requires: ['GRAVE_TRAP'],
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[3],
+    effects: [{ type: 'UNLOCK_SPELL', spellId: SpellId.EMBER_ROT }],
   },
   {
     id: 'GRAVE_MARK',

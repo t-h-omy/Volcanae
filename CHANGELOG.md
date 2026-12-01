@@ -1,5 +1,21 @@
 # Changelog
 
+### v0.135.0 - Ember Rot and Grave Blessing
+
+Necromancers can imbue Gravestones with Ember Rot to damage Lava units or Grave Blessing to heal eligible allied units. The most recently cast effect applies where their zones overlap.
+
+### v0.134.20 - Last stand and buried traps
+
+Death's Door grants a base attack bonus while it protects a unit. Grave Traps can now be placed under units and trigger at the start of the enemy turn when occupied by an enemy.
+
+### v0.134.19 - Restless graves
+
+Grave Mark now marks an area, Ghoul kills leave Gravestones, and enemies standing on Gravestones lose defense. New wisps and rising animations bring these Necromancer effects to the battlefield.
+
+### v0.134.18 - Numb skeletons
+
+Skeletons can act immediately and take no counter-damage when attacking. Gravestone descriptions now reflect Necromancer spells and existing saves are updated for the new skeleton tags.
+
 ### v0.134.17 - Cave reward autosave
 
 Specialists, replacements and robbed crystals from Cave Monster rewards are now part of the autosave written after the fight, so they survive closing the game in the same turn. Finalized Brandmark transformations are saved at the same moment.

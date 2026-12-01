@@ -252,6 +252,21 @@ export function getReachableTiles(
 // MOVEMENT RESOLUTION
 // ============================================================================
 
+export function triggerOccupiedGraveTraps(state: Draft<GameState>, events: GameEvent[]): void {
+  const trapIds = Object.values(state.buildings)
+    .filter((building) => building.type === BuildingType.GRAVE_TRAP)
+    .map((building) => building.id)
+    .sort();
+  for (const id of trapIds) {
+    const trap = state.buildings[id];
+    if (!trap) continue;
+    const unitId = state.grid[trap.position.y]?.[trap.position.x]?.unitId;
+    if (unitId && state.units[unitId]?.faction !== Faction.PLAYER) {
+      checkGraveTrapTrigger(state, unitId, events);
+    }
+  }
+}
+
 /**
  * Checks whether the tile a unit just entered contains a GRAVE_TRAP building.
  * If it does, stuns the triggering unit and all enemy units in the 8-tile AOE
@@ -283,7 +298,7 @@ export function checkGraveTrapTrigger(
   if (!unit.tags.includes(UnitTag.ALERT) || isUnitTagSuppressed(state, unit, UnitTag.ALERT)) {
     unit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId, position: { ...trapPos } });
+      events.push({ type: 'STUN_APPLIED', unitId, position: { ...trapPos }, pinnedUntilTurn: unit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,
@@ -309,7 +324,7 @@ export function checkGraveTrapTrigger(
     if (adjUnit.tags.includes(UnitTag.ALERT) && !isUnitTagSuppressed(state, adjUnit, UnitTag.ALERT)) continue;
     adjUnit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId: adjTile.unitId, position: { x: nx, y: ny } });
+      events.push({ type: 'STUN_APPLIED', unitId: adjTile.unitId, position: { x: nx, y: ny }, pinnedUntilTurn: adjUnit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,

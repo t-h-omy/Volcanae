@@ -1,4 +1,7 @@
 {
+  "floater.attackGain": {
+    "sameAsSource": ["de"]
+  },
   "spell.AMPLIFICATION.name": {
     "sameAsSource": ["fr"]
   },
@@ -484,9 +487,6 @@
   },
   "tag.RELOAD.label": {
     "maxLen": 9
-  },
-  "tag.REVIVABLE.label": {
-    "maxLen": 14
   },
   "tag.SKIRMISHER.label": {
     "maxLen": 14

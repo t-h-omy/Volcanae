@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { produce } from 'immer';
-import { BUILDING_DEFINITIONS, UNIT_DEFINITIONS } from '../gameConfig';
+import { ANIMATION } from '../../config/animation';
+import { ABILITIES, BUILDING_DEFINITIONS, MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { processInfestedFactionTurn } from '../infestedSystem';
 import { generateInitialGameState } from '../mapGenerator';
 import { processTileStatusEndOfTurn } from '../tileStatusSystem';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
-import { resolveAttack, resolveBuildingAttack, tryLeaveGravestone } from '../combatSystem';
+import { getGravestoneDefensePenalty, resolveAttack, resolveBuildingAttack, tryLeaveGravestone } from '../combatSystem';
 import { useGameStore } from '../gameStore';
+import { useAnimationStore } from '../animationStore';
+import { useCombatAnimationStore } from '../combatAnimationStore';
+import { isTileWithinEdgeCircleRange } from '../rangeUtils';
 import {
   BuildingType,
   DestroyBehavior,
@@ -142,6 +146,155 @@ function makeMarkedGraveState(position: Position, units: Unit[] = []): {
 }
 
 describe('Grave Mark', () => {
+  it('emits wisps to newly marked enemies after casting and back to the mage on death', () => {
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const first = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    const second = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 6 }, Faction.ENEMY);
+    const state = makeState([mage, first, second]);
+    state.unlockedSpells = [SpellId.GRAVE_MARK];
+    state.pendingSpellCast = { mageId: mage.id, spellId: SpellId.GRAVE_MARK };
+    useAnimationStore.getState().clear();
+    useCombatAnimationStore.setState({ lineVfx: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().castSpell(first.position);
+    const wisps = useCombatAnimationStore.getState().lineVfx.filter((line) => line.variant === 'SOUL_WISP');
+    expect(wisps).toHaveLength(2);
+    expect(wisps.map((line) => line.delayMs)).toEqual([0, ANIMATION.SOUL_WISP_STAGGER_MS]);
+    const live = useGameStore.getState();
+    const resolved = produce(live, (draft) => {
+      draft.grid[first.position.y][first.position.x].unitId = null;
+      delete draft.units[first.id];
+      tryLeaveGravestone(draft, live.units[first.id], first.position);
+    });
+    useAnimationStore.getState().enqueue([], resolved);
+    useGameStore.getState().applyEvent({ type: 'UNIT_DEATH', unitId: first.id, position: first.position, faction: Faction.ENEMY });
+    const after = useCombatAnimationStore.getState().lineVfx.filter((line) => line.variant === 'SOUL_WISP');
+    expect(after).toHaveLength(3);
+    expect(after[2].tone).toBe('NECRO');
+    useAnimationStore.getState().clear();
+  });
+  it('marks all revealed unmarked enemies in the area and records the caster', () => {
+    const center = { x: 5, y: 5 };
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const near = makeUnit(UnitType.LAVA_GRUNT, center, Faction.ENEMY);
+    const second = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 6 }, Faction.ENEMY);
+    const hidden = makeUnit(UnitType.LAVA_GRUNT, { x: 6, y: 5 }, Faction.ENEMY);
+    const far = makeUnit(UnitType.LAVA_GRUNT, { x: 8, y: 5 }, Faction.ENEMY);
+    expect(isTileWithinEdgeCircleRange(center.x, center.y, second.position.x, second.position.y, MAGE.GRAVE_MARK_RADIUS)).toBe(true);
+    expect(isTileWithinEdgeCircleRange(center.x, center.y, far.position.x, far.position.y, MAGE.GRAVE_MARK_RADIUS)).toBe(false);
+    const state = makeState([mage, near, second, hidden, far]);
+    state.grid[hidden.position.y][hidden.position.x].isRevealed = false;
+    state.unlockedSpells = [SpellId.GRAVE_MARK];
+    expect(getValidSpellTargets(state, mage.id, SpellId.GRAVE_MARK)).toContainEqual(center);
+    const result = produce(state, (draft) => {
+      expect(castSpell(draft, mage.id, SpellId.GRAVE_MARK, center)).toBe(true);
+    });
+
+    for (const enemy of [near, second]) {
+      expect(result.units[enemy.id].tags).toContain(UnitTag.GRAVE_MARKED);
+      expect(result.units[enemy.id].graveMarkedByUnitId).toBe(mage.id);
+    }
+    for (const enemy of [hidden, far]) expect(result.units[enemy.id].tags).not.toContain(UnitTag.GRAVE_MARKED);
+    expect(getValidSpellTargets(result, mage.id, SpellId.GRAVE_MARK)).not.toContainEqual(center);
+    expect(explainInvalidSpellTarget(result, mage.id, SpellId.GRAVE_MARK, center)?.key).toBe('reason.spell.graveMarkAlreadyMarked');
+  });
+
+  it('does not mark an underground enemy absent from the tile', () => {
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    enemy.tunnelState = 'UNDERGROUND';
+    const state = makeState([mage, enemy]);
+    state.grid[enemy.position.y][enemy.position.x].unitId = null;
+    expect(getValidSpellTargets(state, mage.id, SpellId.GRAVE_MARK)).not.toContainEqual(enemy.position);
+    expect(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_MARK, enemy.position)).toBeNull();
+    enemy.tags.push(UnitTag.GRAVE_MARKED);
+    expect(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_MARK, enemy.position)).toBeNull();
+  });
+
+  it('emits a death wisp when Explode creates a marked enemy grave', () => {
+    const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 3, y: 4 }, Faction.PLAYER);
+    const marker = makeUnit(UnitType.NECROMANCER, { x: 3, y: 5 }, Faction.PLAYER);
+    const sacrifice = makeUnit(UnitType.SWORDSMAN, { x: 4, y: 4 }, Faction.PLAYER);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 4 }, Faction.ENEMY, [UnitTag.GRAVE_MARKED]);
+    enemy.graveMarkedByUnitId = marker.id;
+    enemy.stats.currentHp = 1;
+    const state = makeState([mage, marker, sacrifice, enemy]);
+    state.unlockedSpells = [SpellId.EXPLODE];
+    state.pendingSpellCast = { mageId: mage.id, spellId: SpellId.EXPLODE };
+    useCombatAnimationStore.setState({ lineVfx: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().castSpell(sacrifice.position);
+    expect(gravestoneAt(useGameStore.getState(), enemy.position)?.type).toBe(BuildingType.GRAVESTONE);
+    expect(useCombatAnimationStore.getState().lineVfx.filter((line) => line.variant === 'SOUL_WISP')).toHaveLength(1);
+  });
+
+  it('applies the curse only to enemies on player Gravestones', () => {
+    const attacker = makeUnit(UnitType.SWORDSMAN, { x: 3, y: 5 }, Faction.PLAYER);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 5 }, Faction.ENEMY);
+    const grave = makeBuilding(BuildingType.GRAVESTONE, enemy.position);
+    const state = makeState([attacker, enemy], [grave]);
+    expect(getGravestoneDefensePenalty(state, enemy)).toBe(ABILITIES.GRAVESTONE_CURSE_DEFENSE_PENALTY);
+    expect(getGravestoneDefensePenalty(state, { ...enemy, faction: Faction.PLAYER })).toBe(0);
+    expect(getGravestoneDefensePenalty({ ...state, buildings: { [grave.id]: { ...grave, faction: Faction.ENEMY } } }, enemy)).toBe(0);
+    let cursedDamage = 0;
+    produce(state, (draft) => { cursedDamage = resolveAttack(draft, attacker.id, enemy.id, true)!.defenderDamage; });
+    let normalDamage = 0;
+    produce(state, (draft) => {
+      draft.grid[enemy.position.y][enemy.position.x].buildingId = null;
+      normalDamage = resolveAttack(draft, attacker.id, enemy.id, true)!.defenderDamage;
+    });
+    expect(cursedDamage).toBeGreaterThan(normalDamage);
+  });
+
+  it.each(['resolved', 'absent', 'fallback'] as const)('replays a %s grave correctly', (mode) => {
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY, [UnitTag.GRAVE_MARKED]);
+    const live = makeState([enemy]);
+    const grave = makeBuilding(BuildingType.GRAVESTONE, enemy.position);
+    const resolved = makeState([], mode === 'resolved' ? [grave] : []);
+    useAnimationStore.getState().clear();
+    useGameStore.setState(live);
+    if (mode !== 'fallback') useAnimationStore.getState().enqueue([], resolved);
+    useGameStore.getState().applyEvent({ type: 'UNIT_DEATH', unitId: enemy.id, position: enemy.position, faction: enemy.faction }, { silent: true });
+    const result = gravestoneAt(useGameStore.getState(), enemy.position);
+    if (mode === 'absent') expect(result).toBeUndefined();
+    else {
+      expect(result?.type).toBe(BuildingType.GRAVESTONE);
+      if (mode === 'resolved') expect(result?.id).toBe(grave.id);
+    }
+    useAnimationStore.getState().clear();
+  });
+
+  it.each([
+    [SpellId.RAISE_SKELETON, UnitType.SKELETON],
+    [SpellId.SUMMON_GHOUL, UnitType.GHOUL],
+  ])('animates the unit raised by %s', (spell, type) => {
+    const position = { x: 5, y: 5 };
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const grave = makeBuilding(BuildingType.GRAVESTONE, position);
+    const state = makeState([mage], [grave]);
+    state.unlockedSpells = [spell];
+    state.pendingSpellCast = { mageId: mage.id, spellId: spell };
+    useCombatAnimationStore.setState({ unitAnimations: new Map(), tileVfx: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().castSpell(position);
+    const unit = Object.values(useGameStore.getState().units).find((candidate) => candidate.type === type);
+    expect(unit).toBeDefined();
+    expect(useCombatAnimationStore.getState().unitAnimations.get(unit!.id)?.type).toBe('RISE');
+    expect(useCombatAnimationStore.getState().tileVfx.some((vfx) => vfx.variant === 'GRAVESTONE_CONSUMED')).toBe(true);
+  });
+
+  it('animates a Gargoyle raised from a Gravestone', () => {
+    const grave = makeBuilding(BuildingType.GRAVESTONE, { x: 5, y: 5 });
+    const state = makeState([], [grave]);
+    state.globalSpecialistStorage = ['spec_05'];
+    useCombatAnimationStore.setState({ unitAnimations: new Map(), tileVfx: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().raiseGargoyle(grave.id);
+    const unit = Object.values(useGameStore.getState().units).find((candidate) => candidate.type === UnitType.GARGOYLE);
+    expect(unit).toBeDefined();
+    expect(useCombatAnimationStore.getState().unitAnimations.get(unit!.id)?.type).toBe('RISE');
+    expect(useCombatAnimationStore.getState().tileVfx.some((vfx) => vfx.variant === 'GRAVESTONE_CONSUMED')).toBe(true);
+  });
   it('marks an unmarked enemy in range and rejects a second mark', () => {
     const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 4 }, Faction.PLAYER);
     const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 4 }, Faction.ENEMY);
@@ -310,7 +463,7 @@ describe('Grave Mark', () => {
     expect(gravestoneAt(result, enemy.position)?.gravesUnitType).toBeNull();
   });
 
-  it('lets marked-enemy Gravestones raise a Skeleton or summon a Ghoul, but not revive', () => {
+  it('lets marked-enemy Gravestones raise a Skeleton or summon a Ghoul', () => {
     const position = { x: 5, y: 5 };
     const skeletonMage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
     const skeletonState = makeMarkedGraveState(position, [skeletonMage]);
@@ -334,12 +487,6 @@ describe('Grave Mark', () => {
     expect(summoned.buildings[ghoulState.graveId]).toBeUndefined();
     expect(Object.values(summoned.units).some((unit) => unit.type === UnitType.GHOUL)).toBe(true);
 
-    const reviver = makeUnit(UnitType.SWORDSMAN, { x: 4, y: 5 }, Faction.PLAYER);
-    const reviveState = makeMarkedGraveState(position, [reviver]);
-    useGameStore.setState(reviveState.state);
-    useGameStore.getState().reviveUnit(reviveState.graveId);
-    expect(useGameStore.getState().buildings[reviveState.graveId]?.gravesUnitType).toBeNull();
-    expect(useGameStore.getState().buildings[reviveState.graveId]).toBeDefined();
   });
 
   it('lets a Ghoul consume a marked-enemy Gravestone', () => {

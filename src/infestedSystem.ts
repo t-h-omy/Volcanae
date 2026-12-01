@@ -94,7 +94,8 @@ function resolveDeath(
       if (x === deceased.position.x && y === deceased.position.y) continue;
       const tile = state.grid[y]?.[x];
       const target = tile?.unitId ? state.units[tile.unitId] : null;
-      if (!tile || !target) continue;
+      // Already-dead targets may be awaiting their own queued death resolution.
+      if (!tile || !target || target.stats.currentHp <= 0) continue;
 
       const damage = MAGE.INFESTED_DEATH_BURST_DAMAGE;
       const outcome = getUnitDamageOutcome(target, damage);

@@ -107,12 +107,12 @@ export const ABILITIES = {
   FORTIFIED_GARRISON_RANGE_BONUS: 1,
   /** Fraction of dealt damage applied to each surrounding enemy by SPLASH */
   SPLASH_DAMAGE_RATIO: 0.25,
-  /** Crystal cost to revive a unit from a Gravestone */
-  REVIVE_CRYSTAL_COST: 1,
   /** Crystal cost to raise a Gargoyle from any Gravestone (Deathmender specialist) */
   GARGOYLE_CRYSTAL_COST: 1,
   /** Starting and maximum HP of a newly spawned Gravestone building */
   GRAVESTONE_MAX_HP: 25,
+  /** DEF lost by a non-player unit standing on a player Gravestone. */
+  GRAVESTONE_CURSE_DEFENSE_PENALTY: 10,
   /** Damage dealt by a PREVENTIVE_STRIKE shot as a percentage of normal attack damage */
   PREVENTIVE_STRIKE_DAMAGE_PERCENT: 50,
   // ── Mage system ability constants ────────────────────────────────────────────

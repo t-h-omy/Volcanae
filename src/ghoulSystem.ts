@@ -7,6 +7,11 @@ import { ANIMATION } from '../config/animation';
 import { useCombatAnimationStore } from './combatAnimationStore';
 import { useFloaterStore } from './floaterStore';
 
+export function isPlayerGhoul(state: GameState | Draft<GameState>, unitId: string): boolean {
+  const unit = state.units[unitId];
+  return !!unit && unit.type === UnitType.GHOUL && unit.faction === Faction.PLAYER && unit.stats.currentHp > 0;
+}
+
 export function applyGhoulKillHeal(
   state: Draft<GameState>,
   killerId: string,

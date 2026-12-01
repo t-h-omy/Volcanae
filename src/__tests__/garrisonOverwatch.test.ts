@@ -21,7 +21,7 @@
  *  - BUILDING_ATTACK event emitted with buildingHpLost=0
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BuildingType, DestroyBehavior, Faction, TileType, UnitTag, UnitType } from "../types";
 import type { Building, GameState, Tile, Unit } from "../types";
 import { BUILDING_DEFINITIONS, MAP } from "../gameConfig";
@@ -291,6 +291,37 @@ function buildOverwatchState(opts: {
 // ============================================================================
 
 describe("GARRISON_OVERWATCH — basic firing", () => {
+  it.each(["garrison", "preventive"] as const)("applies the Gravestone curse to %s fire", (kind) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const { state, enemyId, towerBuildingId } = buildOverwatchState();
+    const tower = state.buildings[towerBuildingId]!;
+    if (kind === "preventive") {
+      const siege = makeEnemy(tower.position.x, tower.position.y, {
+        faction: Faction.PLAYER,
+        tags: [UnitTag.PREVENTIVE_STRIKE],
+        stats: { ...state.units[enemyId]!.stats, attack: 40, attackRange: tower.combatStats!.attackRange },
+      });
+      delete state.buildings[towerBuildingId];
+      state.grid[tower.position.y]![tower.position.x]!.buildingId = null;
+      state.units[siege.id] = siege;
+      state.grid[siege.position.y]![siege.position.x]!.unitId = siege.id;
+      state.globalSpecialistStorage = [];
+    }
+    const cursedState = structuredClone(state);
+    const result = runEnemyTurn(state);
+    const normal = result.finalState.gameStats.damageDealt;
+    const move = result.events.find((event) => event.type === "ENEMY_MOVE" && event.unitId === enemyId);
+    expect(move?.type).toBe("ENEMY_MOVE");
+    if (!move || move.type !== "ENEMY_MOVE") throw new Error("Enemy did not move");
+    const grave = makeBuilding(BuildingType.GRAVESTONE, Faction.PLAYER, move.to.x, move.to.y);
+    cursedState.buildings[grave.id] = grave;
+    cursedState.grid[grave.position.y]![grave.position.x]!.buildingId = grave.id;
+    const cursed = runEnemyTurn(cursedState).finalState.gameStats.damageDealt;
+    random.mockRestore();
+    expect(normal).toBeGreaterThan(0);
+    expect(cursed).toBeGreaterThan(normal);
+  });
+
   it("Watchtower deals overwatch damage when enemy enters its range", () => {
     const { state, enemyId } = buildOverwatchState({ buildingType: BuildingType.WATCHTOWER });
     const hpBefore = state.units[enemyId]!.stats.currentHp;

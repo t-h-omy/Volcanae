@@ -40,7 +40,7 @@ import { checkGameConditions } from './gameConditions';
 import { useFloaterStore } from './floaterStore';
 import { useAnimationStore } from './animationStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
-import { playGravestoneRise } from './unitPresentation';
+import { playGravestoneRise, playUnitRise } from './unitPresentation';
 import { useCaveScreamsStore } from './caveScreamsStore';
 import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
@@ -54,11 +54,11 @@ import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, saveSeenHintsFo
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
-import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, getGrantedTags, getRemovedTags, getStatMods, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
+import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
 import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
-import { getTagsFromActiveSpecialists, isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
-import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast } from './spellSystem';
+import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
+import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
 import { getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { useShockwaveStore } from './shockwaveStore';
@@ -123,6 +123,16 @@ export function addDirectQorkDeathVfx(
     durationMs: tile?.status === TileStatus.CORRUPTED
       ? ANIMATION.CORRUPTION_APPLIED_VFX_MS
       : ANIMATION.CORRUPTION_FIZZLE_VFX_MS,
+  });
+}
+
+function addGraveSoulWisp(from: Position, to: Position): void {
+  const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
+    ? RENDER.TILE_SIZE_MOBILE : RENDER.TILE_SIZE_DESKTOP;
+  const toPx = (position: Position) => ({ x: (position.x + 0.5) * tileSize, y: (position.y + 0.5) * tileSize });
+  useCombatAnimationStore.getState().addLineVfx({
+    id: crypto.randomUUID(), fromPx: toPx(from), toPx: toPx(to),
+    variant: 'SOUL_WISP', durationMs: ANIMATION.SOUL_WISP_LINE_MS, tone: 'NECRO',
   });
 }
 
@@ -307,7 +317,6 @@ interface GameActions {
   /** Explore a cave mountain tile: spawns a cave monster near it */
   exploreCave: (tilePos: Position) => void;
   /** Revive a fallen infantry unit from a Gravestone building (costs 1 arcane crystal) */
-  reviveUnit: (buildingId: string) => void;
   /** Raise a flying Gargoyle from any player Gravestone (Deathmender specialist; costs arcane crystals) */
   raiseGargoyle: (buildingId: string) => void;
   /** Consume a Gravestone under a player Ghoul for a level-up or full heal. */
@@ -1446,121 +1455,8 @@ export const useGameStore = create<GameStore>()(
       }
     },
 
-    reviveUnit: (buildingId: string) => {
-      set((state) => {
-        const building = state.buildings[buildingId];
-        if (!building || building.type !== BuildingType.GRAVESTONE) return;
-        if (building.faction !== Faction.PLAYER) return;
-        if (!building.gravesUnitType) return;
-        // Must have at least 1 arcane crystal
-        if (state.arcaneCrystals < ABILITIES.REVIVE_CRYSTAL_COST) return;
-        // Revive is only available when the Deathmender specialist (or another
-        // source) grants the REVIVABLE tag to this unit type. LEAVES_GRAVESTONE
-        // from the tech tree allows gravestones to spawn but NOT to be revived.
-        const specialistTags = getTagsFromActiveSpecialists(state, building.gravesUnitType);
-        if (!specialistTags.includes(UnitTag.REVIVABLE)) return;
-        // Cannot revive if a unit is standing on the tile
-        const tile = state.grid[building.position.y][building.position.x];
-        if (tile.unitId !== null) return;
-
-        const unitType: UnitType = building.gravesUnitType;
-
-        // Collect tags from tech and active specialists
-        const baseTags = [...(UNIT_DEFINITIONS[unitType]?.tags ?? [])];
-        for (const tag of getGrantedTags(state, unitType)) {
-          if (!baseTags.includes(tag)) baseTags.push(tag);
-        }
-        for (const tag of getTagsFromActiveSpecialists(state, unitType)) {
-          if (!baseTags.includes(tag)) baseTags.push(tag);
-        }
-        const removedTags = getRemovedTags(state, unitType);
-        const spawnTags = baseTags.filter((t) => !removedTags.includes(t));
-        // Revived units must not leave a second gravestone on death.
-        if (!spawnTags.includes(UnitTag.NO_GRAVESTONE)) {
-          spawnTags.push(UnitTag.NO_GRAVESTONE);
-        }
-
-        // Revived units must not leave another gravestone on death — prevents infinite loops.
-        if (!spawnTags.includes(UnitTag.NO_GRAVESTONE)) {
-          spawnTags.push(UnitTag.NO_GRAVESTONE);
-        }
-
-        const unitId = generateId('unit');
-        state.units[unitId] = {
-          id: unitId,
-          type: unitType,
-          faction: Faction.PLAYER,
-          position: { x: building.position.x, y: building.position.y },
-          stats: {
-            maxHp: UNIT_DEFINITIONS[unitType].maxHp,
-            currentHp: UNIT_DEFINITIONS[unitType].maxHp,
-            attack: UNIT_DEFINITIONS[unitType].attack,
-            defense: UNIT_DEFINITIONS[unitType].defense,
-            moveRange: UNIT_DEFINITIONS[unitType].moveRange,
-            discoverRadius: UNIT_DEFINITIONS[unitType].discoverRadius,
-            triggerRange: UNIT_DEFINITIONS[unitType].triggerRange,
-            movementActions: UNIT_DEFINITIONS[unitType].movementActions,
-            attackRange: UNIT_DEFINITIONS[unitType].attackRange,
-          },
-          tags: spawnTags,
-          hasMovedThisTurn: true,
-          hasAttackedThisTurn: true,
-          hasCapturedThisTurn: true,
-          hasTradedThisTurn: false,
-          hasConstructedThisTurn: true,
-          hasDestroyedThisTurn: true,
-          hasUsedPostAttackMoveThisTurn: false,
-          bloodlustAttackAvailable: false,
-          xp: 0,
-          level: 1,
-          lastMovedTurn: 0,
-          pinnedUntilTurn: 0,
-          distractionDefPenalty: 0,
-        };
-
-        // Apply stat mods from unlocked tech nodes (same as recruitUnit)
-        const revivedUnit = state.units[unitId];
-        for (const mod of getStatMods(state, unitType)) {
-          if (mod.mode === 'add') {
-            (revivedUnit.stats[mod.stat] as number) += mod.value;
-          } else {
-            (revivedUnit.stats[mod.stat] as number) = Math.round(
-              (revivedUnit.stats[mod.stat] as number) * (1 + mod.value / 100),
-            );
-          }
-        }
-        revivedUnit.stats.currentHp = revivedUnit.stats.maxHp;
-
-        // Place the unit on the tile and remove the gravestone
-        tile.unitId = unitId;
-        tile.buildingId = null;
-        cleanupRoostedUnits(state, buildingId);
-        delete state.buildings[buildingId];
-
-        // Deduct the crystal cost
-        state.arcaneCrystals -= ABILITIES.REVIVE_CRYSTAL_COST;
-
-        // Deselect the building
-        if (state.selectedBuildingId === buildingId) {
-          state.selectedBuildingId = null;
-        }
-
-        // Trigger purple revive VFX
-        const { addFloater } = useFloaterStore.getState();
-        addFloater({
-          value: 0,
-          label: `✨ ${t('floater.revived')}`,
-          x: building.position.x,
-          y: building.position.y,
-          isEnemy: false,
-          floaterType: 'revive',
-        });
-
-        updateDiscovery(state);
-      });
-    },
-
     raiseGargoyle: (buildingId: string) => {
+      let raised: { id: string; position: Position; revealed: boolean } | null = null;
       set((state) => {
         const building = state.buildings[buildingId];
         if (!building || building.type !== BuildingType.GRAVESTONE) return;
@@ -1583,6 +1479,7 @@ export const useGameStore = create<GameStore>()(
         }
 
         const unitId = generateId('unit_gargoyle');
+        raised = { id: unitId, position: { ...building.position }, revealed: tile.isRevealed };
         state.units[unitId] = {
           id: unitId,
           type: UnitType.GARGOYLE,
@@ -1640,6 +1537,10 @@ export const useGameStore = create<GameStore>()(
 
         updateDiscovery(state);
       });
+      if (raised) {
+        const unit = raised as { id: string; position: Position; revealed: boolean };
+        playUnitRise(unit.id, unit.position, unit.revealed);
+      }
     },
 
     consumeGravestone: (unitId: string) => {
@@ -1743,7 +1644,7 @@ export const useGameStore = create<GameStore>()(
           const tile = state.grid[position.y]?.[position.x];
           if (tile && tile.unitId === unitId) tile.unitId = null;
           delete state.units[unitId];
-          state.gameStats.unitsLost += 1;
+          if (original.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
 
           // Show "Risen" floater for the player-turn tick brandmark death path
           useFloaterStore.getState().addFloater({
@@ -2050,6 +1951,9 @@ export const useGameStore = create<GameStore>()(
       let createdLeashedUnit = false;
       let createdMagePortal = false;
       const createdGravestoneIds: string[] = [];
+      const raisedUnits: Array<{ id: string; position: Position; revealed: boolean }> = [];
+      const markedPositions: Position[] = [];
+      const graveWisps: Array<{ from: Position; to: Position }> = [];
       set((state) => {
         if (!state.pendingSpellCast) return;
         const { mageId, spellId } = state.pendingSpellCast;
@@ -2127,6 +2031,14 @@ export const useGameStore = create<GameStore>()(
           bloodRushRecipientPositions,
         );
         if (!ok) return;
+        for (const unit of Object.values(state.units)) {
+          if (!unitsBefore[unit.id] && (unit.type === UnitType.SKELETON || unit.type === UnitType.GHOUL)) {
+            raisedUnits.push({ id: unit.id, position: { ...unit.position }, revealed: !!state.grid[unit.position.y]?.[unit.position.x]?.isRevealed });
+          }
+          if (spellId === 'GRAVE_MARK' && unit.tags.includes(UnitTag.GRAVE_MARKED)
+            && !unitsBefore[unit.id]?.tags.includes(UnitTag.GRAVE_MARKED)
+            && state.grid[unit.position.y]?.[unit.position.x]?.isRevealed) markedPositions.push({ ...unit.position });
+        }
         if (spellId === 'CRYSTALLIZE') {
           crystallineVfxPositions = CRYSTALLINE_OFFSETS.flatMap(([dx, dy]) => {
             const position = { x: targetPosition.x + dx, y: targetPosition.y + dy };
@@ -2141,6 +2053,11 @@ export const useGameStore = create<GameStore>()(
             if (building.type === BuildingType.GRAVESTONE && !buildingIdsBefore.has(building.id) &&
                 state.grid[building.position.y]?.[building.position.x]?.isRevealed) {
               createdGravestoneIds.push(building.id);
+              const deadMarkedUnit = Object.values(unitsBefore).find((unit) =>
+                unit.position.x === building.position.x && unit.position.y === building.position.y
+                && unit.tags.includes(UnitTag.GRAVE_MARKED) && !state.units[unit.id]);
+              const marker = deadMarkedUnit?.graveMarkedByUnitId ? state.units[deadMarkedUnit.graveMarkedByUnitId] : undefined;
+              if (marker) graveWisps.push({ from: { ...building.position }, to: { ...marker.position } });
             }
           }
         }
@@ -2209,6 +2126,8 @@ export const useGameStore = create<GameStore>()(
         checkGameConditions(state);
       });
       for (const id of createdGravestoneIds) playGravestoneRise(id);
+      for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
+      for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
       if (crystalLightningEvents !== null && crystalLightningResolvedState !== null) {
         useAnimationStore.getState().enqueue(crystalLightningEvents, crystalLightningResolvedState);
       }
@@ -2230,6 +2149,18 @@ export const useGameStore = create<GameStore>()(
       // Fire SFX triggers outside the immer mutation (side-effect).
       // triggerSpellSfx is a no-op until real audio assets are wired.
       if (castSpellId !== null) {
+        if (castSpellId === 'DEATHS_DOOR') {
+          const state = useGameStore.getState();
+          const targetId = state.grid[targetPosition.y]?.[targetPosition.x]?.unitId;
+          const target = targetId ? state.units[targetId] : undefined;
+          if (target) {
+            const amount = getDeathsDoorAttackBonus(target.type);
+            useFloaterStore.getState().addFloater({
+              value: 0, label: `⚔️ ${t('floater.attackGain', { amount })}`,
+              x: targetPosition.x, y: targetPosition.y, isEnemy: false, floaterType: 'levelup',
+            });
+          }
+        }
         if (castSpellId === 'EMBERBIND' || castSpellId === 'RAISE_SKELETON') {
           triggerSpellSfx('summon');
         } else if (castSpellId === 'FROSTCRAFT') {
@@ -2326,6 +2257,15 @@ export const useGameStore = create<GameStore>()(
             y: targetPosition.y * tileSize + tileSize / 2,
           };
           const store = useCombatAnimationStore.getState();
+          for (const [index, position] of markedPositions.entries()) {
+            store.addLineVfx({
+              id: crypto.randomUUID(), fromPx,
+              toPx: { x: position.x * tileSize + tileSize / 2, y: position.y * tileSize + tileSize / 2 },
+              variant: 'SOUL_WISP', durationMs: ANIMATION.SOUL_WISP_LINE_MS,
+              delayMs: index * ANIMATION.SOUL_WISP_STAGGER_MS,
+              ...(magePath ? { tone: magePath } : {}),
+            });
+          }
           if (capturedAmplificationCarrierPosition !== null) {
             const carrierPx = {
               x: capturedAmplificationCarrierPosition.x * tileSize + tileSize / 2,
@@ -3030,6 +2970,7 @@ export const useGameStore = create<GameStore>()(
       let emberLevelUpFired = false;
       const directQorkDeathPositions: Position[] = [];
       let createdGravestoneId: string | null = null;
+      let soulWisp: { from: Position; to: Position } | null = null;
       set((state) => {
         switch (event.type) {
           case 'ENEMY_SPAWN': {
@@ -3265,17 +3206,30 @@ export const useGameStore = create<GameStore>()(
               const unitType = unit.type;
               const unitTags = [...unit.tags];
               const deathPos = { x: unit.position.x, y: unit.position.y };
+              const markerId = unit.graveMarkedByUnitId;
               delete state.units[event.unitId];
               if (shouldSpawnBrandmarkReplacement) {
                 spawnEnemyEmberDemon(state, event.brandmarkSpawnPosition!);
               }
               if (!unitTags.includes(UnitTag.BRANDMARKED)) {
-                const graveId = tryLeaveGravestone(
-                  state,
-                  { faction: unitFaction, tags: unitTags, type: unitType },
-                  deathPos,
-                );
+                const resolved = useAnimationStore.getState().resolvedState;
+                let graveId: string | null = null;
+                if (resolved) {
+                  const resolvedId = resolved.grid[deathPos.y]?.[deathPos.x]?.buildingId;
+                  const grave = resolvedId ? resolved.buildings[resolvedId] : undefined;
+                  if (grave?.type === BuildingType.GRAVESTONE && !tile.buildingId && !state.buildings[grave.id]) {
+                    state.buildings[grave.id] = { ...grave, position: { ...grave.position } };
+                    tile.buildingId = grave.id;
+                    graveId = grave.id;
+                  }
+                } else {
+                  graveId = tryLeaveGravestone(state, { faction: unitFaction, tags: unitTags, type: unitType }, deathPos);
+                }
                 if (!options.silent && tile.isRevealed) createdGravestoneId = graveId;
+                const marker = markerId ? state.units[markerId] : undefined;
+                if (graveId && marker && unitTags.includes(UnitTag.GRAVE_MARKED) && tile.isRevealed && !options.silent) {
+                  soulWisp = { from: deathPos, to: { ...marker.position } };
+                }
               }
             }
             break;
@@ -3758,6 +3712,29 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'EMBER_ROT_TICK': {
+            for (const hit of event.hits) {
+              const damagedUnit = state.units[hit.unitId];
+              if (damagedUnit) {
+                applyUnitDamage(damagedUnit, hit.damageAmount);
+                updateBerserkLatch(damagedUnit);
+              }
+              if (!options.silent && damagedUnit &&
+                damagedUnit.tunnelState !== 'DIGGING_IN' && damagedUnit.tunnelState !== 'UNDERGROUND' &&
+                damagedUnit.tunnelState !== 'EMERGING' &&
+                state.grid[hit.position.y]?.[hit.position.x]?.isRevealed) {
+                useFloaterStore.getState().addFloater({
+                  value: hit.amount,
+                  x: hit.position.x,
+                  y: hit.position.y,
+                  isEnemy: damagedUnit?.faction !== Faction.PLAYER,
+                  floaterType: 'damage',
+                });
+              }
+            }
+            break;
+          }
+
           case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY': {
             const mage = state.units[event.mageId];
             for (const hit of event.hits) {
@@ -3813,7 +3790,8 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
-          case 'CHAMBER_HEALING': {
+          case 'CHAMBER_HEALING':
+          case 'GRAVE_BLESSING_HEALING': {
             for (const heal of event.heals) {
               const healedUnit = state.units[heal.unitId];
               if (!healedUnit) continue;
@@ -3821,13 +3799,16 @@ export const useGameStore = create<GameStore>()(
                 healedUnit.stats.maxHp,
                 healedUnit.stats.currentHp + heal.amount,
               );
-              useFloaterStore.getState().addFloater({
-                value: heal.amount,
-                x: heal.position.x,
-                y: heal.position.y,
-                isEnemy: false,
-                floaterType: 'heal',
-              });
+              if (event.type === 'CHAMBER_HEALING' ||
+                (!options.silent && state.grid[heal.position.y]?.[heal.position.x]?.isRevealed)) {
+                useFloaterStore.getState().addFloater({
+                  value: heal.amount,
+                  x: heal.position.x,
+                  y: heal.position.y,
+                  isEnemy: false,
+                  floaterType: 'heal',
+                });
+              }
             }
             break;
           }
@@ -4142,6 +4123,10 @@ export const useGameStore = create<GameStore>()(
             assertNever(event);
         }
       });
+      if (soulWisp) {
+        const wisp = soulWisp as { from: Position; to: Position };
+        addGraveSoulWisp(wisp.from, wisp.to);
+      }
       if (createdGravestoneId) {
         playGravestoneRise(createdGravestoneId);
         const grave = useGameStore.getState().buildings[createdGravestoneId];

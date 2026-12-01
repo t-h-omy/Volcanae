@@ -15,6 +15,7 @@ export type UnitAnimationState =
   | { type: 'LUNGE'; dx: number; dy: number }
   | { type: 'RECOIL'; dx: number; dy: number }
   | { type: 'HIT' }
+  | { type: 'RISE' }
   | { type: 'DYING' }
   | { type: 'LEVEL_UP' }
   | { type: 'XP_GAIN' }
@@ -102,6 +103,7 @@ export type TileVfxVariant =
   | 'STUN_BLOCKED_SHIELD'
   | 'DEFENSE_IGNORED'
   | 'HEAL'
+  | 'EMBER_ROT_DAMAGE'
   | 'SPELL_IMPACT'
   | 'SPELL_CASTER_PULSE'
   | 'SPELL_IMPACT_STUN'
@@ -141,6 +143,7 @@ export type LineVfxVariant =
   | 'PIERCE_LINE'
   | 'CRYSTAL_LIGHTNING'
   | 'BLOOD_RUSH'
+  | 'SOUL_WISP'
   | 'RESONANCE_WAVE';
 
 export interface LineVfx {

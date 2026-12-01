@@ -164,6 +164,30 @@ describe('Summon Ghoul', () => {
     globalThis.indexedDB = new IDBFactory();
   });
 
+  it.each([
+    ['player Ghoul', UnitType.GHOUL, TileType.PLAINS, true],
+    ['player Ghoul on forest', UnitType.GHOUL, TileType.FOREST, false],
+    ['other player unit', UnitType.SWORDSMAN, TileType.PLAINS, false],
+  ])('creates a grave for a kill by %s when valid', (_label, type, terrain, expected) => {
+    const attacker = makeUnit(type, { x: 3, y: 5 });
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 5 }, Faction.ENEMY);
+    enemy.stats.currentHp = 1;
+    const state = makeState([attacker, enemy]);
+    state.grid[enemy.position.y][enemy.position.x].terrainType = terrain;
+    const result = produce(state, (draft) => { resolveAttack(draft, attacker.id, enemy.id, true); });
+    expect(!!result.grid[enemy.position.y][enemy.position.x].buildingId).toBe(expected);
+  });
+
+  it('creates a grave when a player Ghoul kills an attacker by counterattack', () => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 4, y: 5 });
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    enemy.stats.currentHp = 1;
+    const state = makeState([ghoul, enemy]);
+    const result = produce(state, (draft) => { resolveAttack(draft, enemy.id, ghoul.id, true); });
+    const graveId = result.grid[enemy.position.y][enemy.position.x].buildingId;
+    expect(graveId && result.buildings[graveId]).toMatchObject({ type: BuildingType.GRAVESTONE, faction: Faction.PLAYER });
+  });
+
   it('registers the seven-crystal tech as a child of Raise Skeleton and unlocks the spell', () => {
     const raise = TECH_TREE.findIndex((node) => node.id === 'RAISE_SKELETON');
     const node = TECH_TREE.find((candidate) => candidate.id === 'SUMMON_GHOUL');
@@ -432,7 +456,7 @@ describe('Summon Ghoul', () => {
     expect(afterBurst.units[infestedGhoul.id].stats.currentHp).toBe(
       beforeBurstHp - MAGE.INFESTED_DEATH_BURST_DAMAGE,
     );
-    expect(afterBurst.units[burstVictim.id]).toBeUndefined();
+    expect(afterBurst.units[burstVictim.id].stats.currentHp).toBe(0);
 
     const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 3, y: 5 });
     const sacrifice = makeUnit(UnitType.SPEARMAN, { x: 4, y: 5 });

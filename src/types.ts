@@ -81,7 +81,7 @@ export const BuildingType = {
   MAGMASPYR: 'MAGMASPYR',
   EMBERNEST: 'EMBERNEST',
   CRYSTAL_CHAMBER: 'CRYSTAL_CHAMBER',
-  /** Grave left behind by a fallen REVIVABLE infantry unit */
+  /** Grave left on the battlefield and used by Necromancer spells */
   GRAVESTONE: 'GRAVESTONE',
   /** A stun trap created from a gravestone via the Grave Trap spell */
   GRAVE_TRAP: 'GRAVE_TRAP',
@@ -231,6 +231,8 @@ export const SpellId = {
   SUMMON_GHOUL: 'SUMMON_GHOUL',
   LAVA_MOLD: 'LAVA_MOLD',
   GRAVE_MARK: 'GRAVE_MARK',
+  EMBER_ROT: 'EMBER_ROT',
+  GRAVE_BLESSING: 'GRAVE_BLESSING',
   DEATHS_DOOR: 'DEATHS_DOOR',
   EMBALM: 'EMBALM',
   PORTAL: 'PORTAL',
@@ -269,6 +271,20 @@ export const TechFlag = {
   CHAMBER_HEALING: 'CHAMBER_HEALING',
 } as const;
 export type TechFlag = (typeof TechFlag)[keyof typeof TechFlag];
+
+/** Zone carried by a player Gravestone. */
+export const GraveZone = {
+  EMBER_ROT: 'EMBER_ROT',
+  GRAVE_BLESSING: 'GRAVE_BLESSING',
+} as const;
+export type GraveZone = (typeof GraveZone)[keyof typeof GraveZone];
+
+export interface GraveZoneCell {
+  zone: GraveZone;
+  sourceX: number;
+  sourceY: number;
+  order: number;
+}
 
 /** Statuses that can be applied to a tile. Mutually exclusive — a new status overwrites the previous one. */
 export const TileStatus = {
@@ -354,8 +370,6 @@ export const UnitTag = {
   SPLASH: 'SPLASH',
   /** Spearman unit can move and attack immediately after being recruited */
   READY: 'READY',
-  /** Spearman unit leaves a Gravestone building on death that can be revived */
-  REVIVABLE: 'REVIVABLE',
   // ── Mage system tags ────────────────────────────────────────────────────────
   /** Lava-faction unit. Immune to BURNING tile damage. Persists across faction changes (e.g., player-controlled Ember Demons retain LAVA). */
   LAVA: 'LAVA',
@@ -379,6 +393,8 @@ export const UnitTag = {
   DEATHLESS: 'DEATHLESS',
   /** Permanently turned undead; loses Summoned restrictions and Build and Capture. */
   EMBALMED: 'EMBALMED',
+  /** Takes no counter-damage when attacking. Not suppressed on Corrupted tiles. */
+  NUMB: 'NUMB',
   // ── Combat modifier tags ──────
   /** On hit, deals AoE damage to enemy units adjacent to both attacker and defender. Ignores Phalanx defense. */
   CLEAVE: 'CLEAVE',
@@ -520,6 +536,8 @@ export interface Unit {
   tags: UnitTag[];
   /** End-of-turn expiry for DEATHLESS protection. */
   deathlessUntilTurn?: number;
+  /** Mage that applied GRAVE_MARKED. Presentation only. */
+  graveMarkedByUnitId?: string | null;
   hasMovedThisTurn: boolean;
   hasAttackedThisTurn: boolean;
   hasConstructedThisTurn: boolean;
@@ -735,6 +753,10 @@ export interface Building {
    * Only set for GRAVESTONE buildings; undefined for all others.
    */
   gravesUnitType?: UnitType | null;
+  /** Zone carried by this GRAVESTONE. */
+  graveZone?: GraveZone | null;
+  /** Order stamp of the zone. The highest stamp wins on overlapping tiles. */
+  graveZoneOrder?: number;
   /**
    * For GRAVE_TRAP buildings: number of turns a triggering unit is stunned.
    * Defaults to ABILITIES.GRAVE_TRAP_STUN_TURNS at creation time.
@@ -909,6 +931,8 @@ export interface SpawnBudgetSnapshot {
 /** Complete game state */
 export interface GameState {
   turn: number;
+  /** Monotonic source for Building.graveZoneOrder. */
+  graveZoneCounter?: number;
   phase: GamePhase;
   grid: Tile[][];
   units: Record<string, Unit>;

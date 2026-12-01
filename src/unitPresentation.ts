@@ -2,6 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { ANIMATION } from '../config/animation';
 import { UNIT_BACKGROUND_EFFECT_PRIORITY } from '../config/render';
 import { useCombatAnimationStore } from './combatAnimationStore';
+import type { Position } from './types';
+
+export function playUnitRise(unitId: string, position: Position, revealed: boolean): void {
+  if (!revealed) return;
+  const store = useCombatAnimationStore.getState();
+  store.setUnitAnimation(unitId, { type: 'RISE' });
+  store.addTileVfx({
+    id: crypto.randomUUID(), x: position.x, y: position.y,
+    variant: 'GRAVESTONE_CONSUMED', durationMs: ANIMATION.GRAVESTONE_CONSUMED_MS,
+  });
+  setTimeout(() => {
+    const current = useCombatAnimationStore.getState();
+    if (current.unitAnimations.get(unitId)?.type === 'RISE') current.setUnitAnimation(unitId, null);
+  }, ANIMATION.UNIT_RISE_MS);
+}
 
 export function playGravestoneRise(buildingId: string): void {
   useCombatAnimationStore.getState().setBuildingAnimation(buildingId, 'GRAVESTONE_RISE');

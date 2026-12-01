@@ -8,7 +8,7 @@ import type { Draft } from 'immer';
 import { current, produce } from 'immer';
 import { Faction, UnitType, UnitTag, BuildingType, TileType, TileStatus } from './types';
 import { UNIT_DEFINITIONS, MAP, TERRAIN, AI_SCORING, AI_RECRUITMENT, XP, DIFFICULTY_MULTIPLIER, SANCTUM_COLLAPSE, ABILITIES, SPAWN_BUDGET, AI_TRACE } from './gameConfig';
-import { resolveAttack, calculateCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone } from './combatSystem';
+import { resolveAttack, calculateCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone, getGravestoneDefensePenalty } from './combatSystem';
 import { isTileWithinEdgeCircleRange, edgeCircleDistance } from './rangeUtils';
 import { initiateCapture, canCapture, isBuildingCapturable } from './captureSystem';
 import { corruptTerrain, processMagmaSpyrAttacks, processEmberNestSpawns } from './corruptionSystem';
@@ -23,7 +23,7 @@ import {
   getTauntRestrictedAttackTargets,
 } from './unitActions';
 import { sweepLeashes, sweepAmplifications } from './spellSystem';
-import { checkGraveTrapTrigger, checkScoutTrapTrigger, resolveSlide } from './movementSystem';
+import { checkGraveTrapTrigger, checkScoutTrapTrigger, resolveSlide, triggerOccupiedGraveTraps } from './movementSystem';
 import { tryBeginTunnel, processTunnelTurn } from './tunnelSystem';
 import { cleanupPortals, cleanupExpiredPortalsEndOfTurn, tryPlanPortalCast, castPortal, resolvePortalEntry, processPendingPortalTeleports, getPlayerFrontlineRow } from './portalSystem';
 import { cleanupRoostedUnits, getRoostedUnits } from './buildingRemoval';
@@ -31,6 +31,7 @@ import { isUnitOnCorruptedTile } from './tileStatusSystem';
 import { isMageUnit } from './unitTraits';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
+import { processEmberRotTick } from './graveZoneSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
 import { isCounterThemeUnitType, pickUnitFromTheme, scoreCountersForPlayer } from './waveThemeSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
@@ -1313,6 +1314,7 @@ function triggerPreventiveStrike(
     // normal attack against this specific enemy unit.
     const attackerCombatant = unitToCombatant(unit);
     const defenderCombatant = unitToCombatant(enemyUnit);
+    defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, enemyUnit));
     const normalCombat = calculateCombatFromStats(attackerCombatant, defenderCombatant);
     const strikeRaw = normalCombat.defenderHpLost * (ABILITIES.PREVENTIVE_STRIKE_DAMAGE_PERCENT / 100);
     const strikeDamage = Math.max(1, Math.round(strikeRaw));
@@ -1439,6 +1441,7 @@ function triggerGarrisonOverwatch(
     const bCombatant = buildingToCombatant(building);
     if (!bCombatant) continue;
     const eCombatant = unitToCombatant(enemyUnit);
+    eCombatant.defense = Math.max(0, eCombatant.defense - getGravestoneDefensePenalty(state, enemyUnit));
     const normalCombat = calculateCombatFromStats(bCombatant, eCombatant);
     const strikeRaw = normalCombat.defenderHpLost * (ABILITIES.PREVENTIVE_STRIKE_DAMAGE_PERCENT / 100);
     const strikeDamage = Math.max(1, Math.round(strikeRaw));
@@ -4408,6 +4411,9 @@ export function runEnemyTurn(
     // 2a. Clean up expired/orphaned portals at the start of each enemy turn
     cleanupPortals(draft, events);
 
+    // 2a2. Armed Grave Traps with an enemy standing on them trigger now.
+    triggerOccupiedGraveTraps(draft, events);
+
     // 2b. Cave monster AI (dedicated, separate from standard enemy AI)
     if (traceCollector) traceCollector.setThreats(startThreats);
     runCaveMonsterAi(draft, events, traceCollector ?? undefined, startThreats);
@@ -4435,6 +4441,7 @@ export function runEnemyTurn(
         if (currentUnit.pinnedUntilTurn >= draft.turn) {
           currentUnit.hasMovedThisTurn = true;   // block movement
           currentUnit.hasAttackedThisTurn = true; // block attack
+          break;
         }
         // Tunnel mechanic — pre-empts normal AI for TUNNEL-tagged units
         if (currentUnit.tags.includes(UnitTag.TUNNEL)) {
@@ -4513,6 +4520,7 @@ export function runEnemyTurn(
     spawnEnemyUnits(draft, events);
 
     processInfestedFactionTurn(draft, Faction.ENEMY, events);
+    processEmberRotTick(draft, events);
     processCorruptedQorkDrain(draft, Faction.ENEMY, events);
 
     // 4. Reset enemy unit action flags for next turn

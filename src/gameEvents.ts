@@ -7,6 +7,14 @@ import type { Faction, Position, BuildingType, Unit, Building, Portal } from './
 
 export type GameEvent =
   | {
+      type: 'EMBER_ROT_TICK';
+      hits: Array<{ unitId: string; position: Position; amount: number; damageAmount: number }>;
+    }
+  | {
+      type: 'GRAVE_BLESSING_HEALING';
+      heals: Array<{ unitId: string; position: Position; amount: number }>;
+    }
+  | {
       type: 'CHAMBER_HEALING';
       chambers: Array<{ buildingId: string; position: Position }>;
       heals: Array<{ unitId: string; position: Position; amount: number }>;

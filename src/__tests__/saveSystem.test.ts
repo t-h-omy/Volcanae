@@ -7,13 +7,14 @@ import {
   importSlotFromFile,
   isSlotCompatible,
   loadSlot,
+  migrateState,
   openSaveDb,
   saveSlotStrict,
   SAVE_VERSION,
 } from '../saveSystem';
 import { SAVE } from '../gameConfig';
 import { useLocaleStore } from '../i18n/localeStore';
-import { TileStatus, TileType } from '../types';
+import { TileStatus, TileType, UnitTag, UnitType } from '../types';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -36,7 +37,7 @@ describe('getNextDefaultSlotName', () => {
       });
       db.close();
 
-      expect(SAVE_VERSION).toBe(27);
+      expect(SAVE_VERSION).toBe(28);
       expect(isSlotCompatible({ id: 'old', name: 'Old', version: 23, savedAt: 0, turn: 1, difficulty: 'STANDARD' })).toBe(false);
       expect(isSlotCompatible({ id: 'new', name: 'New', version: 24, savedAt: 0, turn: 1, difficulty: 'STANDARD' })).toBe(true);
       expect(await loadSlot('old')).toBeNull();
@@ -45,7 +46,7 @@ describe('getNextDefaultSlotName', () => {
       expect(await importSlotFromFile(Object.assign(oldPayload, { name: 'old.json' }) as File)).toBeNull();
     });
 
-    it('loads a version 25 state at version 27 with Crystalline tile status intact', async () => {
+    it('loads a version 25 state with Crystalline tile status intact', async () => {
       const state = generateInitialGameState();
       const tile = state.grid.flat().find((candidate) =>
         candidate.terrainType === TileType.PLAINS && !candidate.isLava,
@@ -68,6 +69,23 @@ describe('getNextDefaultSlotName', () => {
       const state = { ...generateInitialGameState(), turn: 24 };
       await saveSlotStrict({ id: 'current', name: 'Current', state });
       expect((await loadSlot('current'))?.turn).toBe(24);
+    });
+
+    it('migrates skeleton and legacy tags from version 27 idempotently', () => {
+      const state = generateInitialGameState();
+      const [skeleton, other] = Object.values(state.units);
+      skeleton.type = UnitType.SKELETON;
+      skeleton.tags = [];
+      other.tags = ['REVIVABLE' as UnitTag, ...other.tags];
+
+      const migrated = migrateState({ version: 27, state });
+      expect(migrated).not.toBeNull();
+      expect(migrated!.units[skeleton.id].tags).toEqual(expect.arrayContaining([UnitTag.READY, UnitTag.NUMB]));
+      expect(Object.values(migrated!.units).every((unit) => !(unit.tags as string[]).includes('REVIVABLE'))).toBe(true);
+
+      const again = migrateState({ version: SAVE_VERSION, state: migrated! });
+      expect(again!.units[skeleton.id].tags.filter((tag) => tag === UnitTag.READY)).toHaveLength(1);
+      expect(again!.units[skeleton.id].tags.filter((tag) => tag === UnitTag.NUMB)).toHaveLength(1);
     });
   });
 

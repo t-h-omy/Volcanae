@@ -317,6 +317,8 @@ describe('SP-13 Hellbinder — RAISE_SKELETON spell', () => {
     const skeleton = Object.values(next.units).find((u) => u.type === UnitType.SKELETON);
     expect(skeleton).toBeDefined();
     expect(skeleton!.tags).toContain(UnitTag.SUMMONED);
+    expect(skeleton!.tags).toContain(UnitTag.READY);
+    expect(skeleton!.tags).toContain(UnitTag.NUMB);
     expect(skeleton!.tags).toContain(UnitTag.RAGE);
     expect(skeleton!.tags).toContain(UnitTag.CLEAVE);
   });

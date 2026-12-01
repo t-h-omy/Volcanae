@@ -1785,6 +1785,65 @@
 .line-vfx--tone-necro { --vfx-tone-primary: var(--path-necro-primary); --vfx-tone-glow: var(--path-necro-glow); --vfx-tone-deep: var(--path-necro-deep); }
 .line-vfx--tone-ember { --vfx-tone-primary: var(--path-ember-primary); --vfx-tone-glow: var(--path-ember-glow); --vfx-tone-deep: var(--path-ember-deep); }
 
+.line-vfx--soul-wisp,
+.line-vfx--soul-wisp-strand {
+  fill: none;
+  stroke: var(--vfx-tone-glow);
+  stroke-width: 4px;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px var(--vfx-tone-primary));
+  animation: soulWisp var(--line-vfx-duration) ease-out var(--line-vfx-delay) forwards;
+}
+.line-vfx--soul-wisp-strand { stroke-width: 1.5px; }
+@keyframes soulWisp {
+  0% { opacity: 0; stroke-dashoffset: 1; }
+  20% { opacity: 0.7; }
+  70% { opacity: 0.7; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dashoffset: 0; }
+}
+:root.reduce-motion .line-vfx--soul-wisp,
+:root.reduce-motion .line-vfx--soul-wisp-strand {
+  stroke-dashoffset: 0;
+  animation-name: spellCastReducedMotion;
+}
+
+.tile--grave-curse {
+  --grave-curse-pulse-duration: 2.4s;
+}
+.tile--grave-curse .grave-curse-glow {
+  z-index: 1;
+  animation: graveCursePulse var(--grave-curse-pulse-duration) ease-in-out infinite;
+}
+@keyframes graveCursePulse {
+  0%, 100% { box-shadow: inset 0 0 8px color-mix(in srgb, var(--path-necro-deep) 20%, transparent); }
+  50% { box-shadow: inset 0 0 14px color-mix(in srgb, var(--path-necro-primary) 40%, transparent); }
+}
+:root.reduce-motion .tile--grave-curse .grave-curse-glow {
+  animation: none;
+  box-shadow: inset 0 0 10px color-mix(in srgb, var(--path-necro-primary) 30%, transparent);
+}
+.anim-rise .unit-main-emoji,
+.anim-rise .unit-main-img,
+.anim-rise .missing-sprite {
+  animation: unitRise var(--unit-rise-duration) ease-out both;
+}
+@keyframes unitRise {
+  from { clip-path: inset(100% 0 0 0); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+:root.reduce-motion .anim-rise .unit-main-emoji,
+:root.reduce-motion .anim-rise .unit-main-img,
+:root.reduce-motion .anim-rise .missing-sprite {
+  animation-name: unitRiseReduced;
+}
+@keyframes unitRiseReduced {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @keyframes spellCastLayer {
   0%   { opacity: 0;    stroke-width: 3; }
   15%  { opacity: 1;    stroke-width: var(--concentrated-line-width, 7px); }
@@ -2402,6 +2461,104 @@
   0%   { opacity: 0;    transform: translateY(10%) scale(0.68); }
   35%  { opacity: 0.95; transform: translateY(-4%) scale(1.02); }
   100% { opacity: 0;    transform: translateY(-18%) scale(1.14); }
+}
+
+.tile-vfx--ember-rot-damage {
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--vfx-tone-deep), transparent 70%);
+  animation: emberRotPuff var(--tile-vfx-duration) ease-out forwards;
+}
+
+.tile-vfx--ember-rot-damage::after {
+  content: '';
+  position: absolute;
+  inset: 20%;
+  background: radial-gradient(circle at 25% 35%, var(--vfx-tone-primary) 3%, transparent 5%),
+    radial-gradient(circle at 70% 20%, var(--vfx-tone-primary) 3%, transparent 5%),
+    radial-gradient(circle at 50% 65%, var(--vfx-tone-primary) 3%, transparent 5%);
+  animation: emberRotSpecks var(--tile-vfx-duration) ease-in forwards;
+}
+
+@keyframes emberRotPuff {
+  0% { opacity: 0; transform: scale(0.65); }
+  35% { opacity: 0.85; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.15); }
+}
+
+@keyframes emberRotSpecks {
+  from { transform: translateY(-15%); }
+  to { transform: translateY(35%); }
+}
+
+:root.reduce-motion .tile-vfx--ember-rot-damage { animation-name: spellVfxReducedMotion; }
+:root.reduce-motion .tile-vfx--ember-rot-damage::after { animation: none; }
+
+.tile-zone {
+  pointer-events: none;
+  z-index: 1;
+  --grave-zone-color: var(--path-necro-deep);
+  --grave-zone-mote-color: var(--path-necro-primary);
+  background: radial-gradient(ellipse at center, var(--grave-zone-color), transparent 78%);
+  animation: graveZoneEnter var(--grave-zone-enter) ease-out var(--grave-zone-enter-delay) both;
+}
+
+.tile-highlight { z-index: 1; }
+
+.tile-zone--grave-blessing {
+  --grave-zone-color: var(--path-necro-glow);
+  --grave-zone-mote-color: var(--path-necro-glow);
+}
+
+.tile-zone--leaving {
+  animation: graveZoneLeave var(--grave-zone-leave) ease-in both;
+}
+
+.tile-zone::before,
+.tile-zone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 22% 36%, var(--grave-zone-mote-color) 2%, transparent 4%),
+    radial-gradient(circle at 71% 28%, var(--grave-zone-mote-color) 2%, transparent 4%);
+  animation: graveZoneSink var(--grave-zone-cycle) ease-in-out var(--grave-zone-delay) infinite;
+}
+
+.tile-zone::after {
+  background: radial-gradient(circle at 48% 74%, var(--grave-zone-mote-color) 2%, transparent 4%),
+    radial-gradient(circle at 80% 56%, var(--grave-zone-mote-color) 2%, transparent 4%);
+  animation-delay: calc(var(--grave-zone-delay) - var(--grave-zone-cycle) / 2);
+}
+
+.tile-zone--grave-blessing::before,
+.tile-zone--grave-blessing::after { animation-name: graveZoneRise; }
+
+@keyframes graveZoneEnter {
+  from { opacity: 0; }
+  to { opacity: 0.35; }
+}
+
+@keyframes graveZoneLeave {
+  from { opacity: 0.35; }
+  to { opacity: 0; }
+}
+
+@keyframes graveZoneSink {
+  0%, 100% { opacity: 0; transform: translateY(-12%); }
+  50% { opacity: 0.8; transform: translateY(12%); }
+}
+
+@keyframes graveZoneRise {
+  0%, 100% { opacity: 0; transform: translateY(12%); }
+  50% { opacity: 0.8; transform: translateY(-12%); }
+}
+
+:root.reduce-motion .tile-zone::before,
+:root.reduce-motion .tile-zone::after { animation: none; opacity: 0.4; }
+:root.reduce-motion .tile-zone {
+  animation: graveZoneEnter var(--grave-zone-enter) ease-out both !important;
+}
+:root.reduce-motion .tile-zone--leaving {
+  animation: graveZoneLeave var(--grave-zone-leave) ease-in both !important;
 }
 
 /* ── INVALID_ACTION — red edge pulse, short and subtle ───────────────── */

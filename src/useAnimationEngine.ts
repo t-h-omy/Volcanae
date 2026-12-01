@@ -18,7 +18,7 @@ import { buildingName } from './i18n/entityText';
 import { ANIMATION } from '../config/animation';
 import { MAP, MAGE } from './gameConfig';
 import { RENDER } from '../config/render';
-import { BuildingType, Faction, UnitTag, UnitType } from './types';
+import { BuildingType, Faction, MagicPath, UnitTag, UnitType } from './types';
 import type { GameEvent } from './gameEvents';
 import type { GameState, Position, Unit } from './types';
 import { tryTriggerHint } from './hintSystem';
@@ -32,6 +32,7 @@ import {
   collectLavaVictims,
   getChamberHealingFocus,
   getLavaAdvanceHoldMs,
+  getRevealedCentroid,
   shouldHoldOverviewAfterLava,
 } from './lavaPresentation';
 
@@ -156,6 +157,10 @@ function eventPosition(event: GameEvent): Position {
         isTileRevealed,
         useAnimationStore.getState().cameraTarget,
       );
+    case 'EMBER_ROT_TICK':
+      return getRevealedCentroid(event.hits.map(({ position }) => position), isTileRevealed, useAnimationStore.getState().cameraTarget);
+    case 'GRAVE_BLESSING_HEALING':
+      return getRevealedCentroid(event.heals.map(({ position }) => position), isTileRevealed, useAnimationStore.getState().cameraTarget);
     case 'CLEAVE_DAMAGE':
       return event.position;
     case 'PIERCE_DAMAGE':
@@ -220,6 +225,10 @@ function isTileRevealed(pos: Position): boolean {
   return grid[pos.y][pos.x].isRevealed;
 }
 
+function isUnitUnderground(unit: Unit | undefined): boolean {
+  return unit?.tunnelState === 'DIGGING_IN' || unit?.tunnelState === 'UNDERGROUND' || unit?.tunnelState === 'EMERGING';
+}
+
 export function buildCaveSpecialistExclusionSet(
   state: Pick<GameState, 'globalSpecialistStorage' | 'buildings'>,
 ): Set<string> {
@@ -262,7 +271,7 @@ function isEventVisible(event: GameEvent): boolean {
     case 'UNIT_ATTACK_BUILDING':
       return isTileRevealed(event.attackerPosition) || isTileRevealed(event.buildingPosition);
     case 'UNIT_DEATH':
-      return isTileRevealed(event.position);
+      return !isUnitUnderground(useGameStore.getState().units[event.unitId]) && isTileRevealed(event.position);
     case 'BUILDING_CAPTURE':
       return isTileRevealed(event.position);
     case 'EXPLOSION':
@@ -297,6 +306,10 @@ function isEventVisible(event: GameEvent): boolean {
     case 'CHAMBER_HEALING':
       return event.chambers.some(({ position }) => isTileRevealed(position))
         || event.heals.some(({ position }) => isTileRevealed(position));
+    case 'EMBER_ROT_TICK':
+      return event.hits.some(({ position }) => isTileRevealed(position));
+    case 'GRAVE_BLESSING_HEALING':
+      return event.heals.some(({ position }) => isTileRevealed(position));
     case 'CLEAVE_DAMAGE':
       return isTileRevealed(event.position);
     case 'PIERCE_DAMAGE':
@@ -1383,6 +1396,26 @@ export function useAnimationEngine(): void {
             }
           });
 
+          continue;
+        }
+
+        if (event.type === 'EMBER_ROT_TICK' || event.type === 'GRAVE_BLESSING_HEALING') {
+          if (visible && !resolvingScoutTrap) await panToEvent(event);
+          const entries = event.type === 'EMBER_ROT_TICK' ? event.hits : event.heals;
+          for (const entry of entries) {
+            const { position } = entry;
+            if (!isTileRevealed(position)) continue;
+            useCombatAnimationStore.getState().addTileVfx({
+              id: crypto.randomUUID(),
+              x: position.x,
+              y: position.y,
+              variant: event.type === 'EMBER_ROT_TICK' ? 'EMBER_ROT_DAMAGE' : 'HEAL',
+              durationMs: event.type === 'EMBER_ROT_TICK' ? ANIMATION.EMBER_ROT_DAMAGE_VFX_MS : ANIMATION.HEAL_VFX_MS,
+              ...(event.type === 'EMBER_ROT_TICK' ? { tone: MagicPath.NECRO } : {}),
+            });
+          }
+          useGameStore.getState().applyEvent(event, { silent: !visible });
+          if (visible && !resolvingScoutTrap) await wait(ANIMATION.POST_ACTION_IDLE_MS);
           continue;
         }
 
