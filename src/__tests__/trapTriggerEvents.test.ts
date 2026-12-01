@@ -20,7 +20,7 @@ import { BuildingType, DestroyBehavior, Faction, TileStatus, TileType, UnitTag, 
 import type { Building, GameState, Tile, Unit } from '../types';
 import type { GameEvent } from '../gameEvents';
 import { ABILITIES, MAGE, MAP, UNIT_DEFINITIONS } from '../gameConfig';
-import { checkGraveTrapTrigger, checkScoutTrapTrigger, triggerOccupiedGraveTraps } from '../movementSystem';
+import { checkGraveTrapTrigger, checkScoutTrapTrigger, triggerOccupiedGraveTraps, moveUnit } from '../movementSystem';
 import { createInitialSpecialists } from '../specialistSystem';
 import { useGameStore } from '../gameStore';
 import { useAnimationStore } from '../animationStore';
@@ -229,14 +229,13 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
   it('keeps a trap armed under a player after that unit leaves', () => {
     const player = makeEnemyUnit({ faction: Faction.PLAYER });
     const trap = makeGraveTrap(5, 5);
-    const state = makeState({ units: [player], buildings: [trap] });
+    const state = { ...useGameStore.getInitialState(), ...makeState({ units: [player], buildings: [trap] }), portals: {} };
     const next = produce(state, (draft) => {
       triggerOccupiedGraveTraps(draft, []);
-      draft.grid[5][5].unitId = null;
-      draft.units[player.id].position = { x: 5, y: 6 };
-      draft.grid[6][5].unitId = player.id;
+      moveUnit(draft, player.id, { x: 5, y: 6 });
       triggerOccupiedGraveTraps(draft, []);
     });
+    expect(next.units[player.id].position).toEqual({ x: 5, y: 6 });
     expect(next.buildings[trap.id]).toBeDefined();
   });
 
