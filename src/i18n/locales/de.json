@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Kristallkammer",
   "building.CRYSTAL_CHAMBER.desc": "Arkaner Resonator. Wird eine Kristallkammer von Lava verzehrt, sendet sie eine Resonanzwelle durch verbundene Kristallkammern und Kristallhöhlen. Nur erreichte Kammern resonieren und erzeugen pro Runde {crystalsPerTurn, plural, one {# Kristall} other {# Kristalle}}. Solange sie aktiv sind, können Magier und Kristall-Khyrons nach ihrer Freischaltung rekrutiert werden.",
   "building.GRAVESTONE.name": "Grabstein",
-  "building.GRAVESTONE.desc": "Ein Grab auf dem Schlachtfeld. Nekromantenzauber nutzen Grabsteine. Ein Feind darauf hat {defensePenalty} weniger DEF.",
+  "building.GRAVESTONE.desc": "Ein Grab auf dem Schlachtfeld. Nekromantenzauber nutzen Grabsteine. Ein Feind darauf hat {defensePenalty} weniger DEF. Er kann Glutfäule oder Grabsegen tragen.",
   "building.GRAVE_TRAP.name": "Grabfalle",
   "building.GRAVE_TRAP.desc": "Magische Falle aus einem Grabstein. Der nächste Gegner, der sie betritt, wird zusammen mit allen benachbarten Gegnern für {stunTurns, plural, one {# Runde} other {# Runden}} betäubt. Danach wird die Falle verbraucht. Ein Gegner, der zu Beginn der gegnerischen Runde darauf steht, löst sie aus.",
   "building.CRYSTAL_TOWER.name": "Kristallturm",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Verstärkt",
   "tag.AMPLIFIED.desc": "Diese Einheit gibt die Zauberreichweite des verbundenen Magiers weiter.",
   "reason.spell.amplificationSelf": "Der Wirker kann nicht verstärkt werden",
-  "reason.spell.amplificationSummoned": "Beschworene Einheiten können nicht verstärkt werden"
+  "reason.spell.amplificationSummoned": "Beschworene Einheiten können nicht verstärkt werden",
+  "spell.EMBER_ROT.name": "Glutfäule",
+  "spell.EMBER_ROT.desc": "Verwandle einen Grabstein in Reichweite in eine Quelle der Fäule. Der Grabstein und jedes Feld innerhalb von {radius} Feld verfaulen. Am Ende jeder gegnerischen Runde erleidet jede Einheit mit dem Merkmal „Lava“ auf einem verfaulten Feld {damage} Schaden. Hält an, bis der Grabstein verbraucht oder zerstört wird. Wo Fäule und Segen sich überlappen, gilt der zuletzt gewirkte Zauber.",
+  "spell.EMBER_ROT.targetHint": "Wähle einen Grabstein des Spielers in Reichweite.",
+  "spell.GRAVE_BLESSING.name": "Grabsegen",
+  "spell.GRAVE_BLESSING.desc": "Verwandle einen Grabstein in Reichweite in eine Quelle des Segens. Zu Beginn jeder Spielerrunde heilen eigene Einheiten auf dem Grabstein oder innerhalb von {radius} Feld um {heal} LP. Einheiten mit den Merkmalen „Beschworen“ oder „Kristall-Mech“ werden nicht geheilt. Hält an, bis der Grabstein verbraucht oder zerstört wird. Wo Fäule und Segen sich überlappen, gilt der zuletzt gewirkte Zauber.",
+  "spell.GRAVE_BLESSING.targetHint": "Wähle einen Grabstein des Spielers in Reichweite.",
+  "tech.EMBER_ROT.name": "Glutfäule",
+  "tech.EMBER_ROT.desc": "Schaltet den Zauber Glutfäule frei.",
+  "tech.GRAVE_BLESSING.name": "Grabsegen",
+  "tech.GRAVE_BLESSING.desc": "Schaltet den Zauber Grabsegen frei.",
+  "reason.spell.graveZoneAlready": "Dieser Grabstein trägt bereits diesen Zauber."
 }

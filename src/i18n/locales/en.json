@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Crystal Chamber",
   "building.CRYSTAL_CHAMBER.desc": "Arcane resonator. When consumed by lava, a Crystal Chamber sends a resonance wave through connected Crystal Chambers and Crystal Caves. Only reached Chambers resonate and generate {crystalsPerTurn, plural, one {# crystal} other {# crystals}} per turn. While active, Mages and Crystal Khyrons can be recruited once unlocked.",
   "building.GRAVESTONE.name": "Gravestone",
-  "building.GRAVESTONE.desc": "A grave left on the battlefield. Necromancer spells draw on Gravestones. An enemy standing on it has {defensePenalty} less DEF.",
+  "building.GRAVESTONE.desc": "A grave left on the battlefield. Necromancer spells draw on Gravestones. An enemy standing on it has {defensePenalty} less DEF. It can carry Ember Rot or Grave Blessing.",
   "building.GRAVE_TRAP.name": "Grave Trap",
   "building.GRAVE_TRAP.desc": "A magic trap forged from a gravestone. The next enemy to step onto it is stunned for {stunTurns, plural, one {# turn} other {# turns}}, along with all adjacent enemies. The trap is consumed on trigger. An enemy standing on it at the start of the enemy turn triggers it.",
   "building.CRYSTAL_TOWER.name": "Crystal Tower",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Amplified",
   "tag.AMPLIFIED.desc": "This unit relays the linked Mage's spell range.",
   "reason.spell.amplificationSelf": "Cannot amplify the caster",
-  "reason.spell.amplificationSummoned": "Summoned units cannot be amplified"
+  "reason.spell.amplificationSummoned": "Summoned units cannot be amplified",
+  "spell.EMBER_ROT.name": "Ember Rot",
+  "spell.EMBER_ROT.desc": "Turn a Gravestone within range into a source of rot. The Gravestone and every tile within {radius} tile of it rot. At the end of every enemy turn, each unit with the Lava tag on a rot tile takes {damage} damage. Lasts until the Gravestone is used up or destroyed. Where rot and blessing overlap, the one cast last applies.",
+  "spell.EMBER_ROT.targetHint": "Select a player Gravestone within range.",
+  "spell.GRAVE_BLESSING.name": "Grave Blessing",
+  "spell.GRAVE_BLESSING.desc": "Turn a Gravestone within range into a source of blessing. At the start of every player turn, own units on the Gravestone or within {radius} tile of it heal {heal} HP. Summoned and Mech units are not healed. Lasts until the Gravestone is used up or destroyed. Where rot and blessing overlap, the one cast last applies.",
+  "spell.GRAVE_BLESSING.targetHint": "Select a player Gravestone within range.",
+  "tech.EMBER_ROT.name": "Ember Rot",
+  "tech.EMBER_ROT.desc": "Unlocks the Ember Rot spell.",
+  "tech.GRAVE_BLESSING.name": "Grave Blessing",
+  "tech.GRAVE_BLESSING.desc": "Unlocks the Grave Blessing spell.",
+  "reason.spell.graveZoneAlready": "This Gravestone already carries this spell."
 }

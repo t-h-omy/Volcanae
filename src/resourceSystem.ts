@@ -17,6 +17,7 @@ import { expireKhyronResonance, healResonatingKhyrons, isAnyChamberResonating } 
 import { buildingNameRef, specialistNameRef, techNameRef } from './i18n/entityText';
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
+import { processGraveBlessingTick } from './graveZoneSystem';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -570,6 +571,8 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
       });
     }
   }
+
+  if (events) processGraveBlessingTick(state, events);
 
   // Crystal Khyron RESONANCE ends with the last resonating Crystal Chamber.
   healResonatingKhyrons(state, events);

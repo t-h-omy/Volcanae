@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Camera di cristallo",
   "building.CRYSTAL_CHAMBER.desc": "Risonatore arcano. Quando la lava consuma una Camera di cristallo, questa invia un'onda di risonanza alle Camere e Grotte di cristallo collegate. Solo le Camere raggiunte risuonano e generano {crystalsPerTurn, plural, one {# cristallo} other {# cristalli}} per turno. Quando sono attive, permettono di reclutare maghi e Khyron di cristallo una volta sbloccati.",
   "building.GRAVESTONE.name": "Lapide",
-  "building.GRAVESTONE.desc": "Una tomba lasciata sul campo di battaglia. Gli incantesimi del negromante usano le Lapidi. Un nemico sopra ha {defensePenalty} DEF in meno.",
+  "building.GRAVESTONE.desc": "Una tomba lasciata sul campo di battaglia. Gli incantesimi del negromante usano le Lapidi. Un nemico sopra ha {defensePenalty} DEF in meno. Può portare Putrefazione di brace o Benedizione funebre.",
   "building.GRAVE_TRAP.name": "Trappola tombale",
   "building.GRAVE_TRAP.desc": "Trappola magica forgiata da una Lapide. Il prossimo nemico che la calpesta viene stordito insieme ai nemici adiacenti per {stunTurns, plural, one {# turno} other {# turni}}. Poi la trappola si consuma. Un nemico che vi si trova all'inizio del turno nemico la attiva.",
   "building.CRYSTAL_TOWER.name": "Torre di cristallo",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Amplificata",
   "tag.AMPLIFIED.desc": "Questa unità trasmette la gittata degli incantesimi del Mago collegato.",
   "reason.spell.amplificationSelf": "Non puoi amplificare il lanciatore",
-  "reason.spell.amplificationSummoned": "Le unità evocate non possono essere amplificate"
+  "reason.spell.amplificationSummoned": "Le unità evocate non possono essere amplificate",
+  "spell.EMBER_ROT.name": "Putrefazione di brace",
+  "spell.EMBER_ROT.desc": "Trasforma una Lapide a portata in una fonte di putrefazione. La Lapide e ogni casella entro {radius} casella da essa marciscono. Alla fine di ogni turno nemico, ogni unità con il tratto Lava su una casella marcia subisce {damage} danni. Dura finché la Lapide non viene consumata o distrutta. Dove putrefazione e benedizione si sovrappongono, si applica l'ultimo incantesimo lanciato.",
+  "spell.EMBER_ROT.targetHint": "Seleziona una Lapide del giocatore entro gittata.",
+  "spell.GRAVE_BLESSING.name": "Benedizione funebre",
+  "spell.GRAVE_BLESSING.desc": "Trasforma una Lapide a portata in una fonte di benedizione. All'inizio di ogni turno del giocatore, le unità proprie sulla Lapide o entro {radius} casella da essa recuperano {heal} PF. Le unità con i tratti Evocato o Meccanico non vengono curate. Dura finché la Lapide non viene consumata o distrutta. Dove putrefazione e benedizione si sovrappongono, si applica l'ultimo incantesimo lanciato.",
+  "spell.GRAVE_BLESSING.targetHint": "Seleziona una Lapide del giocatore entro gittata.",
+  "tech.EMBER_ROT.name": "Putrefazione di brace",
+  "tech.EMBER_ROT.desc": "Sblocca l'incantesimo Putrefazione di brace.",
+  "tech.GRAVE_BLESSING.name": "Benedizione funebre",
+  "tech.GRAVE_BLESSING.desc": "Sblocca l'incantesimo Benedizione funebre.",
+  "reason.spell.graveZoneAlready": "Questa Lapide porta già questo incantesimo."
 }

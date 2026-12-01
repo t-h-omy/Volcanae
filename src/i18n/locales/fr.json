@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Chambre de cristal",
   "building.CRYSTAL_CHAMBER.desc": "Résonateur arcanique. Consumée par la lave, une chambre de cristal envoie une onde de résonance aux chambres et grottes de cristal connectées. Seules les chambres atteintes résonnent et produisent {crystalsPerTurn, plural, one {# cristal} other {# cristaux}} par tour. Tant qu'elles sont actives, les mages et les Khyrons de cristal peuvent y être recrutés une fois débloqués.",
   "building.GRAVESTONE.name": "Pierre tombale",
-  "building.GRAVESTONE.desc": "Une tombe laissée sur le champ de bataille. Les sorts de nécromancien utilisent les pierres tombales. Un ennemi dessus perd {defensePenalty} DEF.",
+  "building.GRAVESTONE.desc": "Une tombe laissée sur le champ de bataille. Les sorts de nécromancien utilisent les pierres tombales. Un ennemi dessus perd {defensePenalty} DEF. Elle peut porter Pourriture de braise ou Bénédiction funéraire.",
   "building.GRAVE_TRAP.name": "Piège funéraire",
   "building.GRAVE_TRAP.desc": "Piège magique forgé dans une pierre tombale. Le prochain ennemi qui y marche est étourdi, ainsi que les ennemis adjacents, pendant {stunTurns, plural, one {# tour} other {# tours}}. Le piège est ensuite consommé. Un ennemi qui s'y trouve au début du tour ennemi le déclenche.",
   "building.CRYSTAL_TOWER.name": "Tour de cristal",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Amplifiée",
   "tag.AMPLIFIED.desc": "Cette unité retransmet la portée des sorts du Mage relié.",
   "reason.spell.amplificationSelf": "Impossible d’amplifier le lanceur",
-  "reason.spell.amplificationSummoned": "Les unités invoquées ne peuvent pas être amplifiées"
+  "reason.spell.amplificationSummoned": "Les unités invoquées ne peuvent pas être amplifiées",
+  "spell.EMBER_ROT.name": "Pourriture de braise",
+  "spell.EMBER_ROT.desc": "Transformez une Pierre tombale à portée en source de pourriture. La Pierre tombale et chaque case à {radius} case d'elle pourrissent. À la fin de chaque tour ennemi, chaque unité portant le trait Lave sur une case pourrie subit {damage} dégâts. Dure jusqu'à ce que la Pierre tombale soit consommée ou détruite. Lorsque la pourriture et la bénédiction se chevauchent, le dernier sort lancé s'applique.",
+  "spell.EMBER_ROT.targetHint": "Sélectionnez une Pierre tombale alliée à portée.",
+  "spell.GRAVE_BLESSING.name": "Bénédiction funéraire",
+  "spell.GRAVE_BLESSING.desc": "Transformez une Pierre tombale à portée en source de bénédiction. Au début de chaque tour du joueur, les unités alliées sur la Pierre tombale ou à {radius} case d'elle récupèrent {heal} PV. Les unités portant les traits Invoqué ou Méca ne sont pas soignées. Dure jusqu'à ce que la Pierre tombale soit consommée ou détruite. Lorsque la pourriture et la bénédiction se chevauchent, le dernier sort lancé s'applique.",
+  "spell.GRAVE_BLESSING.targetHint": "Sélectionnez une Pierre tombale alliée à portée.",
+  "tech.EMBER_ROT.name": "Pourriture de braise",
+  "tech.EMBER_ROT.desc": "Débloque le sort Pourriture de braise.",
+  "tech.GRAVE_BLESSING.name": "Bénédiction funéraire",
+  "tech.GRAVE_BLESSING.desc": "Débloque le sort Bénédiction funéraire.",
+  "reason.spell.graveZoneAlready": "Cette Pierre tombale porte déjà ce sort."
 }

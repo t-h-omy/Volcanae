@@ -456,7 +456,7 @@ describe('Summon Ghoul', () => {
     expect(afterBurst.units[infestedGhoul.id].stats.currentHp).toBe(
       beforeBurstHp - MAGE.INFESTED_DEATH_BURST_DAMAGE,
     );
-    expect(afterBurst.units[burstVictim.id]).toBeUndefined();
+    expect(afterBurst.units[burstVictim.id].stats.currentHp).toBe(0);
 
     const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 3, y: 5 });
     const sacrifice = makeUnit(UnitType.SPEARMAN, { x: 4, y: 5 });

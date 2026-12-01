@@ -14,7 +14,7 @@
 import type { Draft } from 'immer';
 import type { GameState, Position, Unit } from './types';
 import type { SpellId } from './types';
-import { Faction, UnitTag, BuildingType, TileType, TileStatus, UnitType } from './types';
+import { Faction, UnitTag, BuildingType, TileType, TileStatus, UnitType, GraveZone } from './types';
 import { MAGE, BUILDING_DEFINITIONS, ABILITIES, MAP, UNIT_DEFINITIONS, XP, SPELL_DEFINITIONS, CRYSTALLINE_OFFSETS } from './gameConfig';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { generateId } from './mapGenerator';
@@ -43,6 +43,7 @@ import type { GameEvent } from './gameEvents';
 import { castMagePortalPair, cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
 import { cannotBeHealed, isMageUnit, isMech } from './unitTraits';
 import { getRemainingActions } from './unitActions';
+import { applyGraveZone } from './graveZoneSystem';
 
 const BLOOD_RUSH_ADJACENT_OFFSETS: readonly [number, number][] = [
   [-1, -1], [0, -1], [1, -1],
@@ -211,6 +212,7 @@ const SPELL_TARGET_REASONS: Record<string, TextRef> = {
   TAUNT_ALREADY_TAUNTED: { key: 'reason.spell.tauntAlreadyTaunted' },
   INFESTED_ALREADY: { key: 'reason.spell.infestedAlready' },
   GRAVE_MARK_ALREADY_MARKED: { key: 'reason.spell.graveMarkAlreadyMarked' },
+  GRAVE_ZONE_ALREADY: { key: 'reason.spell.graveZoneAlready' },
   DEATHS_DOOR_ALREADY: { key: 'reason.spell.deathsDoorAlready' },
   DEATHS_DOOR_MAGE: { key: 'reason.spell.deathsDoorMage' },
   DEATHS_DOOR_SUMMONED: { key: 'reason.spell.deathsDoorSummoned' },
@@ -562,6 +564,17 @@ export function getValidSpellTargets(
         .map((unit) => ({ ...unit.position }));
     }
 
+    case 'EMBER_ROT':
+    case 'GRAVE_BLESSING': {
+      const zone = spellId === 'EMBER_ROT' ? GraveZone.EMBER_ROT : GraveZone.GRAVE_BLESSING;
+      return Object.values(state.buildings)
+        .filter((building) => building.type === BuildingType.GRAVESTONE
+          && building.faction === Faction.PLAYER && building.graveZone !== zone
+          && !!state.grid[building.position.y]?.[building.position.x]?.isRevealed
+          && isTileInSpellRange(state, mage, building.position, range))
+        .map((building) => ({ ...building.position }));
+    }
+
     case 'RAISE_SKELETON': {
       const targets: Position[] = [];
       for (const building of Object.values(state.buildings)) {
@@ -722,6 +735,16 @@ export function explainInvalidSpellTarget(
         && state.grid[unit.position.y]?.[unit.position.x]?.unitId === unit.id
         && isTileWithinEdgeCircleRange(pos.x, pos.y, unit.position.x, unit.position.y, MAGE.GRAVE_MARK_RADIUS))
         ? SPELL_TARGET_REASONS.GRAVE_MARK_ALREADY_MARKED : null;
+    }
+
+    case 'EMBER_ROT':
+    case 'GRAVE_BLESSING': {
+      const grave = tile.buildingId ? state.buildings[tile.buildingId] : undefined;
+      const zone = spellId === 'EMBER_ROT' ? GraveZone.EMBER_ROT : GraveZone.GRAVE_BLESSING;
+      if (tile.isRevealed && isTileInSpellRange(state, mage, pos, range)
+        && grave?.type === BuildingType.GRAVESTONE && grave.faction === Faction.PLAYER
+        && grave.graveZone === zone) return SPELL_TARGET_REASONS.GRAVE_ZONE_ALREADY;
+      return null;
     }
 
     case 'DEATHS_DOOR': {
@@ -2044,6 +2067,13 @@ export function castSpell(
         target.graveMarkedByUnitId = mage.id;
       }
       success = true;
+      break;
+    }
+    case 'EMBER_ROT':
+    case 'GRAVE_BLESSING': {
+      const graveId = state.grid[targetPosition.y]?.[targetPosition.x]?.buildingId;
+      success = !!graveId && applyGraveZone(state, graveId,
+        spellId === 'EMBER_ROT' ? GraveZone.EMBER_ROT : GraveZone.GRAVE_BLESSING);
       break;
     }
     case 'DEATHS_DOOR': {

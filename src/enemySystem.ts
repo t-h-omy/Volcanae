@@ -31,6 +31,7 @@ import { isUnitOnCorruptedTile } from './tileStatusSystem';
 import { isMageUnit } from './unitTraits';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
+import { processEmberRotTick } from './graveZoneSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
 import { isCounterThemeUnitType, pickUnitFromTheme, scoreCountersForPlayer } from './waveThemeSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
@@ -4519,6 +4520,7 @@ export function runEnemyTurn(
     spawnEnemyUnits(draft, events);
 
     processInfestedFactionTurn(draft, Faction.ENEMY, events);
+    processEmberRotTick(draft, events);
     processCorruptedQorkDrain(draft, Faction.ENEMY, events);
 
     // 4. Reset enemy unit action flags for next turn

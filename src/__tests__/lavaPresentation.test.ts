@@ -6,6 +6,7 @@ import {
   collectLavaVictims,
   getChamberHealingFocus,
   getLavaAdvanceHoldMs,
+  getRevealedCentroid,
   shouldHoldOverviewAfterLava,
 } from '../lavaPresentation';
 import { BuildingType, Faction, TileType } from '../types';
@@ -143,6 +144,23 @@ describe('Chamber Healing camera focus', () => {
   it('rounds the centroid of revealed heals', () => {
     expect(getChamberHealingFocus(event, ({ x, y }) => x !== 20 && y !== 20, fallback))
       .toEqual({ x: 2, y: 3 });
+  });
+
+  describe('revealed centroid', () => {
+    const fallback = { x: 8, y: 9 };
+
+    it('uses only revealed positions and rounds the average', () => {
+      expect(getRevealedCentroid(
+        [{ x: 1, y: 2 }, { x: 4, y: 5 }, { x: 20, y: 20 }],
+        ({ x }) => x < 10,
+        fallback,
+      )).toEqual({ x: 3, y: 4 });
+    });
+
+    it('returns the fallback for an empty or entirely hidden group', () => {
+      expect(getRevealedCentroid([], () => true, fallback)).toBe(fallback);
+      expect(getRevealedCentroid([{ x: 2, y: 3 }], () => false, fallback)).toBe(fallback);
+    });
   });
 
   it('uses the single revealed heal position', () => {

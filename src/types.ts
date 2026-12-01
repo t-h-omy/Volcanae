@@ -231,6 +231,8 @@ export const SpellId = {
   SUMMON_GHOUL: 'SUMMON_GHOUL',
   LAVA_MOLD: 'LAVA_MOLD',
   GRAVE_MARK: 'GRAVE_MARK',
+  EMBER_ROT: 'EMBER_ROT',
+  GRAVE_BLESSING: 'GRAVE_BLESSING',
   DEATHS_DOOR: 'DEATHS_DOOR',
   EMBALM: 'EMBALM',
   PORTAL: 'PORTAL',
@@ -270,12 +272,19 @@ export const TechFlag = {
 } as const;
 export type TechFlag = (typeof TechFlag)[keyof typeof TechFlag];
 
-/** Zone carried by a player Gravestone. Unused until NR-04. */
+/** Zone carried by a player Gravestone. */
 export const GraveZone = {
   EMBER_ROT: 'EMBER_ROT',
   GRAVE_BLESSING: 'GRAVE_BLESSING',
 } as const;
 export type GraveZone = (typeof GraveZone)[keyof typeof GraveZone];
+
+export interface GraveZoneCell {
+  zone: GraveZone;
+  sourceX: number;
+  sourceY: number;
+  order: number;
+}
 
 /** Statuses that can be applied to a tile. Mutually exclusive — a new status overwrites the previous one. */
 export const TileStatus = {

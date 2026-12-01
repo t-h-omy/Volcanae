@@ -6,6 +6,9 @@ import { MagicPath, SpellId, UnitType } from '../src/types';
 
 
 export const MAGE = {
+  GRAVE_ZONE_RADIUS: 1,
+  EMBER_ROT_DAMAGE_PER_TURN: 10,
+  GRAVE_BLESSING_HEAL_PER_TURN: 10,
   /** Edge-circle radius around the target tile marked by Grave Mark. */
   GRAVE_MARK_RADIUS: 1,
   /** Maximum HP multiplier applied by Blood Frenzy. */
@@ -172,6 +175,18 @@ export const SPELL_DEFINITIONS: Record<SpellId, SpellDefinition> = {
     emoji: '🪦',
     casters: [UnitType.NECROMANCER],
     textParams: { radius: MAGE.GRAVE_MARK_RADIUS },
+  },
+  [SpellId.EMBER_ROT]: {
+    id: SpellId.EMBER_ROT,
+    emoji: '🍄',
+    casters: [UnitType.NECROMANCER],
+    textParams: { damage: MAGE.EMBER_ROT_DAMAGE_PER_TURN, radius: MAGE.GRAVE_ZONE_RADIUS },
+  },
+  [SpellId.GRAVE_BLESSING]: {
+    id: SpellId.GRAVE_BLESSING,
+    emoji: '🕯️',
+    casters: [UnitType.NECROMANCER],
+    textParams: { heal: MAGE.GRAVE_BLESSING_HEAL_PER_TURN, radius: MAGE.GRAVE_ZONE_RADIUS },
   },
   [SpellId.DEATHS_DOOR]: {
     id: SpellId.DEATHS_DOOR,

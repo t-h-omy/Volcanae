@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Cámara de cristal",
   "building.CRYSTAL_CHAMBER.desc": "Resonador arcano. Cuando la lava consume una Cámara de cristal, esta envía una onda de resonancia por las Cámaras y Cuevas de cristal conectadas. Solo las Cámaras alcanzadas resuenan y generan {crystalsPerTurn, plural, one {# cristal} other {# cristales}} por turno. Mientras están activas, permiten reclutar magos y Khyron de cristal una vez desbloqueados.",
   "building.GRAVESTONE.name": "Lápida",
-  "building.GRAVESTONE.desc": "Una tumba en el campo de batalla. Los hechizos de nigromante usan Lápidas. Un enemigo sobre ella tiene {defensePenalty} menos de DEF.",
+  "building.GRAVESTONE.desc": "Una tumba en el campo de batalla. Los hechizos de nigromante usan Lápidas. Un enemigo sobre ella tiene {defensePenalty} menos de DEF. Puede portar Podredumbre de ascua o Bendición sepulcral.",
   "building.GRAVE_TRAP.name": "Trampa funeraria",
   "building.GRAVE_TRAP.desc": "Trampa mágica forjada con una Lápida. El siguiente enemigo que la pise queda aturdido junto con los enemigos adyacentes durante {stunTurns, plural, one {# turno} other {# turnos}}. Después, la trampa se consume. Un enemigo que esté sobre ella al inicio del turno enemigo la activa.",
   "building.CRYSTAL_TOWER.name": "Torre de cristal",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Amplificada",
   "tag.AMPLIFIED.desc": "Esta unidad transmite el alcance de hechizos del Mago vinculado.",
   "reason.spell.amplificationSelf": "No se puede amplificar al lanzador",
-  "reason.spell.amplificationSummoned": "Las unidades invocadas no pueden amplificarse"
+  "reason.spell.amplificationSummoned": "Las unidades invocadas no pueden amplificarse",
+  "spell.EMBER_ROT.name": "Podredumbre de ascua",
+  "spell.EMBER_ROT.desc": "Convierte una Lápida dentro del alcance en una fuente de podredumbre. La Lápida y cada casilla a {radius} casilla de ella se pudren. Al final de cada turno enemigo, cada unidad con el rasgo Lava en una casilla podrida recibe {damage} de daño. Dura hasta que la Lápida se consume o destruye. Donde se solapan la podredumbre y la bendición, se aplica el último hechizo lanzado.",
+  "spell.EMBER_ROT.targetHint": "Selecciona una Lápida propia dentro del alcance.",
+  "spell.GRAVE_BLESSING.name": "Bendición sepulcral",
+  "spell.GRAVE_BLESSING.desc": "Convierte una Lápida dentro del alcance en una fuente de bendición. Al comienzo de cada turno del jugador, las unidades propias sobre la Lápida o a {radius} casilla de ella recuperan {heal} PS. Las unidades con los rasgos Invocado o Mecánico no se curan. Dura hasta que la Lápida se consume o destruye. Donde se solapan la podredumbre y la bendición, se aplica el último hechizo lanzado.",
+  "spell.GRAVE_BLESSING.targetHint": "Selecciona una Lápida propia dentro del alcance.",
+  "tech.EMBER_ROT.name": "Podredumbre de ascua",
+  "tech.EMBER_ROT.desc": "Desbloquea el hechizo Podredumbre de ascua.",
+  "tech.GRAVE_BLESSING.name": "Bendición sepulcral",
+  "tech.GRAVE_BLESSING.desc": "Desbloquea el hechizo Bendición sepulcral.",
+  "reason.spell.graveZoneAlready": "Esta Lápida ya porta este hechizo."
 }

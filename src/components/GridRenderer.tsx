@@ -48,7 +48,7 @@ import {
   type Unit,
   type Building,
 } from '../types';
-import { isTileWithinEdgeCircleRange } from '../rangeUtils';
+import { edgeCircleDistance, isTileWithinEdgeCircleRange } from '../rangeUtils';
 import { createResonanceLightningPaths, getResonanceOverviewZoom } from '../resonanceVfx';
 import { createSoulWispPaths } from '../soulWispVfx';
 import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
@@ -59,6 +59,8 @@ import { explainBlockedMagePortalEntry } from '../portalSystem';
 import { getMagePath, isMageUnit } from '../unitTraits';
 import { resolveUnitBackgroundEffect, useProtectiveLayerFx } from '../unitPresentation';
 import { getGravestoneDefensePenalty, isBerserkActive } from '../combatSystem';
+import { getGraveZoneMap } from '../graveZoneSystem';
+import type { GraveZoneCell } from '../types';
 import './GridRenderer.css';
 
 // ============================================================================
@@ -1252,6 +1254,9 @@ function TileCellInner({
   isMagePortal,
 }: TileCellProps) {
   const buildingIconSize = tileSize;
+  const graveZone = useGameStore((state) => tile.isRevealed
+    ? getGraveZoneMap(state.buildings).get(posKey(tile.position.x, tile.position.y)) ?? null
+    : null);
   const terrainShader = useTerrainRenderMode() === 'shader';
   const lavaBurning = useTerrainTransitionStore((state) => state.lavaFlow?.row === tile.position.y);
   const fogFree = isFogFree(tile, tile.position.y, lavaBurning ? tile.position.y : undefined);
@@ -1505,9 +1510,15 @@ function TileCellInner({
       {/* corruption visual overlay */}
       {corruptionOverlayClass && <div className={`tile-overlay ${corruptionOverlayClass}`} />}
 
+      {/* corrupted and burning terrain fallbacks */}
+      {!terrainShader && tile.status === TileStatus.CORRUPTED && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--corrupted" />}
+      {!terrainShader && tile.status === TileStatus.BURNING && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--burning" />}
+
+      {tile.isRevealed && <GraveZoneOverlay zone={graveZone} tile={tile} />}
+
       {/* highlight overlay */}
       {highlightOverlay && (
-        <div className="tile-overlay" style={{ backgroundColor: highlightOverlay }} />
+        <div className="tile-overlay tile-highlight" style={{ backgroundColor: highlightOverlay }} />
       )}
 
       {/* spell target overlay */}
@@ -1522,9 +1533,6 @@ function TileCellInner({
       {/* slide-preview overlay — secondary destination when moving onto a FROZEN tile */}
       {isSlidePreview && <div className="tile-overlay tile--slide-preview" />}
 
-      {/* corrupted tile overlay — only shown as a CSS fallback when no dedicated status sprite exists */}
-      {!terrainShader && tile.status === TileStatus.CORRUPTED && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--corrupted" />}
-
       {!terrainShader && tile.status === TileStatus.CRYSTALLINE && tile.isRevealed && (
         <div
           className="tile-overlay tile--crystalline-glint"
@@ -1534,9 +1542,6 @@ function TileCellInner({
           } as React.CSSProperties}
         />
       )}
-
-      {/* burning tile overlay — only shown as a CSS fallback when no dedicated status sprite exists */}
-      {!terrainShader && tile.status === TileStatus.BURNING && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--burning" />}
 
       {/* tunnel hole overlay — shown while a TUNNEL unit is DIGGING_IN or UNDERGROUND */}
       {isTunnelHole && tile.isRevealed && (
@@ -1665,6 +1670,48 @@ function TileCellInner({
 }
 
 const TileCell = React.memo(TileCellInner);
+
+function GraveZoneOverlay({ zone, tile }: { zone: GraveZoneCell | null; tile: Tile }) {
+  const [leaving, setLeaving] = useState<GraveZoneCell | null>(null);
+  const previous = useRef(zone);
+  const key = zone ? `${zone.zone}:${zone.sourceX}:${zone.sourceY}:${zone.order}` : null;
+  const zoneType = zone?.zone;
+  const sourceX = zone?.sourceX;
+  const sourceY = zone?.sourceY;
+  const order = zone?.order;
+
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = zoneType !== undefined && sourceX !== undefined && sourceY !== undefined && order !== undefined
+      ? { zone: zoneType, sourceX, sourceY, order }
+      : null;
+    const oldKey = old ? `${old.zone}:${old.sourceX}:${old.sourceY}:${old.order}` : null;
+    if (oldKey === key) return;
+    const frame = requestAnimationFrame(() => setLeaving(old));
+    const timer = setTimeout(() => setLeaving(null), ANIMATION.GRAVE_ZONE_LEAVE_MS);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [key, zoneType, sourceX, sourceY, order]);
+
+  if (!tile.isRevealed) return null;
+  const style = {
+    '--grave-zone-cycle': `${ANIMATION.GRAVE_ZONE_CYCLE_MS}ms`,
+    '--grave-zone-delay': `${-((tile.position.x * ANIMATION.GRAVE_ZONE_X_OFFSET_MS + tile.position.y * ANIMATION.GRAVE_ZONE_Y_OFFSET_MS) % ANIMATION.GRAVE_ZONE_CYCLE_MS)}ms`,
+    '--grave-zone-enter': `${ANIMATION.GRAVE_ZONE_ENTER_MS}ms`,
+    '--grave-zone-leave': `${ANIMATION.GRAVE_ZONE_LEAVE_MS}ms`,
+    '--grave-zone-enter-delay': zone
+      ? `${edgeCircleDistance(zone.sourceX, zone.sourceY, tile.position.x, tile.position.y) * ANIMATION.GRAVE_ZONE_ENTER_STAGGER_MS}ms`
+      : '0ms',
+  } as React.CSSProperties;
+  return (
+    <>
+      {leaving && <div className={`tile-overlay tile-zone tile-zone--${leaving.zone.toLowerCase().replace(/_/g, '-')} tile-zone--leaving`} style={style} />}
+      {zone && <div key={key} className={`tile-overlay tile-zone tile-zone--${zone.zone.toLowerCase().replace(/_/g, '-')}`} style={style} />}
+    </>
+  );
+}
 
 // ============================================================================
 // UNIT BADGE

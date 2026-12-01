@@ -118,7 +118,7 @@
   "building.CRYSTAL_CHAMBER.name": "Câmara de cristal",
   "building.CRYSTAL_CHAMBER.desc": "Ressonador arcano. Quando a lava consome uma Câmara de Cristal, ela envia uma onda de ressonância pelas Câmaras e Cavernas de cristal conectadas. Apenas as Câmaras alcançadas ressoam e geram {crystalsPerTurn, plural, one {# cristal} other {# cristais}} por turno. Enquanto estiverem ativas, permitem recrutar magos e Khyrons de cristal depois de desbloqueados.",
   "building.GRAVESTONE.name": "Lápide",
-  "building.GRAVESTONE.desc": "Um túmulo deixado no campo de batalha. Feitiços de necromante usam Lápides. Um inimigo sobre ela tem {defensePenalty} a menos de DEF.",
+  "building.GRAVESTONE.desc": "Um túmulo deixado no campo de batalha. Feitiços de necromante usam Lápides. Um inimigo sobre ela tem {defensePenalty} a menos de DEF. Ela pode carregar Podridão de brasa ou Bênção tumular.",
   "building.GRAVE_TRAP.name": "Armadilha tumular",
   "building.GRAVE_TRAP.desc": "Armadilha mágica forjada de uma Lápide. O próximo inimigo que pisar nela será atordoado junto aos inimigos adjacentes por {stunTurns, plural, one {# turno} other {# turnos}}. Depois, a armadilha é consumida. Um inimigo sobre ela no início do turno inimigo a ativa.",
   "building.CRYSTAL_TOWER.name": "Torre de cristal",
@@ -1027,5 +1027,16 @@
   "tag.AMPLIFIED.label": "Amplificada",
   "tag.AMPLIFIED.desc": "Esta unidade retransmite o alcance de magias do Mago vinculado.",
   "reason.spell.amplificationSelf": "Não é possível amplificar o lançador",
-  "reason.spell.amplificationSummoned": "Unidades invocadas não podem ser ampliadas"
+  "reason.spell.amplificationSummoned": "Unidades invocadas não podem ser ampliadas",
+  "spell.EMBER_ROT.name": "Podridão de brasa",
+  "spell.EMBER_ROT.desc": "Transforme uma Lápide ao alcance em uma fonte de podridão. A Lápide e cada quadrícula a {radius} quadrícula dela apodrecem. No fim de cada turno inimigo, cada unidade com o atributo Lava em uma quadrícula apodrecida sofre {damage} de dano. Dura até a Lápide ser consumida ou destruída. Onde a podridão e a bênção se sobrepõem, vale o último feitiço lançado.",
+  "spell.EMBER_ROT.targetHint": "Selecione uma Lápide do jogador ao alcance.",
+  "spell.GRAVE_BLESSING.name": "Bênção tumular",
+  "spell.GRAVE_BLESSING.desc": "Transforme uma Lápide ao alcance em uma fonte de bênção. No início de cada turno do jogador, unidades próprias sobre a Lápide ou a {radius} quadrícula dela recuperam {heal} PV. Unidades com os atributos Invocado ou Mecânico não são curadas. Dura até a Lápide ser consumida ou destruída. Onde a podridão e a bênção se sobrepõem, vale o último feitiço lançado.",
+  "spell.GRAVE_BLESSING.targetHint": "Selecione uma Lápide do jogador ao alcance.",
+  "tech.EMBER_ROT.name": "Podridão de brasa",
+  "tech.EMBER_ROT.desc": "Desbloqueia o feitiço Podridão de brasa.",
+  "tech.GRAVE_BLESSING.name": "Bênção tumular",
+  "tech.GRAVE_BLESSING.desc": "Desbloqueia o feitiço Bênção tumular.",
+  "reason.spell.graveZoneAlready": "Esta Lápide já carrega este feitiço."
 }

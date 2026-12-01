@@ -94,7 +94,7 @@ Mages can be recruited from an active **Crystal Chamber** building after researc
 | Mage | Common spells | Path spells |
 |------|---------------|-------------|
 | Crystal Mage | Amplification, Transpose, Frostcraft, Rupture | Taunt, Stone Skin, Crystal Lightning, Crystal Cave, Crystallize, Portal, Crystal Tower |
-| Necromancer | Amplification, Transpose, Frostcraft, Rupture | Raise Skeleton, Grave Mark, Death's Door, Embalm, Summon Ghoul, Grave Trap |
+| Necromancer | Amplification, Transpose, Frostcraft, Rupture | Raise Skeleton, Grave Mark, Death's Door, Embalm, Summon Ghoul, Grave Trap, Ember Rot, Grave Blessing |
 | Ember Cultist | Amplification, Transpose, Frostcraft, Rupture | Brandmark Heal, Blood Frenzy, Emberbind, Corrupted Qork, Explode, Lava Mold, Blood Rush |
 
 Spells are unlocked individually through the tech tree. The selected Mage's spell panel lists only spells it owns and has unlocked. Available spells include:
@@ -113,6 +113,8 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | ⏳ Death's Door | Protect an own unit from lethal damage and grant 50% of its base ATK until the end of the next player turn, then it dies and leaves a Gravestone |
 | ⚰️ Embalm | Turn an own unit on a player Gravestone into a permanent undead unit. It no longer needs population or can build, capture, heal or trade |
 | 🧟 Summon Ghoul | Summon a Ghoul from an empty player Gravestone |
+| Ember Rot | Turn a player Gravestone into a rot source that damages Lava units in its area at the end of each enemy turn |
+| Grave Blessing | Turn a player Gravestone into a blessing source that heals eligible own units in its area at the start of each player turn |
 | 🦠 Lava Mold | Infect an enemy unit; Infested units take damage at faction-turn end and spread infection when they die |
 | ❄️ Frostcraft | Freeze a Plains, Forest, Mountain or Water tile. Units that end movement on Frozen slide one more tile; sliding into water, a canyon or lava is fatal. Frozen Water carries your units, enemies cannot enter it, and the ice lasts until lava or another tile status replaces it. |
 | 🔷 Crystallize | Create a permanent Crystalline tile and its four orthogonal neighbors on allowed terrain. Enemy units standing there lose their combat tags. |
@@ -122,6 +124,8 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
 
 New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect. Enemies standing on player Gravestones lose DEF, and units raised from them rise from the ground.
+
+Ember Rot and Grave Blessing cover their Gravestone and nearby tiles until the Gravestone is used up or destroyed. Summoned and Mech units cannot be healed by Grave Blessing. Where rot and blessing overlap, the most recently cast effect applies.
 | 🎯 Taunt | Mark a friendly unit so hostile units must attack it whenever it is a legal target in range |
 | 🪨 Stone Skin | Grant a friendly non-Mech unit a separate 50 HP pool that absorbs damage before normal HP and prevents voluntary movement while it remains |
 | ⚡ Crystal Lightning | Fire a 20-power lightning volley from a Crystal Chamber; resonating Chambers chain the spell to nearby active Chambers |

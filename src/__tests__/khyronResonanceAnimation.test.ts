@@ -11,6 +11,7 @@ import { useFloaterStore } from '../floaterStore';
 import { useAnimationEngine } from '../useAnimationEngine';
 import { advanceLavaWithEvents } from '../lavaSystem';
 import { applyTagStatEffects } from '../techSystem';
+import { getUnitDamageOutcome } from '../unitDamage';
 import { BuildingType, DestroyBehavior, Faction, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Position, Unit } from '../types';
 import type { GameEvent } from '../gameEvents';
@@ -434,5 +435,112 @@ describe('Khyron resonance event presentation', () => {
     expect(setBuildingAnimation).not.toHaveBeenCalled();
     expect(addTileVfx).not.toHaveBeenCalled();
     expect(useGameStore.getState().units[mage.id].stats.currentHp).toBe(mage.stats.maxHp);
+  });
+
+  it('pans once to revealed Ember Rot hits and replays raw damage through protection', async () => {
+    const live = state();
+    live.grid[1][3].isRevealed = false;
+    const first = live.units.first;
+    const second = live.units.second;
+    first.arcaneShieldHp = 2;
+    first.tags = [UnitTag.STONE_SKIN, UnitTag.DEATHLESS];
+    first.stoneSkinHp = 3;
+    first.stats.currentHp = 1;
+    const raw = 8;
+    const expected = getUnitDamageOutcome(first, raw);
+    useGameStore.setState(live);
+    const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+    const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater');
+    floater.mockClear();
+    const { camera } = replay([{
+      type: 'EMBER_ROT_TICK',
+      hits: [
+        { unitId: first.id, position: first.position, amount: 0, damageAmount: raw },
+        { unitId: second.id, position: second.position, amount: 1, damageAmount: 1 },
+      ],
+    }]);
+    await vi.runAllTimersAsync();
+    expect(camera).toHaveBeenCalledTimes(1);
+    expect(camera).toHaveBeenCalledWith(first.position);
+    expect(vfx).toHaveBeenCalledTimes(1);
+    expect(vfx).toHaveBeenCalledWith(expect.objectContaining({ variant: 'EMBER_ROT_DAMAGE', tone: 'NECRO' }));
+    expect(floater).toHaveBeenCalledTimes(1);
+    const updated = useGameStore.getState().units.first;
+    expect(updated.stats.currentHp).toBe(expected.currentHp);
+    expect(updated.arcaneShieldHp ?? 0).toBe(expected.arcaneShieldHp);
+    expect(updated.stoneSkinHp ?? 0).toBe(expected.stoneSkinHp);
+    expect(useGameStore.getState().units.second.stats.currentHp).toBe(second.stats.currentHp - 1);
+  });
+
+  it('applies entirely hidden grouped healing without camera, effects or floaters', async () => {
+    const live = state(false);
+    const first = live.units.first;
+    first.stats.currentHp -= 2;
+    useGameStore.setState(live);
+    const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+    const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater');
+    floater.mockClear();
+    const { camera } = replay([{
+      type: 'GRAVE_BLESSING_HEALING',
+      heals: [{ unitId: first.id, position: first.position, amount: 2 }],
+    }]);
+    await vi.runAllTimersAsync();
+    expect(camera).not.toHaveBeenCalled();
+    expect(vfx).not.toHaveBeenCalled();
+    expect(floater).not.toHaveBeenCalled();
+    expect(useGameStore.getState().units.first.stats.currentHp).toBe(first.stats.maxHp);
+  });
+
+  it.each(['DIGGING_IN', 'UNDERGROUND', 'EMERGING'] as const)(
+    'silently applies and removes %s Ember Rot victims while presenting surface hits',
+    async (tunnelState) => {
+      const live = state();
+      const first = live.units.first;
+      const second = live.units.second;
+      second.tunnelState = tunnelState;
+      second.stats.currentHp = 1;
+      useGameStore.setState(live);
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater');
+      floater.mockClear();
+      const { camera, animation } = replay([
+        {
+          type: 'EMBER_ROT_TICK',
+          hits: [
+            { unitId: first.id, position: first.position, amount: 1, damageAmount: 1 },
+            { unitId: second.id, position: second.position, amount: 1, damageAmount: 1 },
+          ],
+        },
+        { type: 'UNIT_DEATH', unitId: second.id, position: second.position, faction: second.faction },
+      ]);
+      await vi.runAllTimersAsync();
+      expect(camera).toHaveBeenCalledTimes(1);
+      expect(camera).toHaveBeenCalledWith(first.position);
+      expect(vfx).toHaveBeenCalledTimes(1);
+      expect(vfx).toHaveBeenCalledWith(expect.objectContaining({ x: first.position.x, y: first.position.y }));
+      expect(floater).toHaveBeenCalledTimes(1);
+      expect(animation).not.toHaveBeenCalledWith(second.id, expect.anything());
+      expect(useGameStore.getState().units.second).toBeUndefined();
+      expect(useGameStore.getState().units.first.stats.currentHp).toBe(first.stats.currentHp - 1);
+    },
+  );
+
+  it('does not pan or show effects for a fully underground Ember Rot group', async () => {
+    const live = state();
+    const first = live.units.first;
+    first.tunnelState = 'UNDERGROUND';
+    useGameStore.setState(live);
+    const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+    const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater');
+    floater.mockClear();
+    const { camera } = replay([{
+      type: 'EMBER_ROT_TICK',
+      hits: [{ unitId: first.id, position: first.position, amount: 1, damageAmount: 1 }],
+    }]);
+    await vi.runAllTimersAsync();
+    expect(camera).not.toHaveBeenCalled();
+    expect(vfx).not.toHaveBeenCalled();
+    expect(floater).not.toHaveBeenCalled();
+    expect(useGameStore.getState().units.first.stats.currentHp).toBe(first.stats.currentHp - 1);
   });
 });

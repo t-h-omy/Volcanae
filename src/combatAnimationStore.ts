@@ -103,6 +103,7 @@ export type TileVfxVariant =
   | 'STUN_BLOCKED_SHIELD'
   | 'DEFENSE_IGNORED'
   | 'HEAL'
+  | 'EMBER_ROT_DAMAGE'
   | 'SPELL_IMPACT'
   | 'SPELL_CASTER_PULSE'
   | 'SPELL_IMPACT_STUN'

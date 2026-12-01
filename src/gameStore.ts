@@ -1644,7 +1644,7 @@ export const useGameStore = create<GameStore>()(
           const tile = state.grid[position.y]?.[position.x];
           if (tile && tile.unitId === unitId) tile.unitId = null;
           delete state.units[unitId];
-          state.gameStats.unitsLost += 1;
+          if (original.faction === Faction.PLAYER) state.gameStats.unitsLost += 1;
 
           // Show "Risen" floater for the player-turn tick brandmark death path
           useFloaterStore.getState().addFloater({
@@ -3712,6 +3712,29 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'EMBER_ROT_TICK': {
+            for (const hit of event.hits) {
+              const damagedUnit = state.units[hit.unitId];
+              if (damagedUnit) {
+                applyUnitDamage(damagedUnit, hit.damageAmount);
+                updateBerserkLatch(damagedUnit);
+              }
+              if (!options.silent && damagedUnit &&
+                damagedUnit.tunnelState !== 'DIGGING_IN' && damagedUnit.tunnelState !== 'UNDERGROUND' &&
+                damagedUnit.tunnelState !== 'EMERGING' &&
+                state.grid[hit.position.y]?.[hit.position.x]?.isRevealed) {
+                useFloaterStore.getState().addFloater({
+                  value: hit.amount,
+                  x: hit.position.x,
+                  y: hit.position.y,
+                  isEnemy: damagedUnit?.faction !== Faction.PLAYER,
+                  floaterType: 'damage',
+                });
+              }
+            }
+            break;
+          }
+
           case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY': {
             const mage = state.units[event.mageId];
             for (const hit of event.hits) {
@@ -3767,7 +3790,8 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
-          case 'CHAMBER_HEALING': {
+          case 'CHAMBER_HEALING':
+          case 'GRAVE_BLESSING_HEALING': {
             for (const heal of event.heals) {
               const healedUnit = state.units[heal.unitId];
               if (!healedUnit) continue;
@@ -3775,13 +3799,16 @@ export const useGameStore = create<GameStore>()(
                 healedUnit.stats.maxHp,
                 healedUnit.stats.currentHp + heal.amount,
               );
-              useFloaterStore.getState().addFloater({
-                value: heal.amount,
-                x: heal.position.x,
-                y: heal.position.y,
-                isEnemy: false,
-                floaterType: 'heal',
-              });
+              if (event.type === 'CHAMBER_HEALING' ||
+                (!options.silent && state.grid[heal.position.y]?.[heal.position.x]?.isRevealed)) {
+                useFloaterStore.getState().addFloater({
+                  value: heal.amount,
+                  x: heal.position.x,
+                  y: heal.position.y,
+                  isEnemy: false,
+                  floaterType: 'heal',
+                });
+              }
             }
             break;
           }

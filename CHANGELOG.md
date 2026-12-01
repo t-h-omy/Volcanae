@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.0 - Ember Rot and Grave Blessing
+
+Necromancers can imbue Gravestones with Ember Rot to damage Lava units or Grave Blessing to heal eligible allied units. The most recently cast effect applies where their zones overlap.
+
 ### v0.134.20 - Last stand and buried traps
 
 Death's Door grants a base attack bonus while it protects a unit. Grave Traps can now be placed under units and trigger at the start of the enemy turn when occupied by an enemy.
