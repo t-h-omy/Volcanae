@@ -1473,6 +1473,7 @@ function TileCellInner({
 
       {/* lava-preview overlay */}
       {!terrainShader && overlay && <div className="tile-overlay" style={{ backgroundColor: overlay }} />}
+      {isGraveCurseActive && <div className="tile-overlay grave-curse-glow" />}
 
       {/* terrain resource overlay (forest / mountain on top of grass) */}
       {showTerrainResource && (

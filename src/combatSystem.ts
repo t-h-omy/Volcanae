@@ -1104,6 +1104,7 @@ function resolveAttackInner(
   // PHALANX: attacker gains attack bonus, defender gains defense bonus
   attackerCombatant.attack += getPhalanxAttackBonus(state, attacker);
   defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
+  const defenseBeforeCurse = defenderCombatant.defense;
   defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
 
   // RAGE: attacker gains +ATK per adjacent enemy unit, capped at ABILITIES.RAGE_MAX_ADJACENT_COUNT.
@@ -1119,7 +1120,7 @@ function resolveAttackInner(
   // the raw base stat, ignoring PHALANX, HOLD_GROUND, and any other bonuses added above.
   // Suppressed on CORRUPTED tile.
   if (attacker.tags.includes(UnitTag.PUNCTURE) && !isUnitTagSuppressed(state, attacker, UnitTag.PUNCTURE)) {
-    const bonusPresent = defenderCombatant.defense > defender.stats.defense;
+    const bonusPresent = defenseBeforeCurse > defender.stats.defense;
     defenderCombatant.defense = Math.max(0, defender.stats.defense - getGravestoneDefensePenalty(state, defender));
     if (bonusPresent) {
       outEvents?.push({
