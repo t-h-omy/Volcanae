@@ -126,6 +126,16 @@ export function addDirectQorkDeathVfx(
   });
 }
 
+function addGraveSoulWisp(from: Position, to: Position): void {
+  const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
+    ? RENDER.TILE_SIZE_MOBILE : RENDER.TILE_SIZE_DESKTOP;
+  const toPx = (position: Position) => ({ x: (position.x + 0.5) * tileSize, y: (position.y + 0.5) * tileSize });
+  useCombatAnimationStore.getState().addLineVfx({
+    id: crypto.randomUUID(), fromPx: toPx(from), toPx: toPx(to),
+    variant: 'SOUL_WISP', durationMs: ANIMATION.SOUL_WISP_LINE_MS, tone: 'NECRO',
+  });
+}
+
 /** Processes Deathless expiry in the end-of-player-turn tag-damage block. */
 export function processDeathlessExpiry(
   state: Draft<GameState>,
@@ -1943,6 +1953,7 @@ export const useGameStore = create<GameStore>()(
       const createdGravestoneIds: string[] = [];
       const raisedUnits: Array<{ id: string; position: Position; revealed: boolean }> = [];
       const markedPositions: Position[] = [];
+      const graveWisps: Array<{ from: Position; to: Position }> = [];
       set((state) => {
         if (!state.pendingSpellCast) return;
         const { mageId, spellId } = state.pendingSpellCast;
@@ -2042,6 +2053,11 @@ export const useGameStore = create<GameStore>()(
             if (building.type === BuildingType.GRAVESTONE && !buildingIdsBefore.has(building.id) &&
                 state.grid[building.position.y]?.[building.position.x]?.isRevealed) {
               createdGravestoneIds.push(building.id);
+              const deadMarkedUnit = Object.values(unitsBefore).find((unit) =>
+                unit.position.x === building.position.x && unit.position.y === building.position.y
+                && unit.tags.includes(UnitTag.GRAVE_MARKED) && !state.units[unit.id]);
+              const marker = deadMarkedUnit?.graveMarkedByUnitId ? state.units[deadMarkedUnit.graveMarkedByUnitId] : undefined;
+              if (marker) graveWisps.push({ from: { ...building.position }, to: { ...marker.position } });
             }
           }
         }
@@ -2110,6 +2126,7 @@ export const useGameStore = create<GameStore>()(
         checkGameConditions(state);
       });
       for (const id of createdGravestoneIds) playGravestoneRise(id);
+      for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
       for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
       if (crystalLightningEvents !== null && crystalLightningResolvedState !== null) {
         useAnimationStore.getState().enqueue(crystalLightningEvents, crystalLightningResolvedState);
@@ -4069,13 +4086,7 @@ export const useGameStore = create<GameStore>()(
       });
       if (soulWisp) {
         const wisp = soulWisp as { from: Position; to: Position };
-        const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
-          ? RENDER.TILE_SIZE_MOBILE : RENDER.TILE_SIZE_DESKTOP;
-        const toPx = (position: Position) => ({ x: (position.x + 0.5) * tileSize, y: (position.y + 0.5) * tileSize });
-        useCombatAnimationStore.getState().addLineVfx({
-          id: crypto.randomUUID(), fromPx: toPx(wisp.from), toPx: toPx(wisp.to),
-          variant: 'SOUL_WISP', durationMs: ANIMATION.SOUL_WISP_LINE_MS, tone: 'NECRO',
-        });
+        addGraveSoulWisp(wisp.from, wisp.to);
       }
       if (createdGravestoneId) {
         playGravestoneRise(createdGravestoneId);

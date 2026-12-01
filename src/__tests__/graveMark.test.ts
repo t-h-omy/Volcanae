@@ -189,6 +189,7 @@ describe('Grave Mark', () => {
     const result = produce(state, (draft) => {
       expect(castSpell(draft, mage.id, SpellId.GRAVE_MARK, center)).toBe(true);
     });
+
     for (const enemy of [near, second]) {
       expect(result.units[enemy.id].tags).toContain(UnitTag.GRAVE_MARKED);
       expect(result.units[enemy.id].graveMarkedByUnitId).toBe(mage.id);
@@ -196,6 +197,35 @@ describe('Grave Mark', () => {
     for (const enemy of [hidden, far]) expect(result.units[enemy.id].tags).not.toContain(UnitTag.GRAVE_MARKED);
     expect(getValidSpellTargets(result, mage.id, SpellId.GRAVE_MARK)).not.toContainEqual(center);
     expect(explainInvalidSpellTarget(result, mage.id, SpellId.GRAVE_MARK, center)?.key).toBe('reason.spell.graveMarkAlreadyMarked');
+  });
+
+  it('does not mark an underground enemy absent from the tile', () => {
+    const mage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    enemy.tunnelState = 'UNDERGROUND';
+    const state = makeState([mage, enemy]);
+    state.grid[enemy.position.y][enemy.position.x].unitId = null;
+    expect(getValidSpellTargets(state, mage.id, SpellId.GRAVE_MARK)).not.toContainEqual(enemy.position);
+    expect(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_MARK, enemy.position)).toBeNull();
+    enemy.tags.push(UnitTag.GRAVE_MARKED);
+    expect(explainInvalidSpellTarget(state, mage.id, SpellId.GRAVE_MARK, enemy.position)).toBeNull();
+  });
+
+  it('emits a death wisp when Explode creates a marked enemy grave', () => {
+    const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 3, y: 4 }, Faction.PLAYER);
+    const marker = makeUnit(UnitType.NECROMANCER, { x: 3, y: 5 }, Faction.PLAYER);
+    const sacrifice = makeUnit(UnitType.SWORDSMAN, { x: 4, y: 4 }, Faction.PLAYER);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 4 }, Faction.ENEMY, [UnitTag.GRAVE_MARKED]);
+    enemy.graveMarkedByUnitId = marker.id;
+    enemy.stats.currentHp = 1;
+    const state = makeState([mage, marker, sacrifice, enemy]);
+    state.unlockedSpells = [SpellId.EXPLODE];
+    state.pendingSpellCast = { mageId: mage.id, spellId: SpellId.EXPLODE };
+    useCombatAnimationStore.setState({ lineVfx: [] });
+    useGameStore.setState(state);
+    useGameStore.getState().castSpell(sacrifice.position);
+    expect(gravestoneAt(useGameStore.getState(), enemy.position)?.type).toBe(BuildingType.GRAVESTONE);
+    expect(useCombatAnimationStore.getState().lineVfx.filter((line) => line.variant === 'SOUL_WISP')).toHaveLength(1);
   });
 
   it('applies the curse only to enemies on player Gravestones', () => {

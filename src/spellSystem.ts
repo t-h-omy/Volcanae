@@ -332,6 +332,7 @@ export function getGraveMarkCandidates(state: GameState | Draft<GameState>, cent
     unit.faction === Faction.ENEMY
     && !unit.tags.includes(UnitTag.GRAVE_MARKED)
     && !!state.grid[unit.position.y]?.[unit.position.x]?.isRevealed
+    && state.grid[unit.position.y]?.[unit.position.x]?.unitId === unit.id
     && isTileWithinEdgeCircleRange(center.x, center.y, unit.position.x, unit.position.y, MAGE.GRAVE_MARK_RADIUS));
 }
 
@@ -714,6 +715,7 @@ export function explainInvalidSpellTarget(
       return Object.values(state.units).some((unit) =>
         unit.faction === Faction.ENEMY && unit.tags.includes(UnitTag.GRAVE_MARKED)
         && !!state.grid[unit.position.y]?.[unit.position.x]?.isRevealed
+        && state.grid[unit.position.y]?.[unit.position.x]?.unitId === unit.id
         && isTileWithinEdgeCircleRange(pos.x, pos.y, unit.position.x, unit.position.y, MAGE.GRAVE_MARK_RADIUS))
         ? SPELL_TARGET_REASONS.GRAVE_MARK_ALREADY_MARKED : null;
     }

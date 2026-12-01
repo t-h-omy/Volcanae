@@ -8,7 +8,7 @@ import type { Draft } from 'immer';
 import { current, produce } from 'immer';
 import { Faction, UnitType, UnitTag, BuildingType, TileType, TileStatus } from './types';
 import { UNIT_DEFINITIONS, MAP, TERRAIN, AI_SCORING, AI_RECRUITMENT, XP, DIFFICULTY_MULTIPLIER, SANCTUM_COLLAPSE, ABILITIES, SPAWN_BUDGET, AI_TRACE } from './gameConfig';
-import { resolveAttack, calculateCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone } from './combatSystem';
+import { resolveAttack, calculateCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone, getGravestoneDefensePenalty } from './combatSystem';
 import { isTileWithinEdgeCircleRange, edgeCircleDistance } from './rangeUtils';
 import { initiateCapture, canCapture, isBuildingCapturable } from './captureSystem';
 import { corruptTerrain, processMagmaSpyrAttacks, processEmberNestSpawns } from './corruptionSystem';
@@ -1313,6 +1313,7 @@ function triggerPreventiveStrike(
     // normal attack against this specific enemy unit.
     const attackerCombatant = unitToCombatant(unit);
     const defenderCombatant = unitToCombatant(enemyUnit);
+    defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, enemyUnit));
     const normalCombat = calculateCombatFromStats(attackerCombatant, defenderCombatant);
     const strikeRaw = normalCombat.defenderHpLost * (ABILITIES.PREVENTIVE_STRIKE_DAMAGE_PERCENT / 100);
     const strikeDamage = Math.max(1, Math.round(strikeRaw));
@@ -1439,6 +1440,7 @@ function triggerGarrisonOverwatch(
     const bCombatant = buildingToCombatant(building);
     if (!bCombatant) continue;
     const eCombatant = unitToCombatant(enemyUnit);
+    eCombatant.defense = Math.max(0, eCombatant.defense - getGravestoneDefensePenalty(state, enemyUnit));
     const normalCombat = calculateCombatFromStats(bCombatant, eCombatant);
     const strikeRaw = normalCombat.defenderHpLost * (ABILITIES.PREVENTIVE_STRIKE_DAMAGE_PERCENT / 100);
     const strikeDamage = Math.max(1, Math.round(strikeRaw));
