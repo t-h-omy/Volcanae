@@ -113,8 +113,8 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | ⏳ Death's Door | Protect an own unit from lethal damage and grant 50% of its base ATK until the end of the next player turn, then it dies and leaves a Gravestone |
 | ⚰️ Embalm | Turn an own unit on a player Gravestone into a permanent undead unit. It no longer needs population or can build, capture, heal or trade |
 | 🧟 Summon Ghoul | Summon a Ghoul from an empty player Gravestone |
-| Ember Rot | Turn a player Gravestone into a rot source that damages Lava units in its area at the end of each enemy turn |
-| Grave Blessing | Turn a player Gravestone into a blessing source that heals eligible own units in its area at the start of each player turn |
+| 🍄 Ember Rot | Turn a player Gravestone into a rot source that damages Lava units in its area at the end of each enemy turn |
+| 🕯️ Grave Blessing | Turn a player Gravestone into a blessing source that heals eligible own units in its area at the start of each player turn |
 | 🦠 Lava Mold | Infect an enemy unit; Infested units take damage at faction-turn end and spread infection when they die |
 | ❄️ Frostcraft | Freeze a Plains, Forest, Mountain or Water tile. Units that end movement on Frozen slide one more tile; sliding into water, a canyon or lava is fatal. Frozen Water carries your units, enemies cannot enter it, and the ice lasts until lava or another tile status replaces it. |
 | 🔷 Crystallize | Create a permanent Crystalline tile and its four orthogonal neighbors on allowed terrain. Enemy units standing there lose their combat tags. |

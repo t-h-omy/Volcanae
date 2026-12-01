@@ -515,9 +515,10 @@ describe('Khyron resonance event presentation', () => {
       ]);
       await vi.runAllTimersAsync();
       expect(camera).toHaveBeenCalledTimes(1);
-      expect(camera).toHaveBeenCalledWith(first.position);
-      expect(vfx).toHaveBeenCalledTimes(1);
+      expect(camera).toHaveBeenCalledWith({ x: Math.round((first.position.x + second.position.x) / 2), y: first.position.y });
+      expect(vfx).toHaveBeenCalledTimes(2);
       expect(vfx).toHaveBeenCalledWith(expect.objectContaining({ x: first.position.x, y: first.position.y }));
+      expect(vfx).toHaveBeenCalledWith(expect.objectContaining({ x: second.position.x, y: second.position.y }));
       expect(floater).toHaveBeenCalledTimes(1);
       expect(animation).not.toHaveBeenCalledWith(second.id, expect.anything());
       expect(useGameStore.getState().units.second).toBeUndefined();
@@ -525,7 +526,7 @@ describe('Khyron resonance event presentation', () => {
     },
   );
 
-  it('does not pan or show effects for a fully underground Ember Rot group', async () => {
+  it('pans to revealed underground Ember Rot hits and shows their tile effect', async () => {
     const live = state();
     const first = live.units.first;
     first.tunnelState = 'UNDERGROUND';
@@ -538,8 +539,9 @@ describe('Khyron resonance event presentation', () => {
       hits: [{ unitId: first.id, position: first.position, amount: 1, damageAmount: 1 }],
     }]);
     await vi.runAllTimersAsync();
-    expect(camera).not.toHaveBeenCalled();
-    expect(vfx).not.toHaveBeenCalled();
+    expect(camera).toHaveBeenCalledTimes(1);
+    expect(camera).toHaveBeenCalledWith(first.position);
+    expect(vfx).toHaveBeenCalledTimes(1);
     expect(floater).not.toHaveBeenCalled();
     expect(useGameStore.getState().units.first.stats.currentHp).toBe(first.stats.currentHp - 1);
   });

@@ -2473,9 +2473,9 @@
   content: '';
   position: absolute;
   inset: 20%;
-  background: radial-gradient(circle at 25% 35%, var(--vfx-tone-glow) 3%, transparent 5%),
+  background: radial-gradient(circle at 25% 35%, var(--vfx-tone-primary) 3%, transparent 5%),
     radial-gradient(circle at 70% 20%, var(--vfx-tone-primary) 3%, transparent 5%),
-    radial-gradient(circle at 50% 65%, var(--vfx-tone-glow) 3%, transparent 5%);
+    radial-gradient(circle at 50% 65%, var(--vfx-tone-primary) 3%, transparent 5%);
   animation: emberRotSpecks var(--tile-vfx-duration) ease-in forwards;
 }
 

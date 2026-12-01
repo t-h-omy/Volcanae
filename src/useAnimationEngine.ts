@@ -158,7 +158,7 @@ function eventPosition(event: GameEvent): Position {
         useAnimationStore.getState().cameraTarget,
       );
     case 'EMBER_ROT_TICK':
-      return getRevealedCentroid(event.hits.filter(isVisibleRotHit).map(({ position }) => position), isTileRevealed, useAnimationStore.getState().cameraTarget);
+      return getRevealedCentroid(event.hits.map(({ position }) => position), isTileRevealed, useAnimationStore.getState().cameraTarget);
     case 'GRAVE_BLESSING_HEALING':
       return getRevealedCentroid(event.heals.map(({ position }) => position), isTileRevealed, useAnimationStore.getState().cameraTarget);
     case 'CLEAVE_DAMAGE':
@@ -227,11 +227,6 @@ function isTileRevealed(pos: Position): boolean {
 
 function isUnitUnderground(unit: Unit | undefined): boolean {
   return unit?.tunnelState === 'DIGGING_IN' || unit?.tunnelState === 'UNDERGROUND' || unit?.tunnelState === 'EMERGING';
-}
-
-function isVisibleRotHit(hit: { unitId: string; position: Position }): boolean {
-  const unit = useGameStore.getState().units[hit.unitId];
-  return !!unit && !isUnitUnderground(unit) && isTileRevealed(hit.position);
 }
 
 export function buildCaveSpecialistExclusionSet(
@@ -312,7 +307,7 @@ function isEventVisible(event: GameEvent): boolean {
       return event.chambers.some(({ position }) => isTileRevealed(position))
         || event.heals.some(({ position }) => isTileRevealed(position));
     case 'EMBER_ROT_TICK':
-      return event.hits.some(isVisibleRotHit);
+      return event.hits.some(({ position }) => isTileRevealed(position));
     case 'GRAVE_BLESSING_HEALING':
       return event.heals.some(({ position }) => isTileRevealed(position));
     case 'CLEAVE_DAMAGE':
@@ -1409,7 +1404,7 @@ export function useAnimationEngine(): void {
           const entries = event.type === 'EMBER_ROT_TICK' ? event.hits : event.heals;
           for (const entry of entries) {
             const { position } = entry;
-            if (event.type === 'EMBER_ROT_TICK' ? !isVisibleRotHit(entry) : !isTileRevealed(position)) continue;
+            if (!isTileRevealed(position)) continue;
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: position.x,
