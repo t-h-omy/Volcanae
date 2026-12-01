@@ -310,7 +310,7 @@ describe('Grave Mark', () => {
     expect(gravestoneAt(result, enemy.position)?.gravesUnitType).toBeNull();
   });
 
-  it('lets marked-enemy Gravestones raise a Skeleton or summon a Ghoul, but not revive', () => {
+  it('lets marked-enemy Gravestones raise a Skeleton or summon a Ghoul', () => {
     const position = { x: 5, y: 5 };
     const skeletonMage = makeUnit(UnitType.NECROMANCER, { x: 4, y: 5 }, Faction.PLAYER);
     const skeletonState = makeMarkedGraveState(position, [skeletonMage]);
@@ -334,12 +334,6 @@ describe('Grave Mark', () => {
     expect(summoned.buildings[ghoulState.graveId]).toBeUndefined();
     expect(Object.values(summoned.units).some((unit) => unit.type === UnitType.GHOUL)).toBe(true);
 
-    const reviver = makeUnit(UnitType.SWORDSMAN, { x: 4, y: 5 }, Faction.PLAYER);
-    const reviveState = makeMarkedGraveState(position, [reviver]);
-    useGameStore.setState(reviveState.state);
-    useGameStore.getState().reviveUnit(reviveState.graveId);
-    expect(useGameStore.getState().buildings[reviveState.graveId]?.gravesUnitType).toBeNull();
-    expect(useGameStore.getState().buildings[reviveState.graveId]).toBeDefined();
   });
 
   it('lets a Ghoul consume a marked-enemy Gravestone', () => {

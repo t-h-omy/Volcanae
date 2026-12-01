@@ -21,7 +21,7 @@ import { getTagsFromActiveSpecialists } from './specialistSystem';
 // ============================================================================
 
 /** Increment this whenever the serialized shape changes incompatibly. */
-export const SAVE_VERSION = 27;
+export const SAVE_VERSION = 28;
 
 // ============================================================================
 // TYPES
@@ -105,6 +105,9 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
     if (parsed.version === 26) {
       // Migration from version 26 to 27 requires no serialized data changes.
     }
+    if (parsed.version === 27) {
+      // Migration from version 27 to 28: Numb on Skeletons, REVIVABLE removed. New grave fields are optional.
+    }
     if (
       typeof s.turn !== 'number' ||
       typeof s.phase !== 'string' ||
@@ -120,6 +123,14 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
     for (const unit of Object.values(s.units)) {
       if (unit && unit.type === UnitType.EMBERLING && Array.isArray(unit.tags) && !unit.tags.includes(UnitTag.PASSIVE)) {
         unit.tags.push(UnitTag.PASSIVE);
+      }
+      if (unit && Array.isArray(unit.tags)) {
+        unit.tags = unit.tags.filter((tag) => (tag as string) !== 'REVIVABLE');
+        if (unit.type === UnitType.SKELETON) {
+          for (const tag of [UnitTag.READY, UnitTag.NUMB]) {
+            if (!unit.tags.includes(tag)) unit.tags.push(tag);
+          }
+        }
       }
     }
 

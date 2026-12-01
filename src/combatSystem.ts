@@ -79,8 +79,7 @@ function isValidGravestoneTile(tile: Tile): boolean {
  * that unit dies.
  *
  * A unit qualifies when it is a player unit (not SUMMONED, not NO_GRAVESTONE)
- * and carries either the LEAVES_GRAVESTONE tag (granted by the Necromancer
- * tech tree) or the REVIVABLE tag (granted by the Deathmender specialist).
+ * and carries the LEAVES_GRAVESTONE tag granted by the Necromancer tech tree.
  *
  * @param unit     - Faction and tags of the dying unit.
  * @param options  - `defaultOn`: if true, any otherwise-eligible unit qualifies.
@@ -95,7 +94,7 @@ export function shouldLeaveGravestone(
   if (unit.tags.includes(UnitTag.NO_GRAVESTONE)) return false;
   if (unit.tags.includes(UnitTag.DEATHLESS)) return true;
   if (options.defaultOn) return true;
-  return unit.tags.includes(UnitTag.LEAVES_GRAVESTONE) || unit.tags.includes(UnitTag.REVIVABLE);
+  return unit.tags.includes(UnitTag.LEAVES_GRAVESTONE);
 }
 
 /**
@@ -1136,6 +1135,10 @@ function resolveAttackInner(
     combatResult.attackerHpLost = 0;
   }
 
+  if (attacker.tags.includes(UnitTag.NUMB)) {
+    combatResult.attackerHpLost = 0;
+  }
+
   // BLOODLUST second attack: never triggers retaliation
   if (isBloodlustAttack) {
     combatResult.attackerHpLost = 0;
@@ -1303,7 +1306,7 @@ function resolveAttackInner(
 
   // Update defender
   if (defenderDead) {
-    // Capture the defender's type and tags before removal for BLOODLUST, REVIVABLE, and BRANDMARKED checks
+    // Capture the defender's type and tags before removal for BLOODLUST and BRANDMARKED checks
     const defenderType = defender.type;
     const defenderTags = [...defender.tags];
 
@@ -2007,7 +2010,7 @@ export function resolveBuildingAttack(
 
   // Update defender
   if (defenderDead) {
-    // Capture the defender's type and tags before removal (for REVIVABLE and BRANDMARKED checks)
+    // Capture the defender's type and tags before removal for BRANDMARKED checks
     const defenderType = defender.type;
     const defenderTags = [...defender.tags];
     const defenderPos = { x: defender.position.x, y: defender.position.y };
@@ -2194,6 +2197,10 @@ function resolveAttackOnBuildingInner(
     combatResult.attackerHpLost = 0;
   }
 
+  if (attacker.tags.includes(UnitTag.NUMB)) {
+    combatResult.attackerHpLost = 0;
+  }
+
   // ARCHER_VS_STRUCTURE (Wallbreaker, spec_19): a player ARCHER attacking an enemy
   // building that has combatStats (i.e. an attackable building) receives a damage bonus.
   // EMBERNEST is naturally excluded because it has no combatStats.
@@ -2284,9 +2291,7 @@ function resolveAttackOnBuildingInner(
       if (attackerFaction === Faction.PLAYER) state.gameStats.unitsLost += 1;
       // When a player unit with the right conditions dies from a building counter-attack,
       // leave a Gravestone on their tile. `defaultOn: false` means a gravestone is only
-      // created when the unit carries an explicit tag (REVIVABLE from Deathmender, or
-      // LEAVES_GRAVESTONE from the Necromancer tech tree) — ordinary units do not leave
-      // gravestones just because they died.
+      // created when the unit carries an explicit qualifying tag.
       tryLeaveGravestone(state, { faction: attackerFaction, tags: attackerTags, type: attackerType }, attackerPos);
     }
     resolveInfestedDeath(state, attacker);

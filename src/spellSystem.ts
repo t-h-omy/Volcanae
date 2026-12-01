@@ -1032,28 +1032,8 @@ function handleEmberbind(
   const building = state.buildings[buildingId];
   if (!building || building.type !== BuildingType.EMBERNEST) return false;
 
-  // Find spawn position: prefer the nest tile itself if free of units
-  let spawnPos: Position | null = null;
-  if (!tile.unitId) {
-    spawnPos = { x: targetPosition.x, y: targetPosition.y };
-  } else {
-    // BFS for adjacent free tile
-    const queue: Position[] = [
-      { x: targetPosition.x - 1, y: targetPosition.y },
-      { x: targetPosition.x + 1, y: targetPosition.y },
-      { x: targetPosition.x, y: targetPosition.y - 1 },
-      { x: targetPosition.x, y: targetPosition.y + 1 },
-    ];
-    for (const pos of queue) {
-      if (pos.x < 0 || pos.y < 0) continue;
-      const t = state.grid[pos.y]?.[pos.x];
-      if (t && !t.unitId && !t.isLava) {
-        spawnPos = pos;
-        break;
-      }
-    }
-  }
-  if (!spawnPos) return false;
+  if (tile.unitId) return false;
+  const spawnPos = { ...targetPosition };
 
   // Destroy the EMBERNEST and restore forest
   cleanupRoostedUnits(state, buildingId);
@@ -1440,7 +1420,7 @@ function handleRaiseSkeleton(
 
   // Spawn Skeleton
   const skeletonId = generateId('unit_skeleton');
-  const skeletonTags: UnitTag[] = [UnitTag.SUMMONED, UnitTag.READY];
+  const skeletonTags: UnitTag[] = [...new Set([UnitTag.SUMMONED, ...UNIT_DEFINITIONS.SKELETON.tags])];
   for (const t of getTagsFromActiveSpecialistsForSourceTag(state, UnitTag.SUMMONED)) {
     if (!skeletonTags.includes(t)) skeletonTags.push(t);
   }

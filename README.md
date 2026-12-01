@@ -108,7 +108,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 🩸 Brandmark | Fully heal a friendly unit; the healed unit gains the BRANDMARKED tag, cannot be healed by Patch Up, and loses HP each turn, spawning a hostile Ember Demon on death |
 | 💢 Blood Frenzy | Permanently halve an allied non-Mage unit's maximum HP and grant it permanent Berserk |
 | 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors |
-| 💀 Raise Skeleton | Animate a Gravestone as a Skeleton unit |
+| 💀 Raise Skeleton | Animate a Gravestone as a Skeleton that acts at once and takes no counter-damage when attacking. |
 | 🪦 Grave Mark | Mark an enemy unit to leave an empty player Gravestone when it dies on a valid tile |
 | ⏳ Death's Door | Protect an own unit from lethal damage until the end of the next player turn, then it dies and leaves a Gravestone |
 | ⚰️ Embalm | Turn an own unit on a player Gravestone into a permanent undead unit. It no longer needs population or can build, capture, heal or trade |
@@ -132,7 +132,7 @@ The **Crystal Khyron** tech (child of Crystal Mage) unlocks a population-free Me
 
 The **Summon Ghoul** tech unlocks a Ghoul spell after Raise Skeleton. A Ghoul has 30 base attack and can consume a Gravestone after moving. Each level adds one movement range, up to level 3, and each kill heals it for 50% of the defeated unit's remaining HP. It never gains XP.
 
-The **Grave Mark** tech unlocks a spell after Raise Skeleton. A marked enemy leaves a player Gravestone with no unit to revive when it dies on a valid tile.
+The **Grave Mark** tech unlocks a spell after Raise Skeleton. A marked enemy leaves a player Gravestone when it dies on a valid tile.
 
 The **Lava Mold** tech unlocks a spell after Explode. Infested units take damage at the end of their faction's turn; when they die, nearby surviving units of either faction become Infested.
 

@@ -399,9 +399,9 @@ describe('combat resolution order', () => {
     attacker.faction = Faction.ENEMY;
     const defender = unit({ x: 4, y: 5 }, Faction.PLAYER);
     defender.stats.currentHp = defender.stats.maxHp = 1000;
-    const rear = unit({ x: 5, y: 5 }, Faction.PLAYER, [UnitTag.REVIVABLE]);
+    const rear = unit({ x: 5, y: 5 }, Faction.PLAYER, [UnitTag.LEAVES_GRAVESTONE]);
     rear.stats.currentHp = 1;
-    const cleaved = unit({ x: 4, y: 4 }, Faction.PLAYER, [UnitTag.REVIVABLE]);
+    const cleaved = unit({ x: 4, y: 4 }, Faction.PLAYER, [UnitTag.LEAVES_GRAVESTONE]);
     cleaved.stats.currentHp = 1;
     const { state } = attack(stateWith([attacker, defender, rear, cleaved]), attacker, defender);
 
@@ -445,7 +445,7 @@ describe('combat resolution order', () => {
     const attacker = attackerWith();
     const defender = unit({ x: 4, y: 5 });
     defender.stats.currentHp = defender.stats.maxHp = 1000;
-    const deadPlayer = unit({ x: 1, y: 1 }, Faction.PLAYER, [UnitTag.REVIVABLE]);
+    const deadPlayer = unit({ x: 1, y: 1 }, Faction.PLAYER, [UnitTag.LEAVES_GRAVESTONE]);
     deadPlayer.stats.currentHp = 0;
     const deadQork = qorkAt(7, 8, 0);
     const neighbor = unit({ x: 7, y: 9 });

@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.134.18 - Numb skeletons
+
+Skeletons can act immediately and take no counter-damage when attacking. Gravestone descriptions now reflect Necromancer spells and existing saves are updated for the new skeleton tags.
+
 ### v0.134.17 - Cave reward autosave
 
 Specialists, replacements and robbed crystals from Cave Monster rewards are now part of the autosave written after the fight, so they survive closing the game in the same turn. Finalized Brandmark transformations are saved at the same moment.

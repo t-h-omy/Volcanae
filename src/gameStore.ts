@@ -54,10 +54,10 @@ import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, saveSeenHintsFo
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
-import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, getGrantedTags, getRemovedTags, getStatMods, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
+import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
 import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
-import { getTagsFromActiveSpecialists, isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
+import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast } from './spellSystem';
 import { getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
@@ -307,7 +307,6 @@ interface GameActions {
   /** Explore a cave mountain tile: spawns a cave monster near it */
   exploreCave: (tilePos: Position) => void;
   /** Revive a fallen infantry unit from a Gravestone building (costs 1 arcane crystal) */
-  reviveUnit: (buildingId: string) => void;
   /** Raise a flying Gargoyle from any player Gravestone (Deathmender specialist; costs arcane crystals) */
   raiseGargoyle: (buildingId: string) => void;
   /** Consume a Gravestone under a player Ghoul for a level-up or full heal. */
@@ -1444,120 +1443,6 @@ export const useGameStore = create<GameStore>()(
         const pos = vfxPos as { x: number; y: number };
         useCombatAnimationStore.getState().addTileFlash(pos.x, pos.y, 600);
       }
-    },
-
-    reviveUnit: (buildingId: string) => {
-      set((state) => {
-        const building = state.buildings[buildingId];
-        if (!building || building.type !== BuildingType.GRAVESTONE) return;
-        if (building.faction !== Faction.PLAYER) return;
-        if (!building.gravesUnitType) return;
-        // Must have at least 1 arcane crystal
-        if (state.arcaneCrystals < ABILITIES.REVIVE_CRYSTAL_COST) return;
-        // Revive is only available when the Deathmender specialist (or another
-        // source) grants the REVIVABLE tag to this unit type. LEAVES_GRAVESTONE
-        // from the tech tree allows gravestones to spawn but NOT to be revived.
-        const specialistTags = getTagsFromActiveSpecialists(state, building.gravesUnitType);
-        if (!specialistTags.includes(UnitTag.REVIVABLE)) return;
-        // Cannot revive if a unit is standing on the tile
-        const tile = state.grid[building.position.y][building.position.x];
-        if (tile.unitId !== null) return;
-
-        const unitType: UnitType = building.gravesUnitType;
-
-        // Collect tags from tech and active specialists
-        const baseTags = [...(UNIT_DEFINITIONS[unitType]?.tags ?? [])];
-        for (const tag of getGrantedTags(state, unitType)) {
-          if (!baseTags.includes(tag)) baseTags.push(tag);
-        }
-        for (const tag of getTagsFromActiveSpecialists(state, unitType)) {
-          if (!baseTags.includes(tag)) baseTags.push(tag);
-        }
-        const removedTags = getRemovedTags(state, unitType);
-        const spawnTags = baseTags.filter((t) => !removedTags.includes(t));
-        // Revived units must not leave a second gravestone on death.
-        if (!spawnTags.includes(UnitTag.NO_GRAVESTONE)) {
-          spawnTags.push(UnitTag.NO_GRAVESTONE);
-        }
-
-        // Revived units must not leave another gravestone on death — prevents infinite loops.
-        if (!spawnTags.includes(UnitTag.NO_GRAVESTONE)) {
-          spawnTags.push(UnitTag.NO_GRAVESTONE);
-        }
-
-        const unitId = generateId('unit');
-        state.units[unitId] = {
-          id: unitId,
-          type: unitType,
-          faction: Faction.PLAYER,
-          position: { x: building.position.x, y: building.position.y },
-          stats: {
-            maxHp: UNIT_DEFINITIONS[unitType].maxHp,
-            currentHp: UNIT_DEFINITIONS[unitType].maxHp,
-            attack: UNIT_DEFINITIONS[unitType].attack,
-            defense: UNIT_DEFINITIONS[unitType].defense,
-            moveRange: UNIT_DEFINITIONS[unitType].moveRange,
-            discoverRadius: UNIT_DEFINITIONS[unitType].discoverRadius,
-            triggerRange: UNIT_DEFINITIONS[unitType].triggerRange,
-            movementActions: UNIT_DEFINITIONS[unitType].movementActions,
-            attackRange: UNIT_DEFINITIONS[unitType].attackRange,
-          },
-          tags: spawnTags,
-          hasMovedThisTurn: true,
-          hasAttackedThisTurn: true,
-          hasCapturedThisTurn: true,
-          hasTradedThisTurn: false,
-          hasConstructedThisTurn: true,
-          hasDestroyedThisTurn: true,
-          hasUsedPostAttackMoveThisTurn: false,
-          bloodlustAttackAvailable: false,
-          xp: 0,
-          level: 1,
-          lastMovedTurn: 0,
-          pinnedUntilTurn: 0,
-          distractionDefPenalty: 0,
-        };
-
-        // Apply stat mods from unlocked tech nodes (same as recruitUnit)
-        const revivedUnit = state.units[unitId];
-        for (const mod of getStatMods(state, unitType)) {
-          if (mod.mode === 'add') {
-            (revivedUnit.stats[mod.stat] as number) += mod.value;
-          } else {
-            (revivedUnit.stats[mod.stat] as number) = Math.round(
-              (revivedUnit.stats[mod.stat] as number) * (1 + mod.value / 100),
-            );
-          }
-        }
-        revivedUnit.stats.currentHp = revivedUnit.stats.maxHp;
-
-        // Place the unit on the tile and remove the gravestone
-        tile.unitId = unitId;
-        tile.buildingId = null;
-        cleanupRoostedUnits(state, buildingId);
-        delete state.buildings[buildingId];
-
-        // Deduct the crystal cost
-        state.arcaneCrystals -= ABILITIES.REVIVE_CRYSTAL_COST;
-
-        // Deselect the building
-        if (state.selectedBuildingId === buildingId) {
-          state.selectedBuildingId = null;
-        }
-
-        // Trigger purple revive VFX
-        const { addFloater } = useFloaterStore.getState();
-        addFloater({
-          value: 0,
-          label: `✨ ${t('floater.revived')}`,
-          x: building.position.x,
-          y: building.position.y,
-          isEnemy: false,
-          floaterType: 'revive',
-        });
-
-        updateDiscovery(state);
-      });
     },
 
     raiseGargoyle: (buildingId: string) => {

@@ -107,8 +107,6 @@ export const ABILITIES = {
   FORTIFIED_GARRISON_RANGE_BONUS: 1,
   /** Fraction of dealt damage applied to each surrounding enemy by SPLASH */
   SPLASH_DAMAGE_RATIO: 0.25,
-  /** Crystal cost to revive a unit from a Gravestone */
-  REVIVE_CRYSTAL_COST: 1,
   /** Crystal cost to raise a Gargoyle from any Gravestone (Deathmender specialist) */
   GARGOYLE_CRYSTAL_COST: 1,
   /** Starting and maximum HP of a newly spawned Gravestone building */

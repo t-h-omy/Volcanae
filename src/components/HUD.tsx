@@ -197,7 +197,7 @@ const TAG_EMOJI: Partial<Record<UnitTag, string>> = {
   [UnitTag.BLOODLUST]:       '🩸',
   [UnitTag.SPLASH]:          '💦',
   [UnitTag.READY]:           '⚡',
-  [UnitTag.REVIVABLE]:       '🔮',
+  [UnitTag.NUMB]:            '🦴',
   [UnitTag.LEAVES_GRAVESTONE]: '🪦',
 };
 
