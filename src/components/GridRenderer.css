@@ -2554,7 +2554,12 @@
 
 :root.reduce-motion .tile-zone::before,
 :root.reduce-motion .tile-zone::after { animation: none; opacity: 0.4; }
-:root.reduce-motion .tile-zone { animation-delay: 0ms; }
+:root.reduce-motion .tile-zone {
+  animation: graveZoneEnter var(--grave-zone-enter) ease-out both !important;
+}
+:root.reduce-motion .tile-zone--leaving {
+  animation: graveZoneLeave var(--grave-zone-leave) ease-in both !important;
+}
 
 /* ── INVALID_ACTION — red edge pulse, short and subtle ───────────────── */
 
