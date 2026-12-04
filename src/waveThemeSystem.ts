@@ -9,7 +9,6 @@ const RANDOM_CLAMP_UPPER_BOUND = 0.999999999;
 const EPSILON = 0.000001;
 
 let randomSource: RandomSource = Math.random;
-let waveThemeUnitIdCounter = 0;
 
 export function setWaveThemeRandomSource(source?: RandomSource): void {
   randomSource = source ?? Math.random;
@@ -731,8 +730,7 @@ export function pickUnitFromTheme(state: GameState, building: { type: BuildingTy
 
 function createFreshEnemyUnit(type: UnitType, x: number, y: number): Unit {
   const def = UNIT_DEFINITIONS[type];
-  waveThemeUnitIdCounter += 1;
-  const id = `wave_theme_enemy_${waveThemeUnitIdCounter}`;
+  const id = `wave_theme_enemy_${crypto.randomUUID()}`;
   return {
     id,
     type,
@@ -771,8 +769,9 @@ export function applyThemeToFoggedUnits(state: GameState, theme: ActiveWaveTheme
   const entries = unlockedEntries(theme, state);
   for (const unit of Object.values(state.units)) {
     if (unit.faction !== Faction.ENEMY) continue;
+    if (unit.tunnelState === 'DIGGING_IN' || unit.tunnelState === 'UNDERGROUND' || unit.tunnelState === 'EMERGING') continue;
     const tile = state.grid[unit.position.y]?.[unit.position.x];
-    if (!tile || tile.isRevealed) continue;
+    if (!tile || tile.isRevealed || tile.unitId !== unit.id) continue;
     const def = UNIT_DEFINITIONS[unit.type];
     if (def.themeEligible === false) continue;
 

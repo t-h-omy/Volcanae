@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.1 - Theme conversion IDs
+
+Theme conversion after a Sanctum capture no longer overwrites living units and skips enemies that are tunneling or not recorded on their tile. Loading a save clears stale tile references that could block movement.
+
 ### v0.135.0 - Ember Rot and Grave Blessing
 
 Necromancers can imbue Gravestones with Ember Rot to damage Lava units or Grave Blessing to heal eligible allied units. The most recently cast effect applies where their zones overlap.
