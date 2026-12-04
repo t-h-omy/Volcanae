@@ -15,6 +15,7 @@ import { t } from './i18n/i18n';
 import type { Difficulty } from './types';
 import { getGrantedTags, revokeTagStatEffects } from './techSystem';
 import { getTagsFromActiveSpecialists } from './specialistSystem';
+import { clearStaleTileUnitRefs } from './saveRepair';
 
 // ============================================================================
 // CONSTANTS
@@ -412,6 +413,7 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
       gs.seenHints = [];
     }
 
+    clearStaleTileUnitRefs(s);
     return s as GameState;
   } catch {
     return null;
