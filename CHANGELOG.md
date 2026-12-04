@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.4 - Autocam result holds
+
+The camera waits for visible combat results, healing, captures and other effects before moving to another location or returning after the turn. Player-started unit and building attacks play without moving the camera. Enemy movement pacing is unchanged.
+
 ### v0.135.3 - Bounded camera return
 
 After a lava advance the camera returns to where it was before ending the turn. Camera moves from autocam, dragging, swiping, pinching and zooming now stop at the map edges with only a small margin above and below for the HUD bars.

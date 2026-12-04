@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { buildCaveSpecialistExclusionSet } from '../useAnimationEngine';
-import { BuildingType } from '../types';
-import type { Building, GameState } from '../types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ANIMATION } from '../../config/animation';
+import { useAnimationStore } from '../animationStore';
+import { useCombatAnimationStore } from '../combatAnimationStore';
+import { useGameStore } from '../gameStore';
+import { buildCaveSpecialistExclusionSet, useAnimationEngine } from '../useAnimationEngine';
+import { BuildingType, Faction } from '../types';
+import type { Building, GameState, Position } from '../types';
+import type { GameEvent } from '../gameEvents';
+
+const effects = vi.hoisted(() => ({ cleanup: undefined as (() => void) | undefined }));
+vi.mock('react', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react')>(),
+  useEffect: (effect: () => (() => void)) => { effects.cleanup = effect(); },
+}));
 
 describe('buildCaveSpecialistExclusionSet', () => {
   it('excludes owned specialists and specialists currently offered in market slots', () => {
@@ -25,5 +38,280 @@ describe('buildCaveSpecialistExclusionSet', () => {
     expect(excluded.has('spec_03')).toBe(true);
     expect(excluded.has('spec_07')).toBe(true);
     expect(excluded.has('spec_09')).toBe(false);
+  });
+
+  const firstPosition = { x: 1, y: 1 };
+  const secondPosition = { x: 2, y: 1 };
+  const arrival = ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS;
+
+  function stun(position: Position = firstPosition): GameEvent {
+    return { type: 'STUN_APPLIED', unitId: 'target', position };
+  }
+
+  function buildingAttack(): GameEvent {
+    return {
+      type: 'BUILDING_ATTACK', buildingId: 'tower', defenderId: 'target',
+      buildingPosition: firstPosition, defenderPosition: secondPosition,
+      buildingHpLost: 0, defenderHpLost: 0,
+    };
+  }
+
+  function Harness() {
+    useAnimationEngine();
+    return null;
+  }
+
+  function replay(events: GameEvent[], followCamera = true) {
+    renderToStaticMarkup(createElement(Harness));
+    useAnimationStore.getState().enqueue(events, useGameStore.getState(), { followCamera });
+  }
+
+  describe('animation engine camera policy and holds', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      useAnimationStore.setState(useAnimationStore.getInitialState(), true);
+      useCombatAnimationStore.setState(useCombatAnimationStore.getInitialState(), true);
+      useGameStore.setState({
+        ...useGameStore.getInitialState(),
+        grid: Array.from({ length: 4 }, () =>
+          Array.from({ length: 4 }, () => ({ isRevealed: true, isLava: false }))),
+      } as unknown as GameState);
+      vi.spyOn(useGameStore.getState(), 'applyEvent').mockImplementation(() => {});
+      vi.spyOn(useGameStore.getState(), 'setGameState').mockImplementation(() => {});
+      vi.spyOn(useGameStore.getState(), 'finalizeBrandmarkTransforms').mockImplementation(() => {});
+      vi.spyOn(useGameStore.getState(), 'autosaveGame').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      effects.cleanup?.();
+      effects.cleanup = undefined;
+      vi.restoreAllMocks();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      useAnimationStore.setState(useAnimationStore.getInitialState(), true);
+      useCombatAnimationStore.setState(useCombatAnimationStore.getInitialState(), true);
+    });
+
+    it('presents a player building attack without moving the camera or waiting for camera travel', async () => {
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const projectiles = vi.spyOn(useCombatAnimationStore.getState(), 'addProjectile');
+      const initialTarget = useAnimationStore.getState().cameraTarget;
+      replay([buildingAttack()], false);
+      await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS - 1);
+      expect(projectiles).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(projectiles).toHaveBeenCalledOnce();
+      await vi.runAllTimersAsync();
+      expect(camera).not.toHaveBeenCalled();
+      expect(useAnimationStore.getState().cameraTarget).toEqual(initialTarget);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('moves to an enemy attack and holds the combat result before ending the queue', async () => {
+      const event: GameEvent = {
+        type: 'ENEMY_ATTACK', attackerId: 'enemy', defenderId: 'target',
+        attackerPosition: firstPosition, defenderPosition: secondPosition,
+        attackerHpLost: 0, defenderHpLost: 0, advancedToPosition: null,
+      };
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([event]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(camera).toHaveBeenCalledWith(secondPosition);
+      const presentation = ANIMATION.MELEE_LUNGE_DURATION_MS / 2
+        + Math.max(ANIMATION.HIT_SHAKE_DURATION_MS, ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      await vi.advanceTimersByTimeAsync(arrival + presentation);
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(Math.max(
+        ANIMATION.CAMERA_COMBAT_HOLD_MS, ANIMATION.POST_ACTION_IDLE_MS,
+      ) - 1);
+      expect(useAnimationStore.getState().isAnimating).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('waits out a result hold before moving to different coordinates', async () => {
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([stun(), stun(secondPosition)]);
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.CAMERA_RESULT_HOLD_MS - 1);
+      expect(camera).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      await vi.runAllTimersAsync();
+    });
+
+    it('does not wait for a hold when the next event has the same coordinates', async () => {
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([stun(), stun({ ...firstPosition })]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(camera).toHaveBeenCalledTimes(2);
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledTimes(2);
+      await vi.runAllTimersAsync();
+    });
+
+    it('keeps the final queue locked until the result hold expires', async () => {
+      const finish = useGameStore.getState().finalizeBrandmarkTransforms;
+      replay([stun()]);
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.CAMERA_RESULT_HOLD_MS - 1);
+      expect(useAnimationStore.getState().isAnimating).toBe(true);
+      expect(finish).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finish).toHaveBeenCalledOnce();
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+      expect(useAnimationStore.getState().processingRevision).toBeNull();
+    });
+
+    it.each<{ event: GameEvent; duration: number }>([
+      {
+        event: { type: 'EMBER_ROT_TICK', hits: [{ unitId: 'target', position: firstPosition, amount: 1, damageAmount: 1 }] },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'GRAVE_BLESSING_HEALING', heals: [{ unitId: 'target', position: firstPosition, amount: 1 }] },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'CHAMBER_HEALING', chambers: [{ buildingId: 'chamber', position: firstPosition }], heals: [] },
+        duration: ANIMATION.CHAMBER_HEALING_VFX_DURATION_MS,
+      },
+      {
+        event: { type: 'TILE_DAMAGE', unitId: 'target', position: firstPosition, amount: 1 },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'UNIT_HEAL', unitId: 'target', position: firstPosition, amount: 1 },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'BUILDING_CAPTURE', buildingId: 'tower', buildingType: BuildingType.WATCHTOWER, position: firstPosition, newFaction: Faction.PLAYER },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'TILE_CORRUPTED', position: firstPosition, building: {} as Building },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'TRAP_TRIGGERED', buildingId: 'trap', position: firstPosition },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+      {
+        event: { type: 'CORRUPTION_APPLIED', position: firstPosition },
+        duration: ANIMATION.CORRUPTION_APPLIED_VFX_MS,
+      },
+      {
+        event: { type: 'CORRUPTION_FIZZLE', position: firstPosition },
+        duration: ANIMATION.CORRUPTION_FIZZLE_VFX_MS,
+      },
+      {
+        event: { type: 'UNIT_DEATH', unitId: 'absent', position: firstPosition, faction: Faction.ENEMY },
+        duration: ANIMATION.CAMERA_RESULT_HOLD_MS,
+      },
+    ])('holds $event.type results until their configured deadline', async ({ event, duration }) => {
+      replay([event]);
+      await vi.advanceTimersByTimeAsync(arrival + Math.max(duration, ANIMATION.POST_ACTION_IDLE_MS) - 1);
+      expect(useAnimationStore.getState().isAnimating).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('lets consecutive lightning volleys share a result hold after the last volley', async () => {
+      const volley = (position: Position): GameEvent => ({
+        type: 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY', mageId: 'mage', magePosition: position,
+        chamberId: 'chamber', chamberPosition: position, hits: [],
+      });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([volley(firstPosition), volley(secondPosition)]);
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.CRYSTAL_LIGHTNING_POST_MS);
+      expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.CAMERA_RESULT_HOLD_MS - 1);
+      expect(useAnimationStore.getState().isAnimating).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('starts the portal result hold with the exit effect', async () => {
+      const effects = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      replay([{
+        type: 'PORTAL_USED', unitId: 'target', fromPos: firstPosition, toPos: secondPosition,
+      }]);
+      const exitStart = arrival + ANIMATION.PORTAL_VFX_MS + arrival;
+      await vi.advanceTimersByTimeAsync(exitStart);
+      expect(effects).toHaveBeenLastCalledWith(expect.objectContaining({
+        variant: 'SPELL_IMPACT_PORTAL_EXIT',
+      }));
+      await vi.advanceTimersByTimeAsync(Math.max(
+        ANIMATION.CAMERA_RESULT_HOLD_MS, ANIMATION.POST_ACTION_IDLE_MS,
+      ) - 1);
+      expect(useAnimationStore.getState().isAnimating).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('does not resume combat mutations after unmounting during a projectile', async () => {
+      replay([buildingAttack()]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useCombatAnimationStore.getState().projectiles).toHaveLength(1);
+      effects.cleanup?.();
+      effects.cleanup = undefined;
+      const combat = useCombatAnimationStore.getState();
+      await vi.runAllTimersAsync();
+      expect(useGameStore.getState().applyEvent).not.toHaveBeenCalled();
+      expect(useGameStore.getState().finalizeBrandmarkTransforms).not.toHaveBeenCalled();
+      expect(useCombatAnimationStore.getState()).toBe(combat);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('does not hold or move for hidden results', async () => {
+      useGameStore.setState({ grid: [] });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([stun()]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(camera).not.toHaveBeenCalled();
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('does not hold ordinary enemy movement', async () => {
+      replay([{ type: 'ENEMY_MOVE', unitId: 'enemy', from: firstPosition, to: secondPosition }]);
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.POST_ACTION_IDLE_MS);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it('does not activate the resonance camera overview for an opted-out queue', async () => {
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const overview = vi.spyOn(useAnimationStore.getState(), 'setResonanceOverview');
+      replay([{
+        type: 'RESONANCE_TRIGGERED', sources: [{ sourceId: 'source', position: firstPosition }],
+        reachedNodes: [], resonanceDuration: 0,
+      }], false);
+      await vi.runAllTimersAsync();
+      expect(camera).not.toHaveBeenCalled();
+      expect(overview).not.toHaveBeenCalledWith(true);
+      expect(useAnimationStore.getState().isAnimating).toBe(false);
+    });
+
+    it.each(['camera', 'hold'] as const)(
+      'unmounts during a %s wait without later touching a new queue', async (phase) => {
+        const finish = useGameStore.getState().finalizeBrandmarkTransforms;
+        replay([stun(), stun(secondPosition)]);
+        await vi.advanceTimersByTimeAsync(phase === 'hold' ? arrival : 0);
+        effects.cleanup?.();
+        effects.cleanup = undefined;
+        expect(useAnimationStore.getState().isAnimating).toBe(false);
+        expect(useAnimationStore.getState().processingRevision).toBeNull();
+        useAnimationStore.getState().clear();
+        useAnimationStore.getState().enqueue([stun(secondPosition)], useGameStore.getState());
+        useAnimationStore.getState().beginProcessingCurrentQueue();
+        useAnimationStore.getState().setIsAnimating(true);
+        const current = useAnimationStore.getState();
+        const game = useGameStore.getState();
+        const combat = useCombatAnimationStore.getState();
+        await vi.runAllTimersAsync();
+        expect(useAnimationStore.getState()).toBe(current);
+        expect(useGameStore.getState()).toBe(game);
+        expect(useCombatAnimationStore.getState()).toBe(combat);
+        expect(finish).not.toHaveBeenCalled();
+      },
+    );
   });
 });

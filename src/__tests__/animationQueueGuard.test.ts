@@ -40,6 +40,19 @@ describe('animation queue revision guard', () => {
     });
   });
 
+  it('sets the camera policy on each enqueue and resets it on clear', () => {
+    const state = useGameStore.getState();
+    useAnimationStore.getState().enqueue([], state, { followCamera: false });
+    expect(useAnimationStore.getState().queueFollowsCamera).toBe(false);
+
+    useAnimationStore.getState().enqueue([], state);
+    expect(useAnimationStore.getState().queueFollowsCamera).toBe(true);
+
+    useAnimationStore.getState().enqueue([], state, { followCamera: false });
+    useAnimationStore.getState().clear();
+    expect(useAnimationStore.getState().queueFollowsCamera).toBe(true);
+  });
+
   it('ignores stale animation events from a superseded queue revision', () => {
     const event = firstEnemySpawnEvent();
     useAnimationStore.setState({ queueRevision: 2, processingRevision: 1 });

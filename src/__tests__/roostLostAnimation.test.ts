@@ -140,7 +140,7 @@ describe('lost-roost death presentation', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(useGameStore.getState().units.drake).toBeUndefined();
       expect(animation).toHaveBeenLastCalledWith('drake', null);
-      await vi.advanceTimersByTimeAsync(ANIMATION.POST_ACTION_IDLE_MS);
+      await vi.advanceTimersByTimeAsync(Math.max(ANIMATION.POST_ACTION_IDLE_MS, ANIMATION.CAMERA_RESULT_HOLD_MS));
       expect(camera).toHaveBeenLastCalledWith(next.position);
       await vi.runAllTimersAsync();
     },
@@ -154,7 +154,7 @@ describe('lost-roost death presentation', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(useGameStore.getState().units.drake).toBeUndefined();
     expect(floater).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(ANIMATION.POST_ACTION_IDLE_MS);
+    await vi.advanceTimersByTimeAsync(Math.max(ANIMATION.POST_ACTION_IDLE_MS, ANIMATION.CAMERA_RESULT_HOLD_MS));
     expect(useAnimationStore.getState().isAnimating).toBe(false);
   });
 
@@ -169,11 +169,11 @@ describe('lost-roost death presentation', () => {
     expect(useAnimationStore.getState().isAnimating).toBe(false);
   });
 
-  it('does not label or hold an already absent unit', async () => {
+  it('does not label or animate an already absent unit', async () => {
     const event = death();
     useGameStore.setState({ units: {} });
     const { floater, animation } = replay([event]);
-    await vi.advanceTimersByTimeAsync(arrival + ANIMATION.POST_ACTION_IDLE_MS);
+    await vi.advanceTimersByTimeAsync(arrival + Math.max(ANIMATION.POST_ACTION_IDLE_MS, ANIMATION.CAMERA_RESULT_HOLD_MS));
     expect(floater).not.toHaveBeenCalled();
     expect(animation).not.toHaveBeenCalled();
     expect(useAnimationStore.getState().isAnimating).toBe(false);
@@ -188,7 +188,7 @@ describe('lost-roost death presentation', () => {
     expect(useGameStore.getState().units.drake).toBeUndefined();
     expect(floater).not.toHaveBeenCalled();
     expect(animation).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(ANIMATION.POST_ACTION_IDLE_MS);
+    await vi.advanceTimersByTimeAsync(Math.max(ANIMATION.POST_ACTION_IDLE_MS, ANIMATION.CAMERA_RESULT_HOLD_MS));
     expect(useAnimationStore.getState().isAnimating).toBe(false);
   });
 
@@ -199,7 +199,10 @@ describe('lost-roost death presentation', () => {
     expect(newState.buildings.cave).toBeUndefined();
     expect(newState.units.drake).toBeUndefined();
     const { floater, animation, camera } = replay(events);
-    await vi.advanceTimersByTimeAsync(lavaArrival + getLavaAdvanceHoldMs({ reducedMotion: false, hasVictims: true }));
+    await vi.advanceTimersByTimeAsync(lavaArrival + Math.max(
+      getLavaAdvanceHoldMs({ reducedMotion: false, hasVictims: true }),
+      ANIMATION.LAVA_FLOW_MS + ANIMATION.LAVA_ENGULF_MS + ANIMATION.LAVA_BURNOUT_MS,
+    ));
     expect(useGameStore.getState().buildings.cave).toBeUndefined();
     expect(useGameStore.getState().units.drake).toBeDefined();
     expect(floater).not.toHaveBeenCalled();

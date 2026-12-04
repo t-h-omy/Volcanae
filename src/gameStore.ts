@@ -976,7 +976,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
       }
       if (attackerFactionCapture === Faction.PLAYER) {
         tryTriggerHint('H05_ATTACK_ENDS_TURN');
@@ -1048,7 +1048,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1138,7 +1138,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1190,7 +1190,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 

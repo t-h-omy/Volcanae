@@ -50,6 +50,10 @@ export const ANIMATION = {
   PRE_ACTION_IDLE_MS: 80,
   /** Pause after action resolves, before moving to next event */
   POST_ACTION_IDLE_MS: 250,
+  /** Minimum time to show a result before leaving its location. */
+  CAMERA_RESULT_HOLD_MS: 700,
+  /** Minimum time to show the resolved combat result before leaving. */
+  CAMERA_COMBAT_HOLD_MS: 450,
   /** Duration of the moving lava front. */
   LAVA_FLOW_MS: 900,
   /** Duration of the fire engulfing objects and units on the lava row. */
