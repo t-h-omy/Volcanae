@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.3 - Bounded camera return
+
+After a lava advance the camera returns to where it was before ending the turn. Camera moves from autocam, dragging, swiping, pinching and zooming now stop at the map edges with only a small margin above and below for the HUD bars.
+
 ### v0.135.2 - Turn popup and protection bars
 
 Turn announcements restart for each player turn from turn 2 onward, remain readable above hints, and disappear on time even when turns advance quickly. Units with a visible Arcane Shield bar also show their HP bar at full health, while Stone Skin behavior is unchanged.
