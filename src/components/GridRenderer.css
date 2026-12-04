@@ -230,6 +230,8 @@
   pointer-events: none;
 }
 
+.tile-lava-preview { z-index: 2; }
+
 /* ── Selection highlight ── */
 
 .grid-tile.tile-selected {
@@ -2513,6 +2515,11 @@
 
 .tile-zone--leaving {
   animation: graveZoneLeave var(--grave-zone-leave) ease-in both;
+}
+
+.tile-zone--initial {
+  animation: none !important;
+  opacity: var(--grave-zone-opacity);
 }
 
 .tile-zone::before,

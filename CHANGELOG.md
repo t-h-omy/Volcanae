@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.5 - Connected terrain and grave zones
+
+Diagonal terrain edges now connect with grass taking priority over water and water over canyon. Ember Rot and Grave Blessing render as connected terrain-layer zones with staggered fade-in, fade-out and cross-fades, while the PNG fallback uses flat connected tints.
+
 ### v0.135.4 - Autocam result holds
 
 The camera waits for visible combat results, healing, captures and other effects before moving to another location or returning after the turn. Player-started unit and building attacks play without moving the camera. Enemy movement pacing is unchanged.

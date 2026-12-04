@@ -8,6 +8,7 @@ import {
   createGraveZoneFadeState,
 } from '../terrain/graveZoneFade';
 import GRID_RENDERER_CSS from '../components/GridRenderer.css?raw';
+import GRID_RENDERER_TSX from '../components/GridRenderer.tsx?raw';
 
 function grid(revealed = true): Tile[][] {
   return Array.from({ length: MAP.GRID_HEIGHT }, (_, y) =>
@@ -47,6 +48,9 @@ describe('grave zone fades', () => {
     expect(blessingRule).toContain('--grave-zone-opacity: 0.3');
     expect(GRID_RENDERER_CSS).toContain('to { opacity: var(--grave-zone-opacity); }');
     expect(GRID_RENDERER_CSS).toContain('from { opacity: var(--grave-zone-opacity); }');
+    expect(GRID_RENDERER_CSS).toContain('.tile-lava-preview { z-index: 2; }');
+    expect(GRID_RENDERER_CSS).toContain('.tile-fog-lift');
+    expect(GRID_RENDERER_TSX).toContain('!terrainShader && tile.isRevealed && !tile.isLava && <GraveZoneOverlay');
   });
 
   it('stagger fades in from the source by edge-circle distance', () => {

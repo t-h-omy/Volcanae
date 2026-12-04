@@ -1501,7 +1501,7 @@ function TileCellInner({
       ))}
 
       {/* lava-preview overlay */}
-      {!terrainShader && overlay && <div className="tile-overlay" style={{ backgroundColor: overlay }} />}
+      {!terrainShader && overlay && <div className="tile-overlay tile-lava-preview" style={{ backgroundColor: overlay }} />}
       {isGraveCurseActive && <div className="tile-overlay grave-curse-glow" />}
 
       {/* terrain resource overlay (forest / mountain on top of grass) */}
@@ -1538,7 +1538,7 @@ function TileCellInner({
       {!terrainShader && tile.status === TileStatus.CORRUPTED && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--corrupted" />}
       {!terrainShader && tile.status === TileStatus.BURNING && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--burning" />}
 
-      {!terrainShader && tile.isRevealed && <GraveZoneOverlay zone={graveZone} tile={tile} />}
+      {!terrainShader && tile.isRevealed && !tile.isLava && <GraveZoneOverlay zone={graveZone} tile={tile} />}
 
       {/* highlight overlay */}
       {highlightOverlay && (
@@ -1699,19 +1699,30 @@ function GraveZoneOverlay({ zone, tile }: { zone: GraveZoneCell | null; tile: Ti
   const [leaving, setLeaving] = useState<GraveZoneCell | null>(null);
   const previous = useRef(zone);
   const key = zone ? `${zone.zone}:${zone.sourceX}:${zone.sourceY}:${zone.order}` : null;
+  const [initialZoneKey, setInitialZoneKey] = useState(key);
+  if (initialZoneKey !== null && initialZoneKey !== key) setInitialZoneKey(null);
+  const mounted = useRef(false);
+  const enterFinished = useRef(false);
   const zoneType = zone?.zone;
   const sourceX = zone?.sourceX;
   const sourceY = zone?.sourceY;
   const order = zone?.order;
 
   useEffect(() => {
+    const isInitialMount = !mounted.current;
+    mounted.current = true;
     const old = previous.current;
     previous.current = zoneType !== undefined && sourceX !== undefined && sourceY !== undefined && order !== undefined
       ? { zone: zoneType, sourceX, sourceY, order }
       : null;
     const oldKey = old ? `${old.zone}:${old.sourceX}:${old.sourceY}:${old.order}` : null;
-    if (oldKey === key) return;
-    const frame = requestAnimationFrame(() => setLeaving(old));
+    if (oldKey === key) {
+      if (isInitialMount && key !== null) enterFinished.current = true;
+      return;
+    }
+    const previousEntryFinished = enterFinished.current;
+    enterFinished.current = false;
+    const frame = requestAnimationFrame(() => setLeaving(previousEntryFinished ? old : null));
     const timer = setTimeout(() => setLeaving(null), ANIMATION.GRAVE_ZONE_LEAVE_MS);
     return () => {
       cancelAnimationFrame(frame);
@@ -1732,7 +1743,16 @@ function GraveZoneOverlay({ zone, tile }: { zone: GraveZoneCell | null; tile: Ti
   return (
     <>
       {leaving && <div className={`tile-overlay tile-zone tile-zone--${leaving.zone.toLowerCase().replace(/_/g, '-')} tile-zone--leaving`} style={style} />}
-      {zone && <div key={key} className={`tile-overlay tile-zone tile-zone--${zone.zone.toLowerCase().replace(/_/g, '-')}`} style={style} />}
+      {zone && (
+        <div
+          key={key}
+          className={`tile-overlay tile-zone tile-zone--${zone.zone.toLowerCase().replace(/_/g, '-')}${key === initialZoneKey ? ' tile-zone--initial' : ''}`}
+          onAnimationEnd={(event) => {
+            if (event.animationName === 'graveZoneEnter') enterFinished.current = true;
+          }}
+          style={style}
+        />
+      )}
     </>
   );
 }
