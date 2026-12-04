@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AI_RECRUITMENT, ENEMY_WAVE_THEME, MAP, UNIT_DEFINITIONS } from '../gameConfig';
+import { triggerSanctumCollapse } from '../captureSystem';
 import { BuildingType, DestroyBehavior, Faction, TileType, UnitType } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
 import {
@@ -135,6 +136,23 @@ function makeState(ember: number): GameState {
     portals: {},
   } as unknown as GameState;
 }
+
+function addFoggedEnemy(state: GameState, unit: Unit): void {
+  const { x, y } = unit.position;
+  state.units[unit.id] = unit;
+  state.grid[y][x].unitId = unit.id;
+  state.grid[y][x].isRevealed = false;
+}
+
+function expectValidTileUnitRefs(state: GameState): void {
+  for (const tile of state.grid.flat()) {
+    if (tile.unitId !== null) {
+      expect(state.units[tile.unitId]?.position).toEqual(tile.position);
+    }
+  }
+}
+
+const gruntTheme = { entries: [{ type: UnitType.LAVA_GRUNT, percent: 100 }], isReadPlayer: false };
 
 function findLookaheadScenario(): { ember: number; unlocked: UnitType; locked: UnitType } {
   const lookahead = ENEMY_WAVE_THEME.UNLOCK_LOOKAHEAD;
@@ -340,6 +358,91 @@ describe('waveThemeSystem', () => {
       expect(unitType).not.toBe(UnitType.EMBERLING);
       expect(unitType).not.toBe(UnitType.CAVE_MONSTER);
     }
+  });
+
+  it('does not overwrite a living unit with a legacy theme ID', async () => {
+    vi.resetModules();
+    const { applyThemeToFoggedUnits: convert } = await import('../waveThemeSystem');
+    const state = makeState(10);
+    const fogged = makeEnemyUnit('fogged', UnitType.LAVA_ARCHER, 1, 5);
+    const legacy = makeEnemyUnit('wave_theme_enemy_1', UnitType.LAVA_GRUNT, 2, 5);
+    addFoggedEnemy(state, fogged);
+    addFoggedEnemy(state, legacy);
+    state.grid[5][2].isRevealed = true;
+
+    convert(state, gruntTheme);
+
+    expect(state.units[legacy.id]).toBe(legacy);
+    expect(state.units[fogged.id]).toBeUndefined();
+    expect(Object.keys(state.units)).toHaveLength(2);
+    expectValidTileUnitRefs(state);
+  });
+
+  it.each(['DIGGING_IN', 'UNDERGROUND', 'EMERGING'] as const)(
+    'does not convert a fogged enemy in tunnel state %s',
+    (tunnelState) => {
+      const state = makeState(10);
+      const unit = makeEnemyUnit('tunneling', UnitType.LAVA_ARCHER, 1, 5);
+      unit.tunnelState = tunnelState;
+      addFoggedEnemy(state, unit);
+
+      applyThemeToFoggedUnits(state, gruntTheme);
+
+      expect(state.units[unit.id]).toBe(unit);
+      expect(state.grid[5][1].unitId).toBe(unit.id);
+    },
+  );
+
+  it('does not convert a fogged enemy whose tile references another unit', () => {
+    const state = makeState(10);
+    const occupant = makeEnemyUnit('cave', UnitType.CAVE_MONSTER, 1, 5);
+    const untracked = makeEnemyUnit('untracked', UnitType.LAVA_ARCHER, 1, 5);
+    addFoggedEnemy(state, occupant);
+    state.units[untracked.id] = untracked;
+
+    applyThemeToFoggedUnits(state, gruntTheme);
+
+    expect(state.units[untracked.id]).toBe(untracked);
+    expect(state.grid[5][1].unitId).toBe(occupant.id);
+  });
+
+  it('keeps tile references valid across restarts and Sanctum collapse', async () => {
+    vi.resetModules();
+    const first = await import('../waveThemeSystem');
+    const state = makeState(10);
+    state.zoneLockoutUntilTurn = {};
+    state.turnsUntilLavaAdvance = 1;
+    const y = MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - MAP.ZONE_HEIGHT;
+    for (const x of [1, 2, 3]) {
+      addFoggedEnemy(state, makeEnemyUnit(`archer_${x}`, UnitType.LAVA_ARCHER, x, y));
+    }
+    const cave = makeEnemyUnit('cave', UnitType.CAVE_MONSTER, 4, y);
+    addFoggedEnemy(state, cave);
+
+    first.applyThemeToFoggedUnits(state, gruntTheme);
+    const initialIds = [1, 2, 3].map((x) => state.grid[y][x].unitId);
+    for (const id of initialIds) {
+      expect(state.units[id!]?.type).toBe(UnitType.LAVA_GRUNT);
+    }
+    state.grid[y][1].isRevealed = true;
+
+    vi.resetModules();
+    const second = await import('../waveThemeSystem');
+    second.applyThemeToFoggedUnits(state, gruntTheme);
+
+    expect(state.grid[y][1].unitId).toBe(initialIds[0]);
+    for (const x of [2, 3]) {
+      expect(state.grid[y][x].unitId).not.toBe(initialIds[x - 1]);
+    }
+    expect(Object.keys(state.units)).toHaveLength(4);
+    expectValidTileUnitRefs(state);
+
+    triggerSanctumCollapse(state, { x: 0, y }, []);
+
+    expect(Object.keys(state.units)).toEqual([cave.id]);
+    const zoneTiles = state.grid.slice(y, y + MAP.ZONE_HEIGHT).flat();
+    expect(zoneTiles.flatMap((tile) => tile.unitId === null ? [] : [tile.unitId])).toEqual([cave.id]);
+    expectValidTileUnitRefs(state);
   });
 
   it('keeps locked lookahead entries out of spawn/laundering until ember reaches unlock', () => {

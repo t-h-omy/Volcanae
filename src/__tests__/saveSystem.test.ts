@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { generateInitialGameState } from '../mapGenerator';
+import { clearStaleTileUnitRefs } from '../saveRepair';
 import {
   getNextDefaultSlotName,
   importSlotFromFile,
@@ -18,6 +19,46 @@ import { TileStatus, TileType, UnitTag, UnitType } from '../types';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
+});
+
+function makeStateWithStaleTileRefs() {
+  const state = generateInitialGameState();
+  const [unit] = Object.values(state.units);
+  const valid = state.grid[unit.position.y][unit.position.x];
+  const [missing, mismatch] = state.grid.flat().filter((tile) => tile.unitId === null);
+  missing.unitId = 'missing_unit';
+  mismatch.unitId = unit.id;
+  return { state, unit, valid, missing, mismatch };
+}
+
+describe('tile unit reference repair', () => {
+  it('clears missing and mismatched references while preserving the living unit', () => {
+    const { state, unit, valid, missing, mismatch } = makeStateWithStaleTileRefs();
+
+    clearStaleTileUnitRefs(state);
+
+    expect(missing.unitId).toBeNull();
+    expect(mismatch.unitId).toBeNull();
+    expect(valid.unitId).toBe(unit.id);
+    expect(state.units[unit.id]).toBe(unit);
+  });
+
+  const loadableVersions = Array.from(
+    { length: SAVE_VERSION - SAVE.MIN_LOADABLE_VERSION + 1 },
+    (_, index) => SAVE.MIN_LOADABLE_VERSION + index,
+  );
+
+  it.each(loadableVersions)('repairs stale references when migrating save version %i', (version) => {
+    const { state, unit, valid, missing, mismatch } = makeStateWithStaleTileRefs();
+
+    const migrated = migrateState({ version, state });
+
+    expect(migrated).not.toBeNull();
+    const tileAt = ({ x, y }: typeof valid.position) => migrated?.grid[y][x];
+    expect(tileAt(missing.position)?.unitId).toBeNull();
+    expect(tileAt(mismatch.position)?.unitId).toBeNull();
+    expect(tileAt(valid.position)?.unitId).toBe(unit.id);
+  });
 });
 
 describe('getNextDefaultSlotName', () => {
