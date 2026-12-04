@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.2 - Turn popup and protection bars
+
+Turn announcements restart for each player turn from turn 2 onward, remain readable above hints, and disappear on time even when turns advance quickly. Units with a visible Arcane Shield bar also show their HP bar at full health, while Stone Skin behavior is unchanged.
+
 ### v0.135.1 - Theme conversion IDs
 
 Theme conversion after a Sanctum capture no longer overwrites living units and skips enemies that are tunneling or not recorded on their tile. Loading a save clears stale tile references that could block movement.

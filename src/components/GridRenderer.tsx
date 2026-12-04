@@ -2001,7 +2001,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
           />
         </div>
       )}
-      {(unit.stats.currentHp < unit.stats.maxHp || hasDebuff || hasStoneSkin || isLavaDraining) && (
+      {(showArcaneShieldBar || unit.stats.currentHp < unit.stats.maxHp || hasDebuff || hasStoneSkin || isLavaDraining) && (
         <>
           {hasStoneSkin && (
             <div

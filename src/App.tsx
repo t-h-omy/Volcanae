@@ -70,7 +70,7 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
   const { t } = useText();
   const phase = useGameStore((s) => s.phase);
   const turn = useGameStore((s) => s.turn);
-  const [showTurnPopup, setShowTurnPopup] = useState(false);
+  const [popupTurn, setPopupTurn] = useState<number | null>(null);
   const [assetsReady, setAssetsReady] = useState(false);
 
   // Initialize animation engine
@@ -86,19 +86,22 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
   const lastAnnouncedTurnRef = useRef(0);
 
   useEffect(() => {
+    if (turn <= 1) lastAnnouncedTurnRef.current = 0;
     if (phase === GamePhase.PLAYER_TURN && turn > 1 && turn !== lastAnnouncedTurnRef.current) {
       lastAnnouncedTurnRef.current = turn;
-      const showTimer = setTimeout(() => setShowTurnPopup(true), 0);
-      const hideTimer = setTimeout(
-        () => setShowTurnPopup(false),
-        UI.TURN_POPUP_DISPLAY_MS + UI.TURN_POPUP_FADE_MS,
-      );
-      return () => {
-        clearTimeout(showTimer);
-        clearTimeout(hideTimer);
-      };
+      const showTimer = setTimeout(() => setPopupTurn(turn), 0);
+      return () => clearTimeout(showTimer);
     }
   }, [phase, turn]);
+
+  useEffect(() => {
+    if (popupTurn === null) return;
+    const hideTimer = setTimeout(
+      () => setPopupTurn(null),
+      UI.TURN_POPUP_DISPLAY_MS + UI.TURN_POPUP_FADE_MS,
+    );
+    return () => clearTimeout(hideTimer);
+  }, [popupTurn]);
 
   return (
     <div className="app-container">
@@ -107,7 +110,7 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
       ) : phase ? (
         <>
           <GridRenderer />
-          <HUD showTurnPopup={showTurnPopup} />
+          <HUD popupTurn={popupTurn} />
           <FlyToHudLayer />
           {canInstall && (
             <button className="a2hs-btn" onClick={promptInstall}>
