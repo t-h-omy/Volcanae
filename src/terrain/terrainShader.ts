@@ -39,6 +39,12 @@
  *   uFogSplit   0 = the terrain pass draws the clouds, 1 = the fog pass draws them and the terrain pass only their shadow
  *   uFogLift    cloud retreat: x edge billow, y drift in tiles, z share of the lift over which the cloud thins out,
  *               w billow speed. 0, 0, 0, 0 = carve retreat of v0.134.9 (lift starts at 255)
+ *   uSaddle     diagonal priority where two terrains only touch at a corner: grass connects before water, water
+ *               before canyon. Strength of the connection, 0 = the noise alone decides (look of v0.135.0)
+ *   uZoneMap    second RGBA8 texture, one texel per tile: R = Ember Rot intensity, G = Grave Blessing intensity,
+ *               0 = no zone. Only read while uZone.x or uZone.y is above 0
+ *   uZone       grave zones: x Ember Rot strength, y Grave Blessing strength, z edge blend, w edge noise.
+ *               0, 0, 0, 0 = no zones
  *
  * Every uniform added after the first version defaults to 0 and then reproduces the first version's look.
  */
@@ -66,6 +72,10 @@ uniform vec2 uPrevEdge, uLavaFlow;
 uniform float uFogSplit;
 // fog lift: x edge billow, y drift in tiles, z thinning share of the lift, w billow speed. All 0 = carve retreat of v0.134.9
 uniform vec4 uFogLift;
+// diagonal priority strength, grave zone map and grave zone look. All 0 = look of v0.135.0
+uniform float uSaddle;
+uniform sampler2D uZoneMap;
+uniform vec4 uZone;
 out vec4 outColor;
 
 const vec2 LDIR = vec2(-0.7071, -0.7071);          // toward the light, north-west
@@ -110,6 +120,23 @@ float lavaFrontY(float x){
   float wob = (vnoise(vec2(x * 2.3, uTime * uAnim * 0.5 + 4.0)) - 0.5) * 0.22 * pr * (1.0 - pr) * 4.0;
   return uLavaFlow.x + 1.0 - pr + wob;
 }
+// True when the diagonal a (no canyon, at least one water) has to stay open across the canyon on diagonal b.
+bool waterWins(ivec2 a, ivec2 b){
+  if (a.x == 1 || a.y == 1 || b.x == 0 || b.y == 0) return false;
+  if (a.x == 0 && a.y == 0) return b.x == 1 || b.y == 1;
+  return (a.x == 0 || a.y == 0) && b.x == 1 && b.y == 1;
+}
+// Diagonal priority at the shared corner of four tiles: units move diagonally, so a diagonal pair they can walk
+// (grass, or water once frozen) must read as connected. Only the blend square around the corner changes.
+void connectDiagonals(ivec4 lv, vec2 g, inout vec4 L){
+  if (any(greaterThan(lv, ivec4(2)))) return;                       // lava rows keep their own edge
+  bool grassA = lv.x == 2 && lv.w == 2, grassB = lv.y == 2 && lv.z == 2;
+  bool onlyA = grassA && lv.y != 2 && lv.z != 2, onlyB = grassB && lv.x != 2 && lv.w != 2;
+  float s = 16.0 * g.x * (1.0 - g.x) * g.y * (1.0 - g.y);
+  if (onlyA || onlyB) L.z = mix(L.z, 0.5 + uSaddle, s);
+  else if (waterWins(lv.xw, lv.yz) || waterWins(lv.yz, lv.xw)) L.y = mix(L.y, 0.5 - uSaddle, s);
+  L.y = max(L.y, L.z);
+}
 // Edge parameters are blended from the four surrounding cells. All terrain layers share one boundary, so no sliver
 // of a third layer can appear between two others. Fog gets its own weights.
 void gather(vec2 p, out vec4 L, out float F, out float tN){
@@ -128,6 +155,10 @@ void gather(vec2 p, out vec4 L, out float F, out float tN){
     float lv = float(levelOf(c[k]));
     L += w[k] * vec4(1.0, step(0.5, lv), step(1.5, lv), step(2.5, lv));
     F += wf[k] * c[k].b;
+  }
+  if (uSaddle > 0.0) {
+    connectDiagonals(ivec4(levelOf(c[0]), levelOf(c[1]), levelOf(c[2]), levelOf(c[3])),
+      vec2(remapB(f.x, tB), remapB(f.y, tB)), L);
   }
   // lava flow: the consumed row turns into lava from its south edge to its north edge
   if (uLavaFlow.y > 0.0 && p.y > uLavaFlow.x - 0.5) {
@@ -558,6 +589,53 @@ vec3 crystalline(vec3 col, vec2 p, float t, float phase){
   return col;
 }
 
+// ------------------------------------------------ grave zones
+float zoneAt(ivec2 c, int ch){ c = clamp(c, ivec2(0), ivec2(uGrid) - 1); vec4 v = texelFetch(uZoneMap, c, 0); return ch == 0 ? v.r : v.g; }
+// Tiles of the same zone form one area with a noisy edge, like terrain. x = edge value (> 0 inside), y = intensity.
+vec2 zoneField(vec2 p, int ch, float seed){
+  vec2 q = p - 0.5; vec2 fi = floor(q); vec2 f = q - fi; ivec2 i = ivec2(fi);
+  vec4 wb = bw(f * f * (3.0 - 2.0 * f));
+  float b = max(uZone.z, 0.02);
+  vec4 wt = bw(vec2(remapB(f.x, b), remapB(f.y, b)));
+  float mask = 0.0, sum = 0.0, wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    float v = zoneAt(i + ivec2(k & 1, k >> 1), ch);
+    float m = step(0.002, v);
+    mask += wt[k] * m; sum += wb[k] * v; wsum += wb[k] * m;
+  }
+  return vec2(mask + (fbm(p * 1.9 + seed) - 0.5) * 2.0 * uZone.w - 0.5, wsum > 0.0 ? sum / wsum : 0.0);
+}
+// sparse specks drifting upwards, shared by both zones
+float zoneMotes(vec2 p, float t, float speed, float density, float radius, float seed){
+  vec2 eq = p * vec2(5.0, 4.0) + vec2(0.0, t * speed);
+  eq.y += hash12(vec2(floor(eq.x), seed)) * 7.0;                       // columns drift out of step
+  vec2 eid = floor(eq);
+  if (hash12(eid + seed) >= density) return 0.0;
+  vec2 er = (fract(eq) - vec2(0.2 + 0.6 * hash12(eid), 0.3 + 0.4 * hash12(eid + 5.1))) / vec2(5.0, 4.0);
+  float life = fract(eq.y);
+  return cov(-(length(er) - radius)) * smoothstep(0.0, 0.2, life) * (1.0 - smoothstep(0.7, 1.0, life));
+}
+// d = signed distance to the zone edge in tile units (> 0 inside), k = strength
+vec3 emberRotZone(vec3 col, vec2 p, float t, float d, float k){
+  float inside = cov(d);
+  col = mix(col, col * vec3(0.66, 0.50, 0.74) + vec3(0.08, 0.0, 0.12), inside * 0.68 * k);
+  float swirl = fbm(p * 2.6 + vec2(0.12 * t, -0.08 * t));
+  col = mix(col, vec3(0.52, 0.20, 0.72), smoothstep(0.52, 0.76, swirl) * inside * 0.40 * k);
+  col = mix(col, vec3(1.0, 0.56, 0.28), zoneMotes(p, t, 0.45, 0.20, 0.016, 21.7) * inside * k);
+  col = mix(col, vec3(0.16, 0.04, 0.24), (1.0 - aas(abs(d - 0.075) - 0.018, PX * 1.2)) * 0.55 * k);
+  return mix(col, vec3(0.76, 0.38, 0.98), (1.0 - aas(abs(d - 0.035) - 0.022, PX * 1.2)) * 0.85 * k);
+}
+vec3 graveBlessingZone(vec3 col, vec2 p, float t, float d, float k){
+  float inside = cov(d);
+  float pulse = 0.85 + 0.15 * sin(t * 1.6);
+  col = mix(col, col * 0.74 + vec3(0.28, 0.20, 0.42), inside * 0.44 * k * pulse);
+  float haze = fbm(p * 2.2 + vec2(-0.07 * t, -0.16 * t));
+  col += vec3(0.13, 0.08, 0.20) * smoothstep(0.55, 0.80, haze) * inside * k;
+  col += vec3(0.22, 0.14, 0.32) * (1.0 - smoothstep(0.0, 0.18, d)) * inside * k * pulse;
+  col = mix(col, vec3(0.98, 0.95, 1.0), zoneMotes(p, t, 0.30, 0.18, 0.018, 58.3) * inside * k);
+  return mix(col, vec3(0.94, 0.86, 1.0), (1.0 - aas(abs(d - 0.032) - 0.018, PX * 1.2)) * 0.9 * k);
+}
+
 // ------------------------------------------------ main
 #ifdef FOG_PASS
 // fog pass: clouds only, premultiplied alpha, drawn in a canvas above the grid
@@ -708,6 +786,17 @@ void main(){
     }
   }
 
+  // grave zones: above terrain and status, below lava preview, lava flow and fog
+  if (uZone.x > 0.0 || uZone.y > 0.0) {
+    vec2 zr = zoneField(p, 0, 83.0), zb = zoneField(p, 1, 97.0);
+    float dr = zr.x / max(fwidth(zr.x), 1e-5) * PX;
+    float db = zb.x / max(fwidth(zb.x), 1e-5) * PX;
+    if (top != 3) {
+      if (zr.y > 0.0 && uZone.x > 0.0) col = emberRotZone(col, p, t, dr, zr.y * uZone.x);
+      if (zb.y > 0.0 && uZone.y > 0.0) col = graveBlessingZone(col, p, t, db, zb.y * uZone.y);
+    }
+  }
+
   // lava preview: heat on the tiles lava takes next, hottest on the row it takes first.
   // Lava cells count for the band's shape, so the band has no edge towards the lava and its heat reaches
   // the lava's own edge. The outer edge uses its own blend and noise. Inside the band the level is averaged
@@ -796,7 +885,7 @@ export const TERRAIN_FOG_FRAGMENT_SHADER = TERRAIN_FRAGMENT_SHADER.replace('#ver
 export const TERRAIN_UNIFORM_NAMES = [
   'uMap', 'uRes', 'uOff', 'uScale', 'uDpr', 'uGrid', 'uTime', 'uAnim',
   'uTP', 'uSE', 'uFrz', 'uBrn', 'uCor', 'uCry', 'uHeat', 'uGridA',
-  'uPrevEdge', 'uLavaFlow', 'uFogSplit', 'uFogLift',
+  'uPrevEdge', 'uLavaFlow', 'uFogSplit', 'uFogLift', 'uSaddle', 'uZoneMap', 'uZone',
 ] as const;
 
 export type TerrainUniformName = (typeof TERRAIN_UNIFORM_NAMES)[number];
