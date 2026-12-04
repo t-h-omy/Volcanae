@@ -1538,7 +1538,7 @@ function TileCellInner({
       {!terrainShader && tile.status === TileStatus.CORRUPTED && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--corrupted" />}
       {!terrainShader && tile.status === TileStatus.BURNING && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--burning" />}
 
-      {tile.isRevealed && <GraveZoneOverlay zone={graveZone} tile={tile} />}
+      {!terrainShader && tile.isRevealed && <GraveZoneOverlay zone={graveZone} tile={tile} />}
 
       {/* highlight overlay */}
       {highlightOverlay && (

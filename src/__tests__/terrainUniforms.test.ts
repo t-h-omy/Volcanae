@@ -86,5 +86,12 @@ describe('packTerrainUniforms', () => {
       TERRAIN_LOOK.terrain.fog.liftThin,
       TERRAIN_LOOK.terrain.fog.liftBillowSpeed,
     ]);
+    expect(packed.saddle).toBe(TERRAIN_LOOK.terrain.connect.diagonal);
+    expect(packed.zone).toEqual([
+      TERRAIN_LOOK.terrain.graveZones.emberRot,
+      TERRAIN_LOOK.terrain.graveZones.blessing,
+      TERRAIN_LOOK.terrain.graveZones.blend,
+      TERRAIN_LOOK.terrain.graveZones.noise,
+    ]);
   });
 });
