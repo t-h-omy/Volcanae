@@ -5,7 +5,8 @@
 
 import type { GameState, Position, Unit } from './types';
 import type { Draft } from 'immer';
-import { BuildingType, Faction, TechFlag, TileType, TileStatus, UnitTag } from './types';
+import { BuildingType, Faction, TileType, TileStatus, UnitTag } from './types';
+import { isToTheFrontActive } from './techAbilityRules';
 import { MAP, ABILITIES } from './gameConfig';
 import { getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { useFloaterStore } from './floaterStore';
@@ -127,16 +128,8 @@ export function getReachableTiles(
 
   // TO_THE_FRONT tech: player units >N tiles south of the northmost player unit
   // get a movement bonus.
-  if (unit.faction === Faction.PLAYER && state.techFlags.includes(TechFlag.TO_THE_FRONT)) {
-    let minPlayerY = unitPosition.y;
-    for (const u of Object.values(state.units)) {
-      if (u.faction === Faction.PLAYER && u.position.y < minPlayerY) {
-        minPlayerY = u.position.y;
-      }
-    }
-    if (unitPosition.y - minPlayerY > ABILITIES.TO_THE_FRONT_MIN_DISTANCE) {
-      moveRange += ABILITIES.TO_THE_FRONT_MOVE_BONUS;
-    }
+  if (isToTheFrontActive(state, unit)) {
+    moveRange += ABILITIES.TO_THE_FRONT_MOVE_BONUS;
   }
 
   // HIT_AND_RUN post-attack move: cap range to the configured post-attack value.

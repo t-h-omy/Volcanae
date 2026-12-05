@@ -96,6 +96,18 @@ export function hasPerformedAttackThisTurn(unit: Unit, turn: number): boolean {
   return unit.hasAttackedThisTurn && unit.lastAttackTurn === turn;
 }
 
+export function tookNoActionThisTurn(unit: Unit): boolean {
+  return (
+    !unit.hasMovedThisTurn &&
+    !unit.hasAttackedThisTurn &&
+    !unit.hasCapturedThisTurn &&
+    !unit.hasTradedThisTurn &&
+    !unit.hasConstructedThisTurn &&
+    !unit.hasDestroyedThisTurn &&
+    (unit.spellsCastThisTurn ?? 0) === 0
+  );
+}
+
 export function hasOpenPostAttackMove(
   unit: Unit,
   state: GameState | Draft<GameState>,

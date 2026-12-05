@@ -55,7 +55,7 @@ import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
 import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
-import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions } from './unitActions';
+import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
@@ -472,18 +472,6 @@ function canReplayOccupyTile(
     );
   }
   return false;
-}
-
-function tookNoActionThisTurn(unit: GameState['units'][string]): boolean {
-  return (
-    !unit.hasMovedThisTurn &&
-    !unit.hasAttackedThisTurn &&
-    !unit.hasCapturedThisTurn &&
-    !unit.hasTradedThisTurn &&
-    !unit.hasConstructedThisTurn &&
-    !unit.hasDestroyedThisTurn &&
-    (unit.spellsCastThisTurn ?? 0) === 0
-  );
 }
 
 /**

@@ -6,7 +6,8 @@
 
 import type { Unit, Building, GameState, Tile, Position } from './types';
 import type { Draft } from 'immer';
-import { BuildingType, Faction, UnitTag, UnitType, TechFlag, TileType, TileStatus, DestroyBehavior } from './types';
+import { BuildingType, Faction, UnitTag, UnitType, TileType, TileStatus, DestroyBehavior } from './types';
+import { isHoldGroundActive } from './techAbilityRules';
 import { useFloaterStore } from './floaterStore';
 import type { GameEvent } from './gameEvents';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
@@ -1085,15 +1086,8 @@ function resolveAttackInner(
   // Capture KNOCKBACK flag before any mutations (attacker may be deleted by counter-kill).
   const attackerHasKnockback = attacker.tags.includes(UnitTag.KNOCKBACK);
 
-  if (state.techFlags.includes(TechFlag.HOLD_GROUND) && defender.faction === Faction.PLAYER) {
-    const tile = state.grid[defender.position.y]?.[defender.position.x];
-    const buildingId = tile?.buildingId;
-    if (buildingId) {
-      const building = state.buildings[buildingId];
-      if (building?.faction === Faction.PLAYER) {
-        defenderCombatant.defense += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-      }
-    }
+  if (isHoldGroundActive(state, defender)) {
+    defenderCombatant.defense += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
   }
 
   // LANCE_CHARGE: attacker gains attack bonus when it has not yet moved this turn.
@@ -1932,15 +1926,8 @@ export function resolveBuildingAttack(
 
   // HOLD_GROUND: if the flag is active and the defender is a player unit
   // standing on a player-owned building, add a flat defense bonus.
-  if (state.techFlags.includes(TechFlag.HOLD_GROUND) && defender.faction === Faction.PLAYER) {
-    const defTile = state.grid[defender.position.y]?.[defender.position.x];
-    const defBuildingId = defTile?.buildingId;
-    if (defBuildingId) {
-      const defBuilding = state.buildings[defBuildingId];
-      if (defBuilding?.faction === Faction.PLAYER) {
-        defenderCombatant.defense += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-      }
-    }
+  if (isHoldGroundActive(state, defender)) {
+    defenderCombatant.defense += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
   }
 
   // PHALANX: defender gains defense bonus from adjacent PHALANX allies
