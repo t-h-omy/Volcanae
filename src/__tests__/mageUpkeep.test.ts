@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { produce } from 'immer';
-import { MAGE, UNIT_DEFINITIONS } from '../../config/units';
+import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { generateInitialGameState } from '../mapGenerator';
 import { collectResources, computeResourceIncomeBreakdown, computeUnitUpkeep } from '../resourceSystem';
 import { Faction, UnitType } from '../types';
@@ -87,6 +87,9 @@ describe('Mage upkeep', () => {
       ironUpkeep: MAGE.UPKEEP_IRON,
       woodUpkeep: MAGE.UPKEEP_WOOD,
     });
+    const result = produce(state, (draft) => collectResources(draft));
+    expect(result.resources.iron).toBe(5 - MAGE.UPKEEP_IRON);
+    expect(result.resources.wood).toBe(5 - MAGE.UPKEEP_WOOD);
   });
 
   it('matches deterministic income breakdown totals to the applied resource change', () => {
