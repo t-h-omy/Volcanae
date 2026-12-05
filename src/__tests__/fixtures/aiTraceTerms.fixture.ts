@@ -11241,6 +11241,7 @@ export const EXPECTED_ENEMY_TURN_FINAL_STATE: GameState = {
       "pinnedUntilTurn": 0,
       "distractionDefPenalty": 0,
       "lastMovedTurn": 0,
+      "lastAttackTurn": 9,
       "spellsCastThisTurn": 0
     },
     "unit_LAVA_GRUNT_ENEMY_2": {

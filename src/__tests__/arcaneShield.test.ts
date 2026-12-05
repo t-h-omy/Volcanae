@@ -236,7 +236,7 @@ describe('Arcane Shield save', () => {
   });
 
   it('version 27 round-trips arcaneShieldHp', () => {
-    expect(SAVE_VERSION).toBe(28);
+    expect(SAVE_VERSION).toBe(29);
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, { arcaneShieldHp: 7 });
     const raw = withUnits(baseState(), mage);
     const migrated = migrateState({ version: 25, state: JSON.parse(JSON.stringify(raw)) });

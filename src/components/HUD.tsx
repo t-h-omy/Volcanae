@@ -17,7 +17,7 @@ import { useTerrainTuningStore } from '../terrain/terrainTuningStore';
 import { isReducedMotion, useGraphicsOptionsStore, useReducedMotion } from '../graphicsOptionsStore';
 import { usesNonXpProgression } from '../levelSystem';
 import { getKhyronResonanceTurnsRemaining, isKhyronResonanceActive } from '../khyronSystem';
-import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, RESOURCES, POPULATION, XP, TECH_TREE, ABILITIES, DIFFICULTY_MULTIPLIER, getLavaAdvanceInterval, TAG_STAT_EFFECTS, UPGRADE_TRADEOFF_TAGS, computeResearchCost, SPELL_DEFINITIONS, MAGE, CORRUPTED_SUPPRESSED_TAGS, CRYSTAL_CAVE_CONFIG, CRYSTAL_CHAMBER_CONFIG, MARKET, SPECIALIST_DEFINITIONS, CONDITIONAL_ACTIVE_TAGS, getTechTreeId, getTechMagicPath, TECH_PATH_BY_ENTRY_NODE } from '../gameConfig';
+import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, RESOURCES, POPULATION, XP, TECH_TREE, ABILITIES, DIFFICULTY_MULTIPLIER, getLavaAdvanceInterval, TAG_STAT_EFFECTS, computeResearchCost, SPELL_DEFINITIONS, MAGE, CORRUPTED_SUPPRESSED_TAGS, CRYSTAL_CAVE_CONFIG, CRYSTAL_CHAMBER_CONFIG, MARKET, SPECIALIST_DEFINITIONS, getTechTreeId, getTechMagicPath, TECH_PATH_BY_ENTRY_NODE } from '../gameConfig';
 import { computeTechPathAuras, computeTechTreeLayout, type TechPathAura, type TechTreeLayout } from '../techTreeLayout';
 import type { SpecialistDefinition } from '../gameConfig';
 import { ANIMATION } from '../../config/animation';
@@ -30,7 +30,6 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
-import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
@@ -86,7 +85,8 @@ import {
   type GameState,
 } from '../types';
 import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, getNorthermostPlayerY, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
-import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isTagConditionActive } from '../combatSystem';
+import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isReloadPenaltyActive } from '../combatSystem';
+import { getUnitTagPills, hasUnitDebuffMarker } from '../tagPillState';
 import { isSpecialistEffectActive } from '../specialistSystem';
 import { RENDER } from '../../config/render';
 import { useZoneClearedStore } from '../zoneClearedStore';
@@ -2005,8 +2005,8 @@ function BuildingStatDetailModal({ building, onClose }: { building: Building; on
   );
 }
 
-function getReloadDefensePenalty(unit: Unit, effectiveDefenseBeforeReload: number): number {
-  if (!unit.tags.includes(UnitTag.RELOAD) || !unit.hasAttackedThisTurn) return 0;
+function getReloadDefensePenalty(unit: Unit, effectiveDefenseBeforeReload: number, turn: number): number {
+  if (!isReloadPenaltyActive(unit, turn)) return 0;
   return Math.floor(
     Math.max(0, effectiveDefenseBeforeReload) * ABILITIES.RELOAD_DEF_PENALTY_PCT / 100,
   );
@@ -2028,10 +2028,8 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const { unitName, unitDesc, statAbbr, tagLabel, techName, formatNumber, t } = useText();
   const [tagPopup, setTagPopup] = useState<UnitTag | null>(null);
   const gameState = useGameStore((s) => s);
-  const hasCorruptionBoundDebuff = unit.faction === Faction.PLAYER && isCorruptionBoundDrainActive(gameState, unit);
-
   const desc = unitDesc(unit.type);
-  const visibleTags = unit.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t));
+  const tagPills = getUnitTagPills(gameState, unit);
   const emoji = UNIT_EMOJI[unit.type] ?? '?';
   const name = unitName(unit.type);
 
@@ -2084,10 +2082,6 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
     lanceChargeBonus: getLanceChargeAttackBonus(gameState, unit),
     assassinBonusActive: hasAssassinDamageBonusTarget(gameState, unit),
   }), [unit, gameState, phalanxAttack, rageBonus, rageAdjacentCount, batteryBonus]);
-  const isConditionalTagActive = useCallback((tag: UnitTag) => {
-    return CONDITIONAL_ACTIVE_TAGS.has(tag) && isTagConditionActive(gameState, unit, tag);
-  }, [gameState, unit]);
-
   // ── Modifier maps for inline stat display ─────────────────────────────────
   // applied = baked into unit.stats; contextual = runtime-only
   const { applied, net, hasAny } = useMemo(() => {
@@ -2119,6 +2113,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
     const reloadPenalty = getReloadDefensePenalty(
       unit,
       Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
+      gameState.turn,
     );
     if (reloadPenalty > 0) addC('defense', -reloadPenalty);
     if (attackDisplayMods.appliedAttackBonus !== 0) addA('attack', attackDisplayMods.appliedAttackBonus);
@@ -2183,6 +2178,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const reloadPenalty = getReloadDefensePenalty(
     unit,
     Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
+    gameState.turn,
   );
   if (reloadPenalty > 0) mods.push({ stat: statAbbr('defense'), value: -reloadPenalty, kind: 'active', source: t('hud.statSource.reload', { penalty: ABILITIES.RELOAD_DEF_PENALTY_PCT }) });
 
@@ -2269,15 +2265,16 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
         )}
 
         {/* Tag pills */}
-        {visibleTags.length > 0 && (
+        {tagPills.length > 0 && (
           <div className="info-popup-tags">
-            {visibleTags.map((tag) => (
+            {tagPills.map(({ tag, state: pillState }) => (
               <InfoTagPill
                 key={tag}
                 tag={tag}
                 onClick={() => setTagPopup(tag)}
-                active={isConditionalTagActive(tag)}
-                debuff={tag === UnitTag.CORRUPTION_BOUND && hasCorruptionBoundDebuff}
+                inactive={pillState === 'inactive'}
+                active={pillState === 'active'}
+                debuff={pillState === 'debuff'}
               />
             ))}
           </div>
@@ -2300,34 +2297,6 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
 // ============================================================================
 // SELECTED UNIT PANEL
 // ============================================================================
-
-/** Returns true if the unit currently has any active debuff worth flagging. */
-function unitHasDebuff(unit: Unit, suppressedTags: ReadonlySet<UnitTag> | null, state: GameState): boolean {
-  if (isCorruptionBoundDrainActive(state, unit)) return true;
-  // Active RELOAD is a temporary DEF debuff after attacking.
-  if (unit.tags.includes(UnitTag.RELOAD) && unit.hasAttackedThisTurn) return true;
-
-  // 1. Stat debuffs from tags (exclude upgrade tradeoffs — e.g. DISTRACTION / HIT_AND_RUN)
-  for (const tag of unit.tags) {
-    if (UPGRADE_TRADEOFF_TAGS.has(tag)) continue;
-    const effects = TAG_STAT_EFFECTS[tag];
-    if (effects) {
-      for (const effect of effects) {
-        if (
-          (effect.mode === 'add' && effect.value < 0) ||
-          (effect.mode === 'percent' && effect.value < 0)
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-  // 2. Stun (behavioral debuff)
-  if (unit.pinnedUntilTurn > 0) return true;
-  // 3. Suppression is a debuff only when the unit has an affected tag.
-  if (suppressedTags && unit.tags.some((tag) => suppressedTags.has(tag))) return true;
-  return false;
-}
 
 function SelectedUnitPanel({
   unit,
@@ -2352,19 +2321,14 @@ function SelectedUnitPanel({
   const canExtinguish = isPlayer && canUnitExtinguish(unit, gameState);
   const canConsumeGravestone = isPlayer && canUnitConsumeGravestone(unit, gameState);
 
-  const visibleTags = unit.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t));
+  const tagPills = getUnitTagPills(gameState, unit);
 
   const showAiScores = useDevOptionsStore((s) => s.showAiScores);
   const suppressedTags = getSuppressedTagsForUnit(gameState, unit);
   const hasSuppressedTags = !!suppressedTags && unit.tags.some((tag) => suppressedTags.has(tag));
-  const suppressionDisplayTag = hasSuppressedTags
-    ? unit.faction === Faction.PLAYER ? UnitTag.CORRUPTED : UnitTag.CRYSTALLINE
-    : null;
-  const displayedTags: UnitTag[] = suppressionDisplayTag ? [suppressionDisplayTag, ...visibleTags] : visibleTags;
+  const suppressionDisplayTag = hasSuppressedTags ? tagPills[0]?.tag ?? null : null;
   const healSuppressedByCorruption = isHealSuppressedByCorruption(gameState, unit.id);
-  const hasDebuff = (isPlayer && unitHasDebuff(unit, suppressedTags, gameState))
-    || (!isPlayer && hasSuppressedTags);
-  const hasCorruptionBoundDebuff = isPlayer && isCorruptionBoundDrainActive(gameState, unit);
+  const hasDebuff = hasUnitDebuffMarker(gameState, unit);
   const fieldworkBlocked = canFieldwork && (() => {
     const tile = gameState.grid[unit.position.y]?.[unit.position.x];
     if (!tile) return true;
@@ -2542,9 +2506,6 @@ function SelectedUnitPanel({
     lanceChargeBonus: getLanceChargeAttackBonus(gameState, unit),
     assassinBonusActive: hasAssassinDamageBonusTarget(gameState, unit),
   }), [unit, gameState, phalanxAttack, rageBonus, rageAdjacentCount, batteryBonus]);
-  const isConditionalTagActive = useCallback((tag: UnitTag) => {
-    return CONDITIONAL_ACTIVE_TAGS.has(tag) && isTagConditionActive(gameState, unit, tag);
-  }, [gameState, unit]);
   // Unified modifier map: applied = baked into unit.stats; contextual = runtime-only.
   // Used to show white base value + one green/red/neutral net modifier badge per stat.
   const inlineStatMods = useMemo(() => {
@@ -2592,6 +2553,7 @@ function SelectedUnitPanel({
     const reloadPenalty = getReloadDefensePenalty(
       unit,
       Math.max(0, unit.stats.defense + phalanxDefense + statBonuses.def - unit.distractionDefPenalty - graveCurse),
+      gameState.turn,
     );
     if (reloadPenalty > 0) addContextual('defense', -reloadPenalty);
 
@@ -2741,19 +2703,17 @@ function SelectedUnitPanel({
         </div>
         <span className="hud-unit-stats-hint" aria-hidden="true">📊</span>
       </button>
-      {displayedTags.length > 0 && (
+      {tagPills.length > 0 && (
         <div className="hud-tag-pills">
-          {displayedTags.map((tag) => {
-          const inactiveReason = getInactiveTagReason(unit, tag, suppressedTags);
-          const inactive = inactiveReason !== null;
+          {tagPills.map(({ tag, state: pillState }) => {
             return (
             <InfoTagPill
               key={tag}
               tag={tag}
               onClick={() => setTagPopup(tag)}
-              inactive={inactive}
-              active={!inactive && isConditionalTagActive(tag)}
-              debuff={tag === UnitTag.CORRUPTION_BOUND && hasCorruptionBoundDebuff}
+              inactive={pillState === 'inactive'}
+              active={pillState === 'active'}
+              debuff={pillState === 'debuff'}
               highlight={tag === suppressionDisplayTag && highlightSuppressed}
               highlightColor={tag === suppressionDisplayTag
                 ? suppressionDisplayTag === UnitTag.CRYSTALLINE
@@ -3336,6 +3296,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
   const [recruitScores, setRecruitScores] = useState<{ type: UnitType; score: number }[]>([]);
   const [buildingInfoOpen, setBuildingInfoOpen] = useState(false);
   const [buildingStatDetailOpen, setBuildingStatDetailOpen] = useState(false);
+  const [tagPopup, setTagPopup] = useState<UnitTag | null>(null);
 
   const factionLabel =
     building.faction === Faction.PLAYER
@@ -3512,10 +3473,12 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
       {/* Tag pills for attacking buildings */}
       {building.tags.length > 0 && (
         <div className="hud-tag-pills">
-          {building.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t)).map((tag) => (
-            <span key={tag} className="hud-tag-pill">
-              {tag === UnitTag.RANGED ? `◎ ${t('hud.buildingPanel.ranged')}` : tagLabel(tag)}
-            </span>
+          {building.tags.filter((tag) => !HIDDEN_UNIT_TAGS.has(tag)).map((tag) => (
+            <TagPillBase
+              key={tag}
+              label={tag === UnitTag.RANGED ? `◎ ${t('hud.buildingPanel.ranged')}` : tagLabel(tag)}
+              onClick={() => setTagPopup(tag)}
+            />
           ))}
         </div>
       )}
@@ -3822,6 +3785,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
           onClose={() => setBuildingInfoOpen(false)}
         />
       )}
+      {tagPopup && <TagPopup tag={tagPopup} onClose={() => setTagPopup(null)} />}
       {buildingStatDetailOpen && (
         <BuildingStatDetailModal building={building} onClose={() => setBuildingStatDetailOpen(false)} />
       )}

@@ -233,6 +233,7 @@ describe('isUnitDisplayExhausted', () => {
       position: { x: 1, y: 1 },
       hasMovedThisTurn: true,
       hasAttackedThisTurn: true,
+      lastAttackTurn: 3,
     });
     const state = makeOpenDisplayState(drake);
     expect(isUnitDisplayExhausted(drake, state)).toBe(false);
@@ -243,20 +244,22 @@ describe('isUnitDisplayExhausted', () => {
       position: { x: 1, y: 1 },
       hasMovedThisTurn: true,
       hasAttackedThisTurn: true,
+      lastAttackTurn: 3,
       hasUsedPostAttackMoveThisTurn: true,
     });
     const state = makeOpenDisplayState(drake);
     expect(isUnitDisplayExhausted(drake, state)).toBe(true);
   });
 
-  it('exhausts a HIT_AND_RUN unit that attacked but has no reachable tile', () => {
+  it('does not exhaust a HIT_AND_RUN unit with an unused move even without a reachable tile', () => {
     const drake = makeUnit(UnitType.CRYSTAL_DRAKE, {
       position: { x: 1, y: 1 },
       hasMovedThisTurn: true,
       hasAttackedThisTurn: true,
+      lastAttackTurn: 3,
     });
     const state = makeOpenDisplayState(drake, { revealed: false });
-    expect(isUnitDisplayExhausted(drake, state)).toBe(true);
+    expect(isUnitDisplayExhausted(drake, state)).toBe(false);
   });
 
   it('exhausts a non-HIT_AND_RUN unit that attacked even with open tiles around it', () => {

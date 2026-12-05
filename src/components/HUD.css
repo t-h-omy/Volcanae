@@ -1477,16 +1477,6 @@
   margin: 4px 0;
 }
 
-.hud-tag-pill {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #cccccc;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  white-space: nowrap;
-}
-
 /* ── Tile Feature Label ── */
 
 .hud-tile-feature {
@@ -2645,6 +2635,7 @@
 }
 
 .info-popup-tag-pill {
+  --info-popup-tag-pill-transition: 200ms;
   --info-popup-tag-pill-color: #f0d080;
   --info-popup-tag-pill-bg: rgba(240, 180, 40, 0.12);
   --info-popup-tag-pill-border: rgba(240, 180, 40, 0.35);
@@ -2661,6 +2652,11 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  transition:
+    color var(--info-popup-tag-pill-transition),
+    background var(--info-popup-tag-pill-transition),
+    border-color var(--info-popup-tag-pill-transition),
+    box-shadow var(--info-popup-tag-pill-transition);
 }
 
 .info-popup-tag-pill--inactive {

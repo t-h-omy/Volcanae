@@ -207,7 +207,7 @@ describe('GridRenderer unit tag presentation', () => {
   });
 
   it.each([Faction.PLAYER, Faction.ENEMY])(
-    'renders Taunt and Infested once each in the tag list without forcing full-health HP bars (%s)',
+    'renders Taunt and Infested once each and only marks player Infested units as debuffed (%s)',
     (faction) => {
       useGameStore.setState((draft) => {
         draft.units[selectedId].faction = faction;
@@ -221,7 +221,12 @@ describe('GridRenderer unit tag presentation', () => {
       }
       expect(markup).not.toContain('unit-taunt-badge');
       expect(markup).not.toContain('unit-infested-badge');
-      expect(markup).not.toContain('hp-bar-wrapper');
+      if (faction === Faction.PLAYER) {
+        expect(markup).toContain('class="hp-bar-wrapper"');
+        expect(markup).toContain(`outline:2px solid ${RENDER.COLORS.DEBUFF_BORDER}`);
+      } else {
+        expect(markup).not.toContain('hp-bar-wrapper');
+      }
       expect(markup).not.toContain('class="unit-hp-text"');
     },
   );

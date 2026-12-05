@@ -22,7 +22,7 @@ import { clearStaleTileUnitRefs } from './saveRepair';
 // ============================================================================
 
 /** Increment this whenever the serialized shape changes incompatibly. */
-export const SAVE_VERSION = 28;
+export const SAVE_VERSION = 29;
 
 // ============================================================================
 // TYPES
@@ -176,6 +176,9 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
         if (u && typeof u.id === 'string') {
           if (typeof u.distractionDefPenalty !== 'number') u.distractionDefPenalty = 0;
           if (typeof u.lastMovedTurn !== 'number') u.lastMovedTurn = 0;
+          if (parsed.version < 29 && u.hasAttackedThisTurn === true && u.recruitedOnTurn !== s.turn) {
+            u.lastAttackTurn = s.turn;
+          }
           if (typeof u.recruitedOnTurn !== 'number') u.recruitedOnTurn = 0;
         }
       }

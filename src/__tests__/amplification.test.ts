@@ -198,7 +198,7 @@ describe('Amplification', () => {
     carrier.amplifierMageId = mage.id;
     carrier.tags.push(UnitTag.AMPLIFIED);
     const state = makeState([mage, carrier]);
-    expect(SAVE_VERSION).toBe(28);
+    expect(SAVE_VERSION).toBe(29);
     const migrated = migrateState({ version: 26, state });
     expect(migrated?.units[carrier.id].amplifierMageId).toBe(mage.id);
   });
