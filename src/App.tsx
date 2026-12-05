@@ -3,7 +3,11 @@ import { useGameStore } from './gameStore'
 import { useMenuStore } from './menuStore'
 import { useAnimationEngine } from './useAnimationEngine'
 import { useMusicPlayer } from './useMusicPlayer'
-import { preloadAssets } from './assetLoader'
+import { preloadAssets, redecodeAssets } from './assetLoader'
+import { startLoadingGate, waitForAnimationFrames, waitForTerrainReady } from './loadingGate'
+import { whenStatusVariantsSettled } from './statusSpriteVariants'
+import { useTerrainRenderStore } from './terrain/terrainRenderStore'
+import LoadingOverlay from './components/LoadingOverlay'
 import { GamePhase } from './types'
 import { UI } from '../config/ui'
 import GridRenderer from './components/GridRenderer'
@@ -72,6 +76,10 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
   const turn = useGameStore((s) => s.turn);
   const [popupTurn, setPopupTurn] = useState<number | null>(null);
   const [assetsReady, setAssetsReady] = useState(false);
+  const [gameReady, setGameReady] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const mountedRef = useRef<(() => void) | null>(null);
+  const resumeRef = useRef<(() => void) | null>(null);
 
   // Initialize animation engine
   useAnimationEngine();
@@ -80,19 +88,73 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
   useMusicPlayer();
 
   useEffect(() => {
-    preloadAssets().then(() => setAssetsReady(true));
+    return startLoadingGate(async (signal) => {
+      const mounted = new Promise<void>((resolve) => {
+        mountedRef.current = resolve;
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      await preloadAssets();
+      if (signal.aborted) return;
+      setAssetsReady(true);
+      await mounted;
+      if (signal.aborted) return;
+      await waitForAnimationFrames(signal);
+      await Promise.all([
+        document.fonts?.ready,
+        whenStatusVariantsSettled(),
+        waitForTerrainReady(signal),
+      ]);
+      await waitForAnimationFrames(signal);
+    }, () => {
+      setAssetsReady(true);
+      setGameReady(true);
+    }, () => {});
   }, []);
+
+  useEffect(() => {
+    if (assetsReady && phase) mountedRef.current?.();
+  }, [assetsReady, phase]);
+
+  useEffect(() => {
+    if (!gameReady) return;
+    const restore = (immediate = false) => {
+      resumeRef.current?.();
+      if (immediate) setRestoring(true);
+      resumeRef.current = startLoadingGate(async (signal) => {
+        await Promise.all([redecodeAssets(), waitForTerrainReady(signal)]);
+        await waitForAnimationFrames(signal);
+      }, () => setRestoring(false), () => setRestoring(true),
+      immediate ? 0 : UI.LOADING_RESUME_DELAY_MS);
+    };
+    const onVisible = () => {
+      if (!document.hidden) restore(useTerrainRenderStore.getState().contextPending);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) restore(useTerrainRenderStore.getState().contextPending);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    const unsubscribe = useTerrainRenderStore.subscribe((state, previous) => {
+      if (state.contextPending && !previous.contextPending) restore(true);
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+      unsubscribe();
+      resumeRef.current?.();
+    };
+  }, [gameReady]);
 
   const lastAnnouncedTurnRef = useRef(0);
 
   useEffect(() => {
     if (turn <= 1) lastAnnouncedTurnRef.current = 0;
-    if (phase === GamePhase.PLAYER_TURN && turn > 1 && turn !== lastAnnouncedTurnRef.current) {
+    if (gameReady && phase === GamePhase.PLAYER_TURN && turn > 1 && turn !== lastAnnouncedTurnRef.current) {
       lastAnnouncedTurnRef.current = turn;
       const showTimer = setTimeout(() => setPopupTurn(turn), 0);
       return () => clearTimeout(showTimer);
     }
-  }, [phase, turn]);
+  }, [phase, turn, gameReady]);
 
   useEffect(() => {
     if (popupTurn === null) return;
@@ -105,9 +167,7 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
 
   return (
     <div className="app-container">
-      {!assetsReady ? (
-        <div role="status" aria-live="polite" className="loading-text">{t('app.loading')}</div>
-      ) : phase ? (
+      {assetsReady && phase ? (
         <>
           <GridRenderer />
           <HUD popupTurn={popupTurn} />
@@ -118,9 +178,8 @@ function Game({ canInstall, promptInstall }: { canInstall: boolean; promptInstal
             </button>
           )}
         </>
-      ) : (
-        <span className="loading-text">{t('app.loadingTitle')}</span>
-      )}
+      ) : null}
+      <LoadingOverlay visible={!gameReady || restoring} />
     </div>
   );
 }

@@ -22,6 +22,8 @@ const hooks = vi.hoisted(() => ({
   effectIndex: 0,
   dirty: false,
   game: { turn: 1, phase: 'PLAYER_TURN' },
+  autoReady: true,
+  loadingReady: null as (() => void) | null,
 }));
 
 vi.mock('react', async (importOriginal) => ({
@@ -62,6 +64,20 @@ vi.mock('../graphicsOptionsStore', () => ({ useReduceMotionClass: () => {} }));
 vi.mock('../useAnimationEngine', () => ({ useAnimationEngine: () => {} }));
 vi.mock('../useMusicPlayer', () => ({ useMusicPlayer: () => {} }));
 vi.mock('../assetLoader', () => ({ preloadAssets: () => Promise.resolve() }));
+vi.mock('../loadingGate', () => ({
+  startLoadingGate: (_work: unknown, ready: () => void) => {
+    hooks.loadingReady = ready;
+    if (hooks.autoReady) ready();
+    return () => {};
+  },
+}));
+vi.mock('../terrain/terrainRenderStore', () => ({
+  useTerrainRenderStore: {
+    getState: () => ({ contextPending: false }),
+    subscribe: () => () => {},
+  },
+}));
+vi.mock('../components/LoadingOverlay', () => ({ default: () => null }));
 vi.mock('../components/GridRenderer', () => ({ default: () => null }));
 vi.mock('../components/FlyToHudLayer', () => ({ default: () => null }));
 vi.mock('../components/MainMenu', () => ({ default: () => null }));
@@ -96,10 +112,17 @@ describe('turn announcement lifecycle', () => {
     hooks.states = [];
     hooks.refs = [];
     hooks.effects = [];
+    hooks.autoReady = true;
+    hooks.loadingReady = null;
     hooks.game = { turn: 1, phase: GamePhase.PLAYER_TURN };
     vi.stubGlobal('window', {
       matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
       navigator: {},
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal('document', {
+      hidden: false,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     });
@@ -133,6 +156,22 @@ describe('turn announcement lifecycle', () => {
     expect(renderApp()).toContain('data-popup-turn="3"');
     vi.advanceTimersByTime(1);
     expect(renderApp()).not.toContain('data-popup-turn');
+  });
+
+  it('does not announce a loaded turn until the draw gate is ready', () => {
+    for (const effect of hooks.effects) effect.cleanup?.();
+    hooks.states = [];
+    hooks.refs = [];
+    hooks.effects = [];
+    hooks.autoReady = false;
+    hooks.game.turn = 2;
+    renderApp();
+    vi.advanceTimersByTime(lifetime);
+    expect(renderApp()).not.toContain('data-popup-turn');
+    hooks.loadingReady?.();
+    renderApp();
+    vi.advanceTimersByTime(0);
+    expect(renderApp()).toContain('data-popup-turn="2"');
   });
 
   it('dismisses during the enemy phase and announces the next player turn', () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.9 - Loading until the map is drawn
+
+The loading screen now waits for decoded sprites, fonts, status variants and terrain, then fades into a map already centered on the stronghold. Returning to the app covers slow graphics restoration without moving the camera.
+
 ### v0.135.8 - Mage upkeep
 
 Crystal Mages, Necromancers and Ember Cultists now cost iron and wood each turn. The HUD, resource breakdown and recruit/unit info show their upkeep, while Crystal Khyron remains free.

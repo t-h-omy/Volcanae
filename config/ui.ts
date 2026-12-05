@@ -5,6 +5,9 @@
  */
 
 export const UI = {
+  LOADING_TIMEOUT_MS: 15000,
+  LOADING_RESUME_DELAY_MS: 150,
+  LOADING_FADE_MS: 200,
   /** Keep export URLs alive until the browser has started the download. */
   EXPORT_URL_REVOKE_DELAY_MS: 60_000,
   /** Absolute minimum font size used by FitText (px) */

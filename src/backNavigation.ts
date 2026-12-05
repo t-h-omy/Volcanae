@@ -26,6 +26,7 @@ export const BACK_PRIORITY = {
   INFO_POPUP: 9999,
   DEV_OVERLAY: 10000,
   SPECIALIST_PICKER: 10001,
+  LOADING_OVERLAY: 10002,
 } as const;
 
 type BackEntry = {
