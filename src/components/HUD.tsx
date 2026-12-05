@@ -30,7 +30,6 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
-import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {

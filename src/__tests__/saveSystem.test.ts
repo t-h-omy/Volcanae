@@ -78,7 +78,7 @@ describe('getNextDefaultSlotName', () => {
       });
       db.close();
 
-      expect(SAVE_VERSION).toBe(28);
+      expect(SAVE_VERSION).toBe(29);
       expect(isSlotCompatible({ id: 'old', name: 'Old', version: 23, savedAt: 0, turn: 1, difficulty: 'STANDARD' })).toBe(false);
       expect(isSlotCompatible({ id: 'new', name: 'New', version: 24, savedAt: 0, turn: 1, difficulty: 'STANDARD' })).toBe(true);
       expect(await loadSlot('old')).toBeNull();
@@ -127,6 +127,21 @@ describe('getNextDefaultSlotName', () => {
       const again = migrateState({ version: SAVE_VERSION, state: migrated! });
       expect(again!.units[skeleton.id].tags.filter((tag) => tag === UnitTag.READY)).toHaveLength(1);
       expect(again!.units[skeleton.id].tags.filter((tag) => tag === UnitTag.NUMB)).toHaveLength(1);
+    });
+
+    it('migrates real attacks but excludes units recruited on the saved turn', () => {
+      const state = generateInitialGameState();
+      const [existingUnit] = Object.values(state.units);
+      state.turn = 5;
+      existingUnit.hasAttackedThisTurn = true;
+      existingUnit.recruitedOnTurn = 0;
+      const recruitedUnit = { ...existingUnit, id: 'recruited-this-turn', recruitedOnTurn: state.turn };
+      state.units[recruitedUnit.id] = recruitedUnit;
+
+      const migrated = migrateState({ version: 28, state });
+
+      expect(migrated?.units[existingUnit.id].lastAttackTurn).toBe(state.turn);
+      expect(migrated?.units[recruitedUnit.id].lastAttackTurn).toBeUndefined();
     });
   });
 

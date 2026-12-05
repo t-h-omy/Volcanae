@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.6 - Unified tag states
+
+Unit tag pills and debuff outlines now share live state rules, Reload applies only after a real attack, and Hit and Run units remain fully colored while their post-attack move is still available.
+
 ### v0.135.5 - Connected terrain and grave zones
 
 Diagonal terrain edges now connect with grass taking priority over water and water over canyon. Ember Rot and Grave Blessing render as connected terrain-layer zones with staggered fade-in, fade-out and cross-fades, while the PNG fallback uses flat connected tints.
