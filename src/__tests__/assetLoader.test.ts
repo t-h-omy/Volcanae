@@ -58,9 +58,29 @@ describe('asset loading and decoding', () => {
     expect(failedImage.decode).toHaveBeenCalledOnce();
     expect(failedDecode.decode).toHaveBeenCalledTimes(2);
     expect(FakeImage.images.slice(1).every((image) => image.decode.mock.calls.length === 2)).toBe(true);
+    await expect(preloadAssets()).resolves.toBeUndefined();
   });
 
-  it('supports browsers without decode and synchronous image failures', async () => {
+  it('reuses pending and settled preloads without accumulating images across sessions', async () => {
+    const { preloadAssets, redecodeAssets } = await import('../assetLoader');
+    const loading = preloadAssets();
+    const imageCount = FakeImage.images.length;
+    expect(imageCount).toBeGreaterThan(0);
+    const repeatedPendingLoad = preloadAssets();
+    expect(FakeImage.images).toHaveLength(imageCount);
+    for (const image of FakeImage.images) image.onload?.();
+    await Promise.all([loading, repeatedPendingLoad]);
+    expect(FakeImage.images.every((image) => image.decode.mock.calls.length === 2)).toBe(true);
+    await preloadAssets();
+    expect(FakeImage.images.every((image) => image.decode.mock.calls.length === 3)).toBe(true);
+    await preloadAssets();
+    expect(FakeImage.images.every((image) => image.decode.mock.calls.length === 4)).toBe(true);
+    expect(FakeImage.images).toHaveLength(imageCount);
+    await redecodeAssets();
+    expect(FakeImage.images.every((image) => image.decode.mock.calls.length === 5)).toBe(true);
+  });
+
+  it('supports browsers without decode', async () => {
     const { preloadAssets } = await import('../assetLoader');
     const loading = preloadAssets();
     for (const image of FakeImage.images) {
@@ -68,9 +88,35 @@ describe('asset loading and decoding', () => {
       image.onload?.();
     }
     await loading;
+  });
+
+  it('waits for retained images to decode again on a later session', async () => {
+    const { preloadAssets } = await import('../assetLoader');
+    const loading = preloadAssets();
+    for (const image of FakeImage.images) image.onload?.();
+    await loading;
+    const imageCount = FakeImage.images.length;
+    let finishDecode!: () => void;
+    const decoding = new Promise<void>((resolve) => { finishDecode = resolve; });
+    FakeImage.images[0].decode.mockReturnValue(decoding);
+    const settled = vi.fn();
+    const repeatedLoad = preloadAssets().then(settled);
+    await Promise.resolve();
+    expect(FakeImage.images[0].decode).toHaveBeenCalledTimes(2);
+    expect(FakeImage.images).toHaveLength(imageCount);
+    expect(settled).not.toHaveBeenCalled();
+    finishDecode();
+    await repeatedLoad;
+    expect(settled).toHaveBeenCalledOnce();
+  });
+
+  it('settles synchronous image failures and caches the failed preload', async () => {
+    const { preloadAssets } = await import('../assetLoader');
     vi.stubGlobal('Image', class {
       constructor() { throw new Error('image unavailable'); }
     });
+    const loading = preloadAssets();
+    await expect(loading).resolves.toBeUndefined();
     await expect(preloadAssets()).resolves.toBeUndefined();
   });
 });

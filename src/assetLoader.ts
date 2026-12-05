@@ -1,10 +1,10 @@
 /**
- * Asset Preloader — collects all non-empty sprite paths from the asset
+ * Asset Preloader collects all non-empty sprite paths from the asset
  * registry and preloads them via `new Image()`. Resolves when every image
- * has either loaded or errored. Never rejects.
+ * has either loaded and decoded or failed. Never rejects.
  *
- * Call once on app mount (e.g. in `App.tsx`). When all registry paths are
- * empty strings the returned promise resolves instantly.
+ * Repeated calls reuse the preload and retained images, then decode them again.
+ * When all registry paths are empty strings the promise resolves instantly.
  */
 
 import {
@@ -29,7 +29,8 @@ import {
   MAGE_PORTAL_SPRITE,
 } from './assetRegistry';
 
-const loadedImages: HTMLImageElement[] = [];
+const retainedImages: HTMLImageElement[] = [];
+let preloadPromise: Promise<void> | null = null;
 
 async function decodeImage(image: HTMLImageElement): Promise<void> {
   try {
@@ -40,10 +41,12 @@ async function decodeImage(image: HTMLImageElement): Promise<void> {
 }
 
 export async function redecodeAssets(): Promise<void> {
-  await Promise.all(loadedImages.map(decodeImage));
+  await Promise.all(retainedImages.map(decodeImage));
 }
 
 export function preloadAssets(): Promise<void> {
+  if (preloadPromise) return preloadPromise.then(redecodeAssets);
+
   const paths = [
     ...Object.values(UNIT_SPRITE),
     ...Object.values(PLAYER_UNIT_SPRITE),
@@ -66,12 +69,10 @@ export function preloadAssets(): Promise<void> {
     MAGE_PORTAL_SPRITE,
   ].filter((p): p is string => typeof p === 'string' && p !== '');
 
-  if (paths.length === 0) return Promise.resolve();
-
-  return Promise.all(Array.from(new Set(paths), (src) => new Promise<void>((resolve) => {
+  preloadPromise = Promise.all(Array.from(new Set(paths), (src) => new Promise<void>((resolve) => {
     try {
       const img = new Image();
-      loadedImages.push(img);
+      retainedImages.push(img);
       const settle = () => {
         img.onload = null;
         img.onerror = null;
@@ -88,4 +89,5 @@ export function preloadAssets(): Promise<void> {
       resolve();
     }
   }))).then(() => {});
+  return preloadPromise;
 }
