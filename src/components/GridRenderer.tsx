@@ -14,7 +14,7 @@ import type { Projectile, SlideKillGhost, CleaveVfx, TileVfx, LineVfx } from '..
 import { useShockwaveStore } from '../shockwaveStore';
 import { canCapture } from '../captureSystem';
 import { getConstructionOptionsForTile } from '../constructionSystem';
-import { MAP, MAGE, UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TAG_INFO, TAG_STAT_EFFECTS, UPGRADE_TRADEOFF_TAGS, RESOURCES } from '../gameConfig';
+import { MAP, MAGE, UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TAG_INFO, RESOURCES } from '../gameConfig';
 import { getStrongholdEffectiveCap } from '../techSystem';
 import { computeRecruitmentBuildingUsage, canBuildingEverRecruit, getEffectiveHousingPopulationCap } from '../resourceSystem';
 import { ANIMATION } from '../../config/animation';
@@ -33,6 +33,7 @@ import { useStatusSprite } from '../statusSpriteVariants';
 import TerrainCanvas from './TerrainCanvas';
 import { UNIT_SPRITE, TILE_SPRITE, TILE_STATUS_SPRITE, TERRAIN_RESOURCE_SPRITE, CRYSTAL_KHYRON_ACTIVE_SPRITE, ENEMY_UNIT_SPRITE, PLAYER_UNIT_SPRITE, TUNNEL_HOLE_SPRITE, TUNNEL_EARTHQUAKE_SPRITE, PORTAL_ENTRANCE_SPRITE, PORTAL_EXIT_SPRITE, MAGE_PORTAL_SPRITE, getBuildingSpritePath } from '../assetRegistry';
 import { isKhyronResonanceActive } from '../khyronSystem';
+import { hasUnitDebuffMarker } from '../tagPillState';
 import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { getSuppressedTagsForUnit } from '../tileStatusSystem';
 import MissingSprite from './MissingSprite';
@@ -1863,7 +1864,6 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
     isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) >= getMageCastBudget(s, unit)
   );
   const magePath = getMagePath(unit);
-  const isStunned = unit.pinnedUntilTurn >= currentTurn;
   const suppressedTags = useGameStore((s) => getSuppressedTagsForUnit(s, unit));
   const hasSuppressedCombatTags = !!suppressedTags && unit.tags.some((tag) => suppressedTags.has(tag));
   const suppressionDisplayTag = hasSuppressedCombatTags
@@ -1873,19 +1873,9 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
     (s) => unit.faction === Faction.PLAYER && isCorruptionBoundDrainActive(s, unit)
   );
 
-  const hasDebuff =
-    (unit.faction === Faction.PLAYER &&
-    (hasSuppressedCombatTags ||
-      hasCorruptionBoundDebuff ||
-      isStunned ||
-      unit.tags.some((tag) => {
-        if (UPGRADE_TRADEOFF_TAGS.has(tag)) return false;
-        const effects = TAG_STAT_EFFECTS[tag];
-        return effects?.some(
-          (e) => (e.mode === 'add' && e.value < 0) || (e.mode === 'percent' && e.value < 0)
-        );
-      }))) ||
-    (unit.faction === Faction.ENEMY && hasSuppressedCombatTags);
+  const hasDebuff = useGameStore((s) =>
+    hasUnitDebuffMarker(s, s.units[unit.id] ?? unit)
+  );
 
   const isExhausted = useGameStore((s) => {
     const liveUnit = s.units[unit.id] ?? unit;

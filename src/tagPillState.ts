@@ -5,7 +5,6 @@ import type { GameState, Unit } from './types';
 import { Faction, UnitTag } from './types';
 import { getSuppressedTagsForUnit } from './tileStatusSystem';
 import { getInactiveTagReason } from './unitTraits';
-import { hasPerformedAttackThisTurn } from './unitActions';
 
 export type TagPillState = 'neutral' | 'active' | 'debuff' | 'inactive';
 
@@ -50,8 +49,4 @@ export function hasUnitDebuffMarker(state: GameState, unit: Unit): boolean {
   return getUnitTagPills(state, unit).some((pill) => pill.state === 'debuff')
     || unit.pinnedUntilTurn > 0
     || hasSuppressedTag;
-}
-
-export function hasPerformedAttackForPill(unit: Unit, turn: number): boolean {
-  return hasPerformedAttackThisTurn(unit, turn);
 }
