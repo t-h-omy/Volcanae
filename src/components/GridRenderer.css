@@ -230,6 +230,8 @@
   pointer-events: none;
 }
 
+.tile-lava-preview { z-index: 2; }
+
 /* ── Selection highlight ── */
 
 .grid-tile.tile-selected {
@@ -2498,7 +2500,8 @@
   z-index: 1;
   --grave-zone-color: var(--path-necro-deep);
   --grave-zone-mote-color: var(--path-necro-primary);
-  background: radial-gradient(ellipse at center, var(--grave-zone-color), transparent 78%);
+  --grave-zone-opacity: 0.45;
+  background: var(--grave-zone-color);
   animation: graveZoneEnter var(--grave-zone-enter) ease-out var(--grave-zone-enter-delay) both;
 }
 
@@ -2507,10 +2510,16 @@
 .tile-zone--grave-blessing {
   --grave-zone-color: var(--path-necro-glow);
   --grave-zone-mote-color: var(--path-necro-glow);
+  --grave-zone-opacity: 0.3;
 }
 
 .tile-zone--leaving {
   animation: graveZoneLeave var(--grave-zone-leave) ease-in both;
+}
+
+.tile-zone--initial {
+  animation: none !important;
+  opacity: var(--grave-zone-opacity);
 }
 
 .tile-zone::before,
@@ -2534,11 +2543,11 @@
 
 @keyframes graveZoneEnter {
   from { opacity: 0; }
-  to { opacity: 0.35; }
+  to { opacity: var(--grave-zone-opacity); }
 }
 
 @keyframes graveZoneLeave {
-  from { opacity: 0.35; }
+  from { opacity: var(--grave-zone-opacity); }
   to { opacity: 0; }
 }
 
@@ -2553,7 +2562,7 @@
 }
 
 :root.reduce-motion .tile-zone::before,
-:root.reduce-motion .tile-zone::after { animation: none; opacity: 0.4; }
+:root.reduce-motion .tile-zone::after { animation: none; opacity: var(--grave-zone-opacity); }
 :root.reduce-motion .tile-zone {
   animation: graveZoneEnter var(--grave-zone-enter) ease-out both !important;
 }

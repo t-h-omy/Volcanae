@@ -18,6 +18,8 @@ interface AnimationState {
   /** Queue of events waiting to be played */
   eventQueue: GameEvent[];
 
+  queueFollowsCamera: boolean;
+
   /** The fully resolved GameState after all queued events complete */
   resolvedState: GameState | null;
 
@@ -41,7 +43,7 @@ interface AnimationState {
 
 interface AnimationActions {
   /** Push a batch of events and store the resolved state */
-  enqueue: (events: GameEvent[], resolvedState: GameState) => void;
+  enqueue: (events: GameEvent[], resolvedState: GameState, options?: { followCamera?: boolean }) => void;
   /** Pop the first event from the queue */
   shiftEvent: () => GameEvent | undefined;
   /** Set the camera target position */
@@ -65,6 +67,7 @@ type AnimationStore = AnimationState & AnimationActions;
 
 export const useAnimationStore = create<AnimationStore>((set, get) => ({
   eventQueue: [],
+  queueFollowsCamera: true,
   resolvedState: null,
   queueRevision: 0,
   processingRevision: null,
@@ -76,10 +79,11 @@ export const useAnimationStore = create<AnimationStore>((set, get) => ({
   resonanceOverview: false,
   isAnimating: false,
 
-  enqueue: (events, resolvedState) => {
+  enqueue: (events, resolvedState, options) => {
     const nextRevision = get().queueRevision + 1;
     set({
       eventQueue: events,
+      queueFollowsCamera: options?.followCamera ?? true,
       resolvedState,
       queueRevision: nextRevision,
     });
@@ -119,6 +123,7 @@ export const useAnimationStore = create<AnimationStore>((set, get) => ({
     const nextRevision = get().queueRevision + 1;
     set({
       eventQueue: [],
+      queueFollowsCamera: true,
       resolvedState: null,
       isAnimating: false,
       resonanceOverview: false,

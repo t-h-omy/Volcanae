@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { RENDER } from '../../config/render';
+import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
+
+const NO_OVERSCROLL = { LEFT_PX: 0, RIGHT_PX: 0, TOP_PX: 0, BOTTOM_PX: 0 };
+const OVERSCROLL = { LEFT_PX: 10, RIGHT_PX: 20, TOP_PX: 30, BOTTOM_PX: 40 };
+const dims = { zoom: 2, viewportW: 100, viewportH: 200, mapW: 100, mapH: 150 };
+
+describe('clampCameraOffset', () => {
+  it('clamps offsets above the start bound to the start overscroll', () => {
+    expect(clampCameraOffset({ x: 500, y: 500 }, dims, OVERSCROLL)).toEqual({
+      x: OVERSCROLL.LEFT_PX,
+      y: OVERSCROLL.TOP_PX,
+    });
+  });
+
+  it('clamps offsets below the end bound to the end overscroll', () => {
+    expect(clampCameraOffset({ x: -1000, y: -1000 }, dims, OVERSCROLL)).toEqual({
+      x: dims.viewportW - dims.mapW * dims.zoom - OVERSCROLL.RIGHT_PX,
+      y: dims.viewportH - dims.mapH * dims.zoom - OVERSCROLL.BOTTOM_PX,
+    });
+  });
+
+  it('keeps offsets inside the bounds unchanged', () => {
+    expect(clampCameraOffset({ x: -50, y: -60 }, dims, OVERSCROLL)).toEqual({ x: -50, y: -60 });
+  });
+
+  it('centers an axis where the scaled map is smaller than the viewport', () => {
+    const small = { zoom: 0.5, viewportW: 400, viewportH: 300, mapW: 200, mapH: 1000 };
+    expect(clampCameraOffset({ x: -999, y: 999 }, small, NO_OVERSCROLL)).toEqual({
+      x: (small.viewportW - small.mapW * small.zoom) / 2,
+      y: 0,
+    });
+  });
+
+  it.each([
+    { viewportW: 0 },
+    { viewportH: 0 },
+    { mapW: 0 },
+    { mapH: 0 },
+  ])('returns the offset unchanged for zero sizes (%o)', (zero) => {
+    const offset = { x: 1234, y: -5678 };
+    expect(clampCameraOffset(offset, { ...dims, ...zero }, RENDER.CAMERA_OVERSCROLL)).toBe(offset);
+  });
+});
+
+describe('shouldRecenterCamera', () => {
+  const target = { x: 3, y: 4 };
+  const previous = { target, tileSize: 48 };
+
+  it('returns false when only the overview zoom changed after the queue ended', () => {
+    expect(shouldRecenterCamera(previous, { target, tileSize: 48 }, false)).toBe(false);
+  });
+
+  it('returns true without a previous target', () => {
+    expect(shouldRecenterCamera(null, previous, false)).toBe(true);
+  });
+
+  it('returns true for a new target object with the same coordinates', () => {
+    expect(shouldRecenterCamera(previous, { target: { ...target }, tileSize: 48 }, false)).toBe(true);
+  });
+
+  it('returns true for a new tile size', () => {
+    expect(shouldRecenterCamera(previous, { target, tileSize: 64 }, false)).toBe(true);
+  });
+
+  it('returns true while an animation is running', () => {
+    expect(shouldRecenterCamera(previous, { target, tileSize: 48 }, true)).toBe(true);
+  });
+});

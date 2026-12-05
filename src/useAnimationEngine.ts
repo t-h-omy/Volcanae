@@ -83,8 +83,6 @@ export function finishQueueResolution(
 // HELPERS
 // ============================================================================
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 type DeathEvent = Extract<GameEvent, { type: 'UNIT_DEATH' }>;
 
 function addDyingUnitGhost(unit: Unit): void {
@@ -458,6 +456,8 @@ async function playAttackAnimation(
   visible: boolean,
   resolveDeaths: (events: DeathEvent[], visible: boolean) => Promise<void>,
   deferAdvance: (unitId: string, attackerId: string, position: Position) => void,
+  wait: (ms: number) => Promise<void>,
+  setTimeout: (callback: () => void, ms: number) => void,
 ): Promise<Set<string>> {
   const store = useCombatAnimationStore.getState();
   const gameState = useGameStore.getState();
@@ -680,6 +680,7 @@ async function playBuildingAttackAnimation(
   event: Extract<GameEvent, { type: 'BUILDING_ATTACK' }>,
   visible: boolean,
   resolveDeaths: (events: DeathEvent[], visible: boolean) => Promise<void>,
+  wait: (ms: number) => Promise<void>,
 ): Promise<Set<string>> {
   const store = useCombatAnimationStore.getState();
   const gameState = useGameStore.getState();
@@ -777,6 +778,7 @@ async function playUnitAttackBuildingAnimation(
   event: Extract<GameEvent, { type: 'UNIT_ATTACK_BUILDING' }>,
   visible: boolean,
   resolveDeaths: (events: DeathEvent[], visible: boolean) => Promise<void>,
+  wait: (ms: number) => Promise<void>,
 ): Promise<Set<string>> {
   const store = useCombatAnimationStore.getState();
   const gameState = useGameStore.getState();
@@ -904,8 +906,46 @@ export function useAnimationEngine(): void {
     // game's state after the user navigates back to the menu and starts a
     // fresh game.
     let alive = true;
+    let activeRevision: number | null = null;
+    const cancelled = Symbol('animation engine unmounted');
+    const ensureAlive = () => {
+      if (!alive) throw cancelled;
+    };
 
     async function processQueue() {
+      activeRevision = useAnimationStore.getState().processingRevision;
+      const followsCamera = useAnimationStore.getState().queueFollowsCamera;
+      let holdUntil = 0;
+      const setTimeout = (callback: () => void, ms: number) => {
+        globalThis.setTimeout(() => { if (alive) callback(); }, ms);
+      };
+      const wait = async (ms: number) => {
+        ensureAlive();
+        await new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
+        ensureAlive();
+      };
+      const holdView = (ms: number) => {
+        if (followsCamera) holdUntil = Math.max(holdUntil, Date.now() + ms);
+      };
+      const releaseView = async () => {
+        const remaining = holdUntil - Date.now();
+        if (remaining > 0) await wait(remaining);
+        ensureAlive();
+      };
+      const moveView = async (position: Position, durationMs?: number) => {
+        ensureAlive();
+        if (!followsCamera) return;
+        const current = useAnimationStore.getState().cameraTarget;
+        if ((current.x !== position.x || current.y !== position.y) && holdUntil > Date.now()) {
+          await releaseView();
+        }
+        ensureAlive();
+        if (durationMs === undefined) {
+          useAnimationStore.getState().setCameraTarget(position);
+        } else {
+          useAnimationStore.getState().setCameraTarget(position, durationMs);
+        }
+      };
       // Cave rewards chosen during the queue, reapplied in finishQueueResolution.
       const caveRewards: CaveRewardRecord[] = [];
       // Resolve Scout Trap effects as one arrival sequence without extra camera pauses.
@@ -914,8 +954,8 @@ export function useAnimationEngine(): void {
       const deferredDeaths = new Map<string, DeathEvent>();
       const deferredAdvances = new Map<string, { attackerId: string; position: Position }>();
       const panToEvent = async (event: GameEvent) => {
-        useAnimationStore.getState().setCameraTarget(eventPosition(event));
-        await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
+        await moveView(eventPosition(event));
+        if (followsCamera) await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
         await wait(ANIMATION.PRE_ACTION_IDLE_MS);
       };
       const applyDeath = (event: DeathEvent, visible: boolean) => {
@@ -1029,7 +1069,10 @@ export function useAnimationEngine(): void {
           );
 
           if (visible) {
-            useAnimationStore.getState().setResonanceOverview(true);
+            if (followsCamera) {
+              if (holdUntil > Date.now()) await releaseView();
+              useAnimationStore.getState().setResonanceOverview(true);
+            }
             const source = event.sources.find((entry) => isTileRevealed(entry.position));
             const focusPosition = source?.position ??
               event.reachedNodes.find((node) => isTileRevealed(node.position))?.position ??
@@ -1037,7 +1080,7 @@ export function useAnimationEngine(): void {
                 .map((id) => useGameStore.getState().units[id])
                 .find((unit) => unit !== undefined && isTileRevealed(unit.position))?.position;
             if (focusPosition) {
-              useAnimationStore.getState().setCameraTarget(
+              await moveView(
                 focusPosition,
                 ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
               );
@@ -1089,7 +1132,7 @@ export function useAnimationEngine(): void {
                 edgeCircleDistance(cameraTarget.x, cameraTarget.y, center.x, center.y) >
                 ANIMATION.RESONANCE_CAMERA_TRACK_DISTANCE_TILES
               ) {
-                useAnimationStore.getState().setCameraTarget(
+                await moveView(
                   center,
                   ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
                 );
@@ -1211,8 +1254,11 @@ export function useAnimationEngine(): void {
             (event.destroyedChamberPosition ? [event.destroyedChamberPosition] : []);
           const focusPos = destroyedChamberPositions[0]
             ?? { x: Math.floor(MAP.GRID_WIDTH / 2), y: event.newLavaRow };
-          useAnimationStore.getState().setResonanceOverview(true);
-          useAnimationStore.getState().setCameraTarget(
+          if (followsCamera) {
+            if (holdUntil > Date.now()) await releaseView();
+            useAnimationStore.getState().setResonanceOverview(true);
+          }
+          await moveView(
             focusPos,
             ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
           );
@@ -1236,6 +1282,9 @@ export function useAnimationEngine(): void {
           if (!reduced) await wait(ANIMATION.LAVA_FLOW_MS);
 
           setLavaPhase('engulf');
+          if (visible && victims.objects.length > 0) {
+            holdView(ANIMATION.LAVA_ENGULF_MS + ANIMATION.LAVA_BURNOUT_MS);
+          }
           for (const object of victims.objects) {
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
@@ -1285,6 +1334,7 @@ export function useAnimationEngine(): void {
             useAnimationStore.getState().eventQueue,
             isEventVisible,
           )) {
+            await releaseView();
             useAnimationStore.getState().setResonanceOverview(false);
           }
 
@@ -1297,7 +1347,7 @@ export function useAnimationEngine(): void {
             const tileSize = getTileSize();
 
             // 1. Camera pan to sanctum
-            useAnimationStore.getState().setCameraTarget(event.sanctumPosition);
+            await moveView(event.sanctumPosition);
             await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
 
             // 2. Sanctum radial burst (tile flash on sanctum position)
@@ -1346,6 +1396,7 @@ export function useAnimationEngine(): void {
             await new Promise<void>((resolve) => {
               useZoneClearedStore.getState().show(event.zone, resolve);
             });
+            ensureAlive();
           }
 
           // Apply event to game state (no-op for ZONE_CLEARED)
@@ -1382,6 +1433,10 @@ export function useAnimationEngine(): void {
             } else {
               const drawn = available[Math.floor(Math.random() * available.length)];
               const onResolve = (outcome: CaveSpecialistRewardOutcome) => {
+                if (!alive) {
+                  resolve();
+                  return;
+                }
                 caveRewards.push({ drawn, outcome });
                 applyCaveSpecialistReward(drawn, outcome);
                 resolve();
@@ -1395,12 +1450,14 @@ export function useAnimationEngine(): void {
               }
             }
           });
+          ensureAlive();
 
           continue;
         }
 
         if (event.type === 'EMBER_ROT_TICK' || event.type === 'GRAVE_BLESSING_HEALING') {
           if (visible && !resolvingScoutTrap) await panToEvent(event);
+          if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
           const entries = event.type === 'EMBER_ROT_TICK' ? event.hits : event.heals;
           for (const entry of entries) {
             const { position } = entry;
@@ -1421,6 +1478,7 @@ export function useAnimationEngine(): void {
 
         if (event.type === 'CHAMBER_HEALING') {
           if (visible && !resolvingScoutTrap) await panToEvent(event);
+          if (visible) holdView(ANIMATION.CHAMBER_HEALING_VFX_DURATION_MS);
           const combatStore = useCombatAnimationStore.getState();
           for (const chamber of event.chambers) {
             if (!isTileRevealed(chamber.position)) continue;
@@ -1476,6 +1534,11 @@ export function useAnimationEngine(): void {
             await wait(ANIMATION.CRYSTAL_LIGHTNING_BOLT_MS);
           }
           useGameStore.getState().applyEvent(event);
+          const next = useAnimationStore.getState().eventQueue[0];
+          if (visible && next?.type !== 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY'
+            && next?.type !== 'CRYSTAL_LIGHTNING_CHAMBER_VOLLEY') {
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
+          }
           if (visible) await wait(postActionDuration(event));
           continue;
         }
@@ -1501,6 +1564,11 @@ export function useAnimationEngine(): void {
             await wait(ANIMATION.CRYSTAL_LIGHTNING_LINK_MS);
           }
           useGameStore.getState().applyEvent(event);
+          const next = useAnimationStore.getState().eventQueue[0];
+          if (visible && next?.type !== 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY'
+            && next?.type !== 'CRYSTAL_LIGHTNING_CHAMBER_VOLLEY') {
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
+          }
           if (visible) await wait(postActionDuration(event));
           continue;
         }
@@ -1508,7 +1576,8 @@ export function useAnimationEngine(): void {
         // ── Special handling for ENEMY_ATTACK or PLAYER_ATTACK with combat animations ──
         if (event.type === 'ENEMY_ATTACK' || event.type === 'PLAYER_ATTACK') {
           const dyingIds = await playAttackAnimation(event, visible, resolveDeaths,
-            (unitId, attackerId, position) => deferredAdvances.set(unitId, { attackerId, position }));
+            (unitId, attackerId, position) => deferredAdvances.set(unitId, { attackerId, position }), wait, setTimeout);
+          ensureAlive();
 
 
           // Consume following UNIT_DEATH events that were already animated
@@ -1653,6 +1722,7 @@ export function useAnimationEngine(): void {
           }
 
           if (visible) {
+            holdView(ANIMATION.CAMERA_COMBAT_HOLD_MS);
             await wait(ANIMATION.POST_ACTION_IDLE_MS);
           }
 
@@ -1695,6 +1765,7 @@ export function useAnimationEngine(): void {
 
           if (visible) {
             await wait(ANIMATION.HIT_SHAKE_DURATION_MS);
+            holdView(ANIMATION.CAMERA_COMBAT_HOLD_MS);
             await wait(ANIMATION.POST_ACTION_IDLE_MS);
           }
 
@@ -1703,7 +1774,8 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for BUILDING_ATTACK (building fires projectile at unit) ──
         if (event.type === 'BUILDING_ATTACK') {
-          const dyingIds = await playBuildingAttackAnimation(event, visible, resolveDeaths);
+          const dyingIds = await playBuildingAttackAnimation(event, visible, resolveDeaths, wait);
+          ensureAlive();
 
           // Consume following UNIT_DEATH events that were already animated
           while (true) {
@@ -1719,6 +1791,7 @@ export function useAnimationEngine(): void {
           }
 
           if (visible) {
+            holdView(ANIMATION.CAMERA_COMBAT_HOLD_MS);
             await wait(ANIMATION.POST_ACTION_IDLE_MS);
           }
 
@@ -1727,7 +1800,8 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for UNIT_ATTACK_BUILDING (unit attacks a building, e.g. watchtower) ──
         if (event.type === 'UNIT_ATTACK_BUILDING') {
-          const dyingIds = await playUnitAttackBuildingAnimation(event, visible, resolveDeaths);
+          const dyingIds = await playUnitAttackBuildingAnimation(event, visible, resolveDeaths, wait);
+          ensureAlive();
 
           // Consume following UNIT_DEATH events that were already animated (attacker killed by counter)
           while (true) {
@@ -1743,6 +1817,7 @@ export function useAnimationEngine(): void {
           }
 
           if (visible) {
+            holdView(ANIMATION.CAMERA_COMBAT_HOLD_MS);
             await wait(ANIMATION.POST_ACTION_IDLE_MS);
           }
 
@@ -1956,6 +2031,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for STUN_APPLIED ──
         if (event.type === 'STUN_APPLIED') {
           if (visible) {
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -1972,6 +2048,7 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for TILE_DAMAGE ──
         if (event.type === 'TILE_DAMAGE') {
+          if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
           const isPlayerQorkDrain = event.damageSource === 'QORK_DRAIN'
             && event.amount > 0
             && useGameStore.getState().units[event.unitId]?.faction === Faction.PLAYER;
@@ -1997,6 +2074,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for UNIT_HEAL ──
         if (event.type === 'UNIT_HEAL') {
           if (visible) {
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2013,6 +2091,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for CORRUPTION_APPLIED ──
         if (event.type === 'CORRUPTION_APPLIED') {
           if (visible) {
+            holdView(ANIMATION.CORRUPTION_APPLIED_VFX_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2029,6 +2108,7 @@ export function useAnimationEngine(): void {
 
         if (event.type === 'CORRUPTION_FIZZLE') {
           if (visible) {
+            holdView(ANIMATION.CORRUPTION_FIZZLE_VFX_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2060,8 +2140,9 @@ export function useAnimationEngine(): void {
           }
 
           if (toVisible) {
-            useAnimationStore.getState().setCameraTarget(event.toPos);
-            await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+            await moveView(event.toPos);
+            await wait((followsCamera ? ANIMATION.CAMERA_MOVE_DURATION_MS : 0) + ANIMATION.PRE_ACTION_IDLE_MS);
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
             store.addTileVfx({
               id: crypto.randomUUID(),
               x: event.toPos.x,
@@ -2080,6 +2161,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for ENEMY_SPAWN ──
         if (event.type === 'ENEMY_SPAWN') {
           if (visible) {
+            holdView(ANIMATION.SPAWN_VFX_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2103,6 +2185,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for BUILDING_CAPTURE ──
         if (event.type === 'BUILDING_CAPTURE') {
           if (visible) {
+            holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2159,7 +2242,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for LEASH_DEFECT (demon defects during enemy turn) ──
         if (event.type === 'AMPLIFICATION_BROKEN') {
           if (visible) {
-            useAnimationStore.getState().setCameraTarget(event.unitPos);
+            await moveView(event.unitPos);
             await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
             useGameStore.getState().applyEvent(event);
             useCombatAnimationStore.getState().addLeashBurstPair({
@@ -2179,7 +2262,7 @@ export function useAnimationEngine(): void {
         if (event.type === 'LEASH_DEFECT') {
           if (visible) {
             const combatStore = useCombatAnimationStore.getState();
-            useAnimationStore.getState().setCameraTarget(event.demonPos);
+            await moveView(event.demonPos);
             await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
             // Swap to the enemy sprite on the same beat as the leash burst / flash.
             useGameStore.getState().applyEvent(event);
@@ -2217,6 +2300,7 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for TRAP_TRIGGERED (trap building consumed) ──
         if (event.type === 'TRAP_TRIGGERED') {
+          if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
           // applyEvent removes the building from the live display state so the
           // trap sprite disappears at the correct moment in the sequence.
           // Pause only after the entire Scout Trap sequence has resolved.
@@ -2273,6 +2357,9 @@ export function useAnimationEngine(): void {
               durationMs: ANIMATION.QORK_DEATH_BURST_MS,
             });
             if (corruptionFollows && nextEvent) {
+              holdView(nextEvent.type === 'CORRUPTION_APPLIED'
+                ? ANIMATION.CORRUPTION_APPLIED_VFX_MS
+                : ANIMATION.CORRUPTION_FIZZLE_VFX_MS);
               useCombatAnimationStore.getState().addTileVfx({
                 id: crypto.randomUUID(),
                 x: nextEvent.position.x,
@@ -2296,6 +2383,7 @@ export function useAnimationEngine(): void {
             if (next?.type !== 'TILE_DAMAGE' || next.damageSource !== 'QORK_EXPLOSION'
               || !burstVictimIds.has(next.unitId)) break;
             useAnimationStore.getState().shiftEvent();
+            if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
             useGameStore.getState().applyEvent(next, { silent: !visible });
             hitIds.add(next.unitId);
             if (visible) useCombatAnimationStore.getState().setUnitAnimation(next.unitId, { type: 'HIT' });
@@ -2334,11 +2422,14 @@ export function useAnimationEngine(): void {
         if (event.type === 'UNIT_DEATH') {
           const lava = useGameStore.getState().grid[event.position.y]?.[event.position.x]?.isLava;
           await resolveDeaths([event], visible && !lava);
+          ensureAlive();
+          if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
           if (visible && !resolvingScoutTrap) await wait(postActionDuration(event));
           continue;
         }
 
         // 3. Apply event to live game state
+        if (visible && event.type === 'TILE_CORRUPTED') holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
         useGameStore.getState().applyEvent(event, { silent: !visible });
 
         const nextEvent = useAnimationStore.getState().eventQueue[0];
@@ -2354,14 +2445,16 @@ export function useAnimationEngine(): void {
       // Skip if this engine instance has been torn down (Game unmounted while
       // animations were still in flight); writing stale resolved state from a
       // previous game would corrupt the freshly-started game.
-      if (alive) {
-        finishQueueResolution(useAnimationStore.getState().resolvedState, caveRewards);
-      }
+      await releaseView();
+      ensureAlive();
+      if (useAnimationStore.getState().processingRevision !== activeRevision
+        || useAnimationStore.getState().queueRevision !== activeRevision) return;
+      finishQueueResolution(useAnimationStore.getState().resolvedState, caveRewards);
       useAnimationStore.getState().setIsAnimating(false);
       useAnimationStore.getState().finishProcessing();
       // Safety net: clear any lingering ember display offset after animations settle.
       setTimeout(
-        () => useEmberDisplayStore.getState().clear(),
+        () => { if (alive) useEmberDisplayStore.getState().clear(); },
         ANIMATION.FLY_TO_HUD_DURATION_MS + ANIMATION.EMBER_HUD_OFFSET_GRACE_MS,
       );
       processing = false;
@@ -2375,13 +2468,19 @@ export function useAnimationEngine(): void {
       processing = true;
       useAnimationStore.getState().beginProcessingCurrentQueue();
       useAnimationStore.getState().setIsAnimating(true);
-      void processQueue();
+      void processQueue().catch((error: unknown) => {
+        if (error !== cancelled) throw error;
+      });
     });
 
     return () => {
       alive = false;
       unsubscribe();
-      useAnimationStore.getState().setResonanceOverview(false);
+      const store = useAnimationStore.getState();
+      if (store.processingRevision === activeRevision && store.queueRevision === activeRevision) {
+        store.setIsAnimating(false);
+        store.finishProcessing();
+      }
     };
   }, []);
 }

@@ -53,6 +53,8 @@ import { createResonanceLightningPaths, getResonanceOverviewZoom } from '../reso
 import { createSoulWispPaths } from '../soulWispVfx';
 import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
 import { attachCameraContainer, setCameraTarget } from '../cameraRig';
+import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
+import type { CameraRecenterKey } from '../cameraBounds';
 import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
 import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, isLeashAnchored } from '../spellSystem';
 import { explainBlockedMagePortalEntry } from '../portalSystem';
@@ -297,6 +299,21 @@ export default function GridRenderer() {
   const offsetRef = useRef(offset);
   offsetRef.current = offset;
 
+  // Every camera offset change goes through here so the map stays inside the viewport bounds.
+  const moveCamera = useCallback((next: { x: number; y: number }, zoomForClamp: number) => {
+    const viewportEl = viewportRef.current;
+    const containerEl = containerRef.current;
+    setOffset(viewportEl && containerEl
+      ? clampCameraOffset(next, {
+          zoom: zoomForClamp,
+          viewportW: viewportEl.clientWidth,
+          viewportH: viewportEl.clientHeight,
+          mapW: containerEl.offsetWidth,
+          mapH: containerEl.offsetHeight,
+        }, RENDER.CAMERA_OVERSCROLL)
+      : next);
+  }, []);
+
   useLayoutEffect(() => {
     attachCameraContainer(containerRef.current);
     return () => attachCameraContainer(null);
@@ -317,9 +334,9 @@ export default function GridRenderer() {
     const oldZoom = useZoomStore.getState().zoom;
     const ratio = clampedZoom / oldZoom;
     const { x: ox, y: oy } = offsetRef.current;
-    setOffset({ x: focalX - (focalX - ox) * ratio, y: focalY - (focalY - oy) * ratio });
+    moveCamera({ x: focalX - (focalX - ox) * ratio, y: focalY - (focalY - oy) * ratio }, clampedZoom);
     useZoomStore.getState().setZoom(clampedZoom);
-  }, [setOffset]);
+  }, [moveCamera]);
 
   // ── Mouse wheel zoom (zooms around cursor position) ──
   useEffect(() => {
@@ -344,34 +361,41 @@ export default function GridRenderer() {
 
   // Saves the camera position just before animations begin so it can be restored afterwards
   const preAnimationOffsetRef = useRef<{ x: number; y: number } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isAnimating) {
       // Animation starting — capture the current camera position
       preAnimationOffsetRef.current = offsetRef.current;
     } else {
       // Animation ended — restore the camera to where it was before
       if (preAnimationOffsetRef.current) {
-        setOffset(preAnimationOffsetRef.current);
+        // The overview ends in the same commit, so clamp against the manual zoom.
+        moveCamera(preAnimationOffsetRef.current, useZoomStore.getState().zoom);
         preAnimationOffsetRef.current = null;
       }
     }
-  }, [isAnimating]);
+  }, [isAnimating, moveCamera]);
 
   // When camera target changes, update offset to center viewport on target.
   // Manual zoom keeps its focal point; only the temporary overview re-centres.
-  useEffect(() => {
+  // Runs after the restore effect so a queue end is not overridden by the last target.
+  const lastCameraTargetRef = useRef<CameraRecenterKey | null>(null);
+  useLayoutEffect(() => {
     const viewportEl = viewportRef.current;
     if (!viewportEl) return;
+    const nextKey = { target: cameraTarget, tileSize };
+    const previousKey = lastCameraTargetRef.current;
+    lastCameraTargetRef.current = nextKey;
+    if (!shouldRecenterCamera(previousKey, nextKey, useAnimationStore.getState().isAnimating)) return;
     const viewportW = viewportEl.clientWidth;
     const viewportH = viewportEl.clientHeight;
     const currentZoom = overviewZoom ?? useZoomStore.getState().zoom;
-    setOffset({
+    moveCamera({
       x: viewportW / 2 - (overviewZoom !== null
         ? MAP.GRID_WIDTH * tileSize / 2
         : cameraTarget.x * tileSize + tileSize / 2) * currentZoom,
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
-    });
-  }, [cameraTarget, tileSize, overviewZoom]);
+    }, currentZoom);
+  }, [cameraTarget, tileSize, overviewZoom, moveCamera]);
 
   // ── Pan / Drag handlers ──
   // On desktop: drag is activated only while RMB is held.
@@ -474,7 +498,7 @@ export default function GridRenderer() {
           const newOy = my - (ps.prevMidY - oy) * ratio;
 
           useZoomStore.getState().setZoom(newZoom);
-          setOffset({ x: newOx, y: newOy });
+          moveCamera({ x: newOx, y: newOy }, newZoom);
         }
 
         ps.prevDist = dist;
@@ -499,7 +523,7 @@ export default function GridRenderer() {
       }
     }
     if (ds.isDragging) {
-      setOffset({ x: ds.scrollLeft + dx, y: ds.scrollTop + dy });
+      moveCamera({ x: ds.scrollLeft + dx, y: ds.scrollTop + dy }, useZoomStore.getState().zoom);
 
       // Sample velocity for touch inertia using exponential moving average
       // so the lift-off velocity reflects the recent motion, not just the
@@ -520,7 +544,7 @@ export default function GridRenderer() {
         ds.lastMoveY = e.clientY;
       }
     }
-  }, []);
+  }, [moveCamera]);
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
     // ── Pinch cleanup ──
@@ -558,7 +582,7 @@ export default function GridRenderer() {
         const dy = vy * dt;
 
         const current = offsetRef.current;
-        setOffset({ x: current.x + dx, y: current.y + dy });
+        moveCamera({ x: current.x + dx, y: current.y + dy }, useZoomStore.getState().zoom);
 
         // Time-based decay: consistent deceleration regardless of frame rate
         const decayFactor = Math.pow(INPUT.SWIPE_FRICTION, dt / 16.67);
@@ -578,7 +602,7 @@ export default function GridRenderer() {
       // Non-touch drag (RMB) or touch tap without drag ends instant camera updates.
       instantCameraRef.current = false;
     }
-  }, []);
+  }, [moveCamera]);
 
   // ── Reachable / Attackable sets ──
   const selectedUnit = selectedUnitId ? units[selectedUnitId] : undefined;
@@ -1477,7 +1501,7 @@ function TileCellInner({
       ))}
 
       {/* lava-preview overlay */}
-      {!terrainShader && overlay && <div className="tile-overlay" style={{ backgroundColor: overlay }} />}
+      {!terrainShader && overlay && <div className="tile-overlay tile-lava-preview" style={{ backgroundColor: overlay }} />}
       {isGraveCurseActive && <div className="tile-overlay grave-curse-glow" />}
 
       {/* terrain resource overlay (forest / mountain on top of grass) */}
@@ -1514,7 +1538,7 @@ function TileCellInner({
       {!terrainShader && tile.status === TileStatus.CORRUPTED && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--corrupted" />}
       {!terrainShader && tile.status === TileStatus.BURNING && tile.isRevealed && !tileStatusSpritePath && <div className="tile-overlay tile--burning" />}
 
-      {tile.isRevealed && <GraveZoneOverlay zone={graveZone} tile={tile} />}
+      {!terrainShader && tile.isRevealed && !tile.isLava && <GraveZoneOverlay zone={graveZone} tile={tile} />}
 
       {/* highlight overlay */}
       {highlightOverlay && (
@@ -1675,19 +1699,30 @@ function GraveZoneOverlay({ zone, tile }: { zone: GraveZoneCell | null; tile: Ti
   const [leaving, setLeaving] = useState<GraveZoneCell | null>(null);
   const previous = useRef(zone);
   const key = zone ? `${zone.zone}:${zone.sourceX}:${zone.sourceY}:${zone.order}` : null;
+  const [initialZoneKey, setInitialZoneKey] = useState(key);
+  if (initialZoneKey !== null && initialZoneKey !== key) setInitialZoneKey(null);
+  const mounted = useRef(false);
+  const enterFinished = useRef(false);
   const zoneType = zone?.zone;
   const sourceX = zone?.sourceX;
   const sourceY = zone?.sourceY;
   const order = zone?.order;
 
   useEffect(() => {
+    const isInitialMount = !mounted.current;
+    mounted.current = true;
     const old = previous.current;
     previous.current = zoneType !== undefined && sourceX !== undefined && sourceY !== undefined && order !== undefined
       ? { zone: zoneType, sourceX, sourceY, order }
       : null;
     const oldKey = old ? `${old.zone}:${old.sourceX}:${old.sourceY}:${old.order}` : null;
-    if (oldKey === key) return;
-    const frame = requestAnimationFrame(() => setLeaving(old));
+    if (oldKey === key) {
+      if (isInitialMount && key !== null) enterFinished.current = true;
+      return;
+    }
+    const previousEntryFinished = enterFinished.current;
+    enterFinished.current = false;
+    const frame = requestAnimationFrame(() => setLeaving(previousEntryFinished ? old : null));
     const timer = setTimeout(() => setLeaving(null), ANIMATION.GRAVE_ZONE_LEAVE_MS);
     return () => {
       cancelAnimationFrame(frame);
@@ -1708,7 +1743,16 @@ function GraveZoneOverlay({ zone, tile }: { zone: GraveZoneCell | null; tile: Ti
   return (
     <>
       {leaving && <div className={`tile-overlay tile-zone tile-zone--${leaving.zone.toLowerCase().replace(/_/g, '-')} tile-zone--leaving`} style={style} />}
-      {zone && <div key={key} className={`tile-overlay tile-zone tile-zone--${zone.zone.toLowerCase().replace(/_/g, '-')}`} style={style} />}
+      {zone && (
+        <div
+          key={key}
+          className={`tile-overlay tile-zone tile-zone--${zone.zone.toLowerCase().replace(/_/g, '-')}${key === initialZoneKey ? ' tile-zone--initial' : ''}`}
+          onAnimationEnd={(event) => {
+            if (event.animationName === 'graveZoneEnter') enterFinished.current = true;
+          }}
+          style={style}
+        />
+      )}
     </>
   );
 }
@@ -2001,7 +2045,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
           />
         </div>
       )}
-      {(unit.stats.currentHp < unit.stats.maxHp || hasDebuff || hasStoneSkin || isLavaDraining) && (
+      {(showArcaneShieldBar || unit.stats.currentHp < unit.stats.maxHp || hasDebuff || hasStoneSkin || isLavaDraining) && (
         <>
           {hasStoneSkin && (
             <div

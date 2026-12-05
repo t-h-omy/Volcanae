@@ -26,6 +26,8 @@ export interface PackedTerrainUniforms {
   heat: number;
   prevEdge: [number, number];
   fogLift: [number, number, number, number];
+  saddle: number;
+  zone: [number, number, number, number];
 }
 
 export function packTerrainUniforms(look: TerrainLook): PackedTerrainUniforms {
@@ -69,5 +71,12 @@ export function packTerrainUniforms(look: TerrainLook): PackedTerrainUniforms {
     heat: look.terrain.lava.previewHeat,
     prevEdge: [look.terrain.lava.previewBlend, look.terrain.lava.previewNoise],
     fogLift: [look.terrain.fog.liftBillow, look.terrain.fog.liftDrift, look.terrain.fog.liftThin, look.terrain.fog.liftBillowSpeed],
+    saddle: look.terrain.connect.diagonal,
+    zone: [
+      look.terrain.graveZones.emberRot,
+      look.terrain.graveZones.blessing,
+      look.terrain.graveZones.blend,
+      look.terrain.graveZones.noise,
+    ],
   };
 }

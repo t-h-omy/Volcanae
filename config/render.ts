@@ -69,6 +69,8 @@ export const RENDER = {
   },
   /** Camera smooth animation duration in ms */
   CAMERA_ANIMATION_MS: 400,
+  /** Allowed camera travel beyond each map edge in px. Top and bottom keep edge rows reachable below the HUD bars. */
+  CAMERA_OVERSCROLL: { LEFT_PX: 0, RIGHT_PX: 0, TOP_PX: 96, BOTTOM_PX: 96 },
   /** Zoom limits and defaults */
   ZOOM_MIN: 0.5,
   ZOOM_MAX: 1.25,

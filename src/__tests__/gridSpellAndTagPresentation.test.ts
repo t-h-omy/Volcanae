@@ -171,6 +171,41 @@ describe('GridRenderer spell targeting overlays', () => {
 });
 
 describe('GridRenderer unit tag presentation', () => {
+  it('shows a partial Arcane Shield above a full HP bar without HP text', () => {
+    useGameStore.setState((draft) => {
+      draft.units[selectedId].tags = [];
+      draft.units[selectedId].arcaneShieldHp = MAGE.ARCANE_SHIELD_MAX_HP / 2;
+    });
+    const markup = tileMarkup();
+    expect(markup).toContain('class="arcane-shield-hp-bar-wrapper"');
+    expect(markup).toContain('class="arcane-shield-hp-bar-fill" style="width:50%"');
+    expect(markup).toContain('class="hp-bar-wrapper"');
+    expect(markup).toContain('class="hp-bar-fill" style="width:100%"');
+    expect(markup).not.toContain('class="unit-hp-text"');
+    expect(markup).not.toContain('class="stone-skin-hp-bar-wrapper"');
+
+    useGameStore.setState((draft) => {
+      draft.units[selectedId].arcaneShieldHp = MAGE.ARCANE_SHIELD_MAX_HP;
+    });
+    expect(tileMarkup()).not.toContain('hp-bar-wrapper');
+  });
+
+  it('keeps Stone Skin and full HP bars visible without Arcane Shield or HP text', () => {
+    useGameStore.setState((draft) => {
+      const unit = draft.units[selectedId];
+      unit.tags = [UnitTag.STONE_SKIN];
+      unit.stoneSkinHp = MAGE.STONE_SKIN_HP;
+      unit.arcaneShieldHp = 0;
+    });
+    const markup = tileMarkup();
+    expect(markup).toContain('class="stone-skin-hp-bar-wrapper"');
+    expect(markup).toContain('class="stone-skin-hp-bar-fill" style="width:100%"');
+    expect(markup).toContain('class="hp-bar-wrapper"');
+    expect(markup).toContain('class="hp-bar-fill" style="width:100%"');
+    expect(markup).not.toContain('class="arcane-shield-hp-bar-wrapper"');
+    expect(markup).not.toContain('class="unit-hp-text"');
+  });
+
   it.each([Faction.PLAYER, Faction.ENEMY])(
     'renders Taunt and Infested once each in the tag list without forcing full-health HP bars (%s)',
     (faction) => {

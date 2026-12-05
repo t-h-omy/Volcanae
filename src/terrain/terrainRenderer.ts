@@ -1,5 +1,5 @@
 import { MAP } from '../../config/map';
-import type { TerrainLook } from '../../config/terrain';
+import { TERRAIN_RENDER, type TerrainLook } from '../../config/terrain';
 import {
   TERRAIN_FRAGMENT_SHADER,
   TERRAIN_FOG_FRAGMENT_SHADER,
@@ -25,6 +25,7 @@ export interface TerrainRenderFrame {
 
 export interface TerrainRenderer {
   setMap(data: Uint8Array): void;
+  setZoneMap(data: Uint8Array): void;
   render(frame: TerrainRenderFrame): void;
   dispose(): void;
 }
@@ -81,10 +82,12 @@ export function createTerrainRenderer(
   const vao = gl.createVertexArray();
   const buffer = gl.createBuffer();
   const texture = gl.createTexture();
-  if (!vao || !buffer || !texture) {
+  const zoneTexture = gl.createTexture();
+  if (!vao || !buffer || !texture || !zoneTexture) {
     if (vao) gl.deleteVertexArray(vao);
     if (buffer) gl.deleteBuffer(buffer);
     if (texture) gl.deleteTexture(texture);
+    if (zoneTexture) gl.deleteTexture(zoneTexture);
     gl.deleteProgram(program);
     return null;
   }
@@ -115,6 +118,25 @@ export function createTerrainRenderer(
     new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4),
   );
 
+  gl.activeTexture(gl.TEXTURE0 + TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
+  gl.bindTexture(gl.TEXTURE_2D, zoneTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA8,
+    MAP.GRID_WIDTH,
+    MAP.GRID_HEIGHT,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4),
+  );
+
   const locations = new Map<TerrainUniformName, WebGLUniformLocation | null>();
   for (const name of TERRAIN_UNIFORM_NAMES) {
     const queryName = name === 'uTP' || name === 'uSE' ? `${name}[0]` : name;
@@ -122,6 +144,7 @@ export function createTerrainRenderer(
   }
   gl.useProgram(program);
   gl.uniform1i(locations.get('uMap') ?? null, 0);
+  gl.uniform1i(locations.get('uZoneMap') ?? null, TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
 
   let disposed = false;
 
@@ -132,6 +155,13 @@ export function createTerrainRenderer(
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAP.GRID_WIDTH, MAP.GRID_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, data);
     },
+    setZoneMap(data) {
+      gl.activeTexture(gl.TEXTURE0 + TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, zoneTexture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAP.GRID_WIDTH, MAP.GRID_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.activeTexture(gl.TEXTURE0);
+    },
     render(frame) {
       if (disposed || frame.widthPx <= 0 || frame.heightPx <= 0) return;
       const packed = packTerrainUniforms(frame.look);
@@ -140,6 +170,9 @@ export function createTerrainRenderer(
       gl.bindVertexArray(vao);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.activeTexture(gl.TEXTURE0 + TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, zoneTexture);
+      gl.activeTexture(gl.TEXTURE0);
 
       gl.uniform2f(locations.get('uRes') ?? null, frame.widthPx, frame.heightPx);
       gl.uniform2f(locations.get('uOff') ?? null, frame.offsetCss.x, frame.offsetCss.y);
@@ -159,6 +192,8 @@ export function createTerrainRenderer(
       gl.uniform1f(locations.get('uFogSplit') ?? null, frame.fogSplit ? 1 : 0);
       gl.uniform2f(locations.get('uLavaFlow') ?? null, frame.lavaFlow[0], frame.lavaFlow[1]);
       gl.uniform4f(locations.get('uFogLift') ?? null, packed.fogLift[0], packed.fogLift[1], packed.fogLift[2], packed.fogLift[3]);
+      gl.uniform1f(locations.get('uSaddle') ?? null, packed.saddle);
+      gl.uniform4f(locations.get('uZone') ?? null, packed.zone[0], packed.zone[1], packed.zone[2], packed.zone[3]);
       gl.uniform1f(locations.get('uGridA') ?? null, frame.gridAlpha);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -168,6 +203,7 @@ export function createTerrainRenderer(
       if (disposed) return;
       disposed = true;
       gl.deleteTexture(texture);
+      gl.deleteTexture(zoneTexture);
       gl.deleteBuffer(buffer);
       gl.deleteVertexArray(vao);
       gl.deleteProgram(program);

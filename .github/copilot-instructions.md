@@ -19,7 +19,7 @@
 10. **Presentation:**
     - Juice items are acceptance criteria, not optional polish.
     - Reuse before build: use an existing effect or system, or replace it for every case where it occurs.
-    - Autocam pans to every visible queued event through `eventPosition` and `isEventVisible`; recurring passive effects on many units use one grouped event.
+    - Autocam pans to every visible queued event through `eventPosition` and `isEventVisible`. Player-started attacks do not pan (`followCamera: false`). New result effects register a view hold before the camera leaves. Recurring passive effects on many units use one grouped event.
     - Readability: unit statuses use `TAG_INFO[tag].icon`, one background effect at a time through `UNIT_BACKGROUND_EFFECT_PRIORITY`, and one sprite treatment at a time. Cycles last at least 2 seconds and change only opacity and color, with background opacity at most 0.4 and no `filter` on the unit container.
     - JS timings live in `config/animation.ts`, CSS-only timings and sizes use component custom properties, colors use tokens, input stays enabled, VFX appear only on revealed tiles, and reduced motion is honored.
 11. **Terrain and display rules:**

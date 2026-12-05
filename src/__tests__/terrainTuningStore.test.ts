@@ -99,4 +99,21 @@ describe('terrain tuning store', () => {
       objects: getTerrainLook().objects,
     });
   });
+
+  it('loads an older stored override with defaults for newly introduced terrain groups', async () => {
+    storage.setItem('volcanae_terrain_tuning', JSON.stringify({
+      source: 'volcanae-terrain-tuning',
+      version: 1,
+      terrain: { plains: { noise: 0.1 } },
+      status: {},
+      objects: {},
+    }));
+    vi.resetModules();
+    const { useTerrainTuningStore: loadedStore } = await import('../terrain/terrainTuningStore');
+    const loaded = loadedStore.getState().overrides;
+
+    expect(loaded?.terrain.plains.noise).toBe(0.1);
+    expect(loaded?.terrain.connect).toEqual(TERRAIN_LOOK.terrain.connect);
+    expect(loaded?.terrain.graveZones).toEqual(TERRAIN_LOOK.terrain.graveZones);
+  });
 });

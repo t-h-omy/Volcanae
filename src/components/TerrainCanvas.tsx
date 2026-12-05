@@ -7,6 +7,8 @@ import { useGraphicsOptionsStore, isReducedMotion } from '../graphicsOptionsStor
 import { GridLineMode, GraphicsQuality } from '../types';
 import { encodeTerrainMap } from '../terrain/terrainMapEncoding';
 import { activatePendingLifts, fogValueAt, isFogFree, planFogLift, snapshotRevealed } from '../terrain/fogLift';
+import { getGraveZoneMap } from '../graveZoneSystem';
+import { advanceGraveZoneFade, createGraveZoneFadeState } from '../terrain/graveZoneFade';
 import { useTerrainRenderStore } from '../terrain/terrainRenderStore';
 import { getTerrainLook } from '../terrain/terrainLook';
 import { useTerrainTuningStore } from '../terrain/terrainTuningStore';
@@ -33,6 +35,11 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
   const fogRendererRef = useRef<TerrainRenderer | null>(null);
   const lavaFlowRef = useRef(useTerrainTransitionStore.getState().lavaFlow);
   const mapRef = useRef<Uint8Array<ArrayBufferLike>>(new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4));
+  const zoneMapDataRef = useRef<Uint8Array<ArrayBufferLike>>(new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4));
+  const zoneFadeStateRef = useRef(createGraveZoneFadeState());
+  const zoneMapRef = useRef(getGraveZoneMap(useGameStore.getState().buildings));
+  const zoneFadeActiveRef = useRef(false);
+  const gridRef = useRef(useGameStore.getState().grid);
   const mapVersionRef = useRef(0);
   const forceDrawRef = useRef(true);
   const prevRevealedRef = useRef<Uint8Array | null>(null);
@@ -42,17 +49,37 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
   const quality = useGraphicsOptionsStore((state) => state.quality);
   const gridLines = useGraphicsOptionsStore((state) => state.gridLines);
   const grid = useGameStore((state) => state.grid);
+  const buildings = useGameStore((state) => state.buildings);
   const lavaFrontRow = useGameStore((state) => state.lavaFrontRow);
   const difficulty = useGameStore((state) => state.difficulty);
   const lavaFlow = useTerrainTransitionStore((state) => state.lavaFlow);
   const revision = useTerrainTuningStore((state) => state.revision);
   const look = getTerrainLook();
+  gridRef.current = grid;
   const optionsRef = useRef<RenderOptions>({
     quality,
     gridLines,
     look,
     revision,
   });
+
+  useEffect(() => {
+    zoneMapRef.current = getGraveZoneMap(buildings);
+    const zoneFrame = advanceGraveZoneFade(
+      zoneFadeStateRef.current,
+      zoneMapRef.current,
+      grid,
+      performance.now(),
+      isReducedMotion(),
+    );
+    zoneFadeStateRef.current = zoneFrame.state;
+    zoneMapDataRef.current = zoneFrame.data;
+    zoneFadeActiveRef.current = zoneFrame.fading;
+    mapVersionRef.current++;
+    rendererRef.current?.setZoneMap(zoneMapDataRef.current);
+    fogRendererRef.current?.setZoneMap(zoneMapDataRef.current);
+    forceDrawRef.current = true;
+  }, [buildings, grid]);
 
   useEffect(() => {
     lavaFlowRef.current = lavaFlow;
@@ -160,6 +187,8 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
     fogRendererRef.current = initialFogRenderer;
     initialRenderer.setMap(mapRef.current);
     initialFogRenderer.setMap(mapRef.current);
+    initialRenderer.setZoneMap(zoneMapDataRef.current);
+    initialFogRenderer.setZoneMap(zoneMapDataRef.current);
 
     let lastDrawAt = 0;
     let lastSignature = '';
@@ -190,6 +219,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
       if (isFogCanvas) fogRendererRef.current = restoredRenderer;
       else rendererRef.current = restoredRenderer;
       restoredRenderer.setMap(mapRef.current);
+      restoredRenderer.setZoneMap(zoneMapDataRef.current);
       lostCanvases.delete(restoredCanvas);
       if (lostCanvases.size === 0) {
         restoreTimer = null;
@@ -234,6 +264,22 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
             mapVersionRef.current++;
             rendererRef.current.setMap(mapRef.current);
             fogRendererRef.current.setMap(mapRef.current);
+            forceDrawRef.current = true;
+          }
+          if (zoneFadeActiveRef.current) {
+            const zoneFrame = advanceGraveZoneFade(
+              zoneFadeStateRef.current,
+              zoneMapRef.current,
+              gridRef.current,
+              now,
+              reducedMotion,
+            );
+            zoneFadeStateRef.current = zoneFrame.state;
+            zoneMapDataRef.current = zoneFrame.data;
+            zoneFadeActiveRef.current = zoneFrame.fading;
+            mapVersionRef.current++;
+            rendererRef.current.setZoneMap(zoneMapDataRef.current);
+            fogRendererRef.current.setZoneMap(zoneMapDataRef.current);
             forceDrawRef.current = true;
           }
           const viewportRect = viewport.getBoundingClientRect();

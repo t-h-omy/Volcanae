@@ -5228,7 +5228,7 @@ function TechTreeOverlay({
 // MAIN HUD COMPONENT
 // ============================================================================
 
-export default function HUD({ showTurnPopup }: { showTurnPopup?: boolean }) {
+export default function HUD({ popupTurn }: { popupTurn?: number | null }) {
   const phase = useGameStore((s) => s.phase);
   const turn = useGameStore((s) => s.turn);
   const arcaneCrystals = useGameStore((s) => s.arcaneCrystals);
@@ -5336,7 +5336,7 @@ export default function HUD({ showTurnPopup }: { showTurnPopup?: boolean }) {
   }, [arcaneCrystals]);
 
   const isPlayerTurn = phase === GamePhase.PLAYER_TURN;
-  const emberRose = shouldShowTurnPopupEmberRose(turn);
+  const emberRose = popupTurn != null && shouldShowTurnPopupEmberRose(popupTurn);
   // Badge shows when crystals have been gained since the player last closed the tech tree
   // AND there is at least one affordable unlocked tech available.
   // crystalsAtLastTechTreeClose of -1 means the tech tree has never been closed this
@@ -5372,7 +5372,7 @@ export default function HUD({ showTurnPopup }: { showTurnPopup?: boolean }) {
       )}
       {phase === GamePhase.GAME_OVER && <GameOverOverlay />}
       {phase === GamePhase.VICTORY && <VictoryOverlay />}
-      {showTurnPopup && <TurnAnnouncementPopup turn={turn} emberRose={emberRose} />}
+      {popupTurn != null && <TurnAnnouncementPopup key={popupTurn} turn={popupTurn} emberRose={emberRose} />}
     </div>
   );
 }
