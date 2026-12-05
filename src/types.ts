@@ -568,6 +568,8 @@ export interface Unit {
   distractionDefPenalty: number;
   /** Turn number during which this unit last moved. 0 = never moved (or pre-dates this field). */
   lastMovedTurn: number;
+  /** Turn number of the unit's most recent real attack. */
+  lastAttackTurn?: number;
   /**
    * The direction of the unit's last move action as a normalised (dx, dy) vector.
    * `null` / `undefined` means the unit has not moved this turn (or was placed without a move).

@@ -92,6 +92,20 @@ export function hasUnitActed(
   );
 }
 
+export function hasPerformedAttackThisTurn(unit: Unit, turn: number): boolean {
+  return unit.hasAttackedThisTurn && unit.lastAttackTurn === turn;
+}
+
+export function hasOpenPostAttackMove(
+  unit: Unit,
+  state: GameState | Draft<GameState>,
+): boolean {
+  return unit.faction === Faction.PLAYER
+    && unit.tags.includes(UnitTag.HIT_AND_RUN)
+    && hasPerformedAttackThisTurn(unit, state.turn)
+    && canUnitMove(unit, state);
+}
+
 export function getRemainingActions(
   state: GameState | Draft<GameState>,
   unit: Unit,
@@ -111,14 +125,9 @@ export function isUnitDisplayExhausted(unit: Unit, state: GameState): boolean {
   if (isRecruitedThisTurn && !unit.tags.includes(UnitTag.READY)) return true;
   if (canUnitConsumeGravestone(unit, state)) return false;
 
-  // HIT_AND_RUN: after attacking, the unit still has its post-attack move.
-  // Only show it as active if that move is allowed and has a legal destination.
-  if (
-    unit.faction === Faction.PLAYER &&
-    unit.tags.includes(UnitTag.HIT_AND_RUN) &&
-    unit.hasAttackedThisTurn &&
-    getMovableTiles(unit, state).size > 0
-  ) {
+  // HIT_AND_RUN remains active while its post-attack move is available, even
+  // when no destination is currently open because another unit may move away.
+  if (hasOpenPostAttackMove(unit, state)) {
     return false;
   }
 

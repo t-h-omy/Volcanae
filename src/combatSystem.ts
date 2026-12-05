@@ -24,7 +24,7 @@ import { cleanupRoostedUnits } from './buildingRemoval';
 import { getBridgeAt } from './bridgeSystem';
 import { resolveSlide } from './movementSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
-import { anyAttackableEnemyTargetInRange, applySpawnActionFlags, getAttackTargets } from './unitActions';
+import { anyAttackableEnemyTargetInRange, applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn } from './unitActions';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
@@ -402,8 +402,12 @@ export function buildingToCombatant(building: Building): Combatant | null {
  * Returns the penalised defense if the unit has the RELOAD tag and has already
  * attacked this turn; otherwise returns the value unchanged.
  */
-function applyReloadPenalty(unit: Unit, effectiveDefense: number): number {
-  if (unit.tags.includes(UnitTag.RELOAD) && unit.hasAttackedThisTurn) {
+export function isReloadPenaltyActive(unit: Unit, turn: number): boolean {
+  return unit.tags.includes(UnitTag.RELOAD) && hasPerformedAttackThisTurn(unit, turn);
+}
+
+function applyReloadPenalty(unit: Unit, effectiveDefense: number, turn: number): number {
+  if (isReloadPenaltyActive(unit, turn)) {
     return Math.floor(effectiveDefense * (1 - ABILITIES.RELOAD_DEF_PENALTY_PCT / 100));
   }
   return effectiveDefense;
@@ -613,6 +617,17 @@ export function isTagConditionActive(
       return unit.bloodlustAttackAvailable;
     case UnitTag.RESONANCE:
       return unit.type === UnitType.CRYSTAL_KHYRON && !!unit.resonanceActive;
+    case UnitTag.PREP:
+      return unit.faction === Faction.PLAYER
+        && unit.hasMovedThisTurn
+        && unit.lastMovedTurn === state.turn
+        && !unit.hasAttackedThisTurn;
+    case UnitTag.BATTERY:
+      return getBatteryAttackBonus(state, unit) > 0;
+    case UnitTag.PHALANX:
+      return getPhalanxAttackBonus(state, unit) > 0;
+    case UnitTag.HIT_AND_RUN:
+      return hasOpenPostAttackMove(unit, state);
     default:
       return false;
   }
@@ -697,7 +712,7 @@ export function calculateCrystalLightningDamage(
   const defenderCombatant = unitToCombatant(defender);
   defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
   defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
-  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense);
+  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense, state.turn);
 
   const damage = calculateCombatFromStats(attacker, defenderCombatant).defenderHpLost;
   if (defender.tags.includes(UnitTag.FLYING)) {
@@ -1050,6 +1065,7 @@ function resolveAttackInner(
   if (!attacker || !defender) {
     return undefined;
   }
+  attacker.lastAttackTurn = state.turn;
 
   // Capture factions before mutations
   const attackerFaction = attacker.faction;
@@ -1133,7 +1149,7 @@ function resolveAttackInner(
   }
 
   // RELOAD: a unit that has already fired this turn defends at reduced DEF until its next turn.
-  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense);
+  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense, state.turn);
 
   const combatResult = calculateCombatFromStats(attackerCombatant, defenderCombatant);
 
@@ -1932,7 +1948,7 @@ export function resolveBuildingAttack(
   defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
 
   // RELOAD: a unit that has already fired this turn defends at reduced DEF until its next turn.
-  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense);
+  defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense, state.turn);
 
   const combatResult = calculateCombatFromStats(buildingCombatant, defenderCombatant);
   const defenderDamage = combatResult.defenderHpLost;
@@ -2131,6 +2147,7 @@ function resolveAttackOnBuildingInner(
   const building = state.buildings[buildingId];
 
   if (!attacker || !building) return undefined;
+  attacker.lastAttackTurn = state.turn;
 
   // Capture factions before any mutations
   const attackerFaction = attacker.faction;

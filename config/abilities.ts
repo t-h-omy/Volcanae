@@ -222,17 +222,6 @@ export const ABILITIES = {
   EMBER_PORTAL_DISTANCE_PENALTY: 15,
 } as const;
 
-/**
- * Tags whose negative stat modifiers are intentional upgrade tradeoffs rather
- * than genuine debuffs.  Units carrying these tags must NOT show the debuff
- * visualisation (purple border / HP bar) even though TAG_STAT_EFFECTS contains
- * a negative value for them.
- */
-export const UPGRADE_TRADEOFF_TAGS: ReadonlySet<UnitTag> = new Set([
-  UnitTag.HIT_AND_RUN,  // −DEF is the trade-off for double-move; it's a cavalry upgrade
-  UnitTag.DISTRACTION,  // −ATK is the trade-off for the DEF-reduction effect; it's an archer upgrade
-]);
-
 /** Tags whose pill should glow when their live condition is currently met. */
 export const CONDITIONAL_ACTIVE_TAGS: ReadonlySet<UnitTag> = new Set([
   UnitTag.ASSASSIN,
@@ -241,6 +230,18 @@ export const CONDITIONAL_ACTIVE_TAGS: ReadonlySet<UnitTag> = new Set([
   UnitTag.RAGE,
   UnitTag.LANCE_CHARGE,
   UnitTag.RESONANCE,
+  UnitTag.PREP,
+  UnitTag.BATTERY,
+  UnitTag.PHALANX,
+  UnitTag.HIT_AND_RUN,
+]);
+
+/** Tags that indicate a current debuff for as long as they remain present. */
+export const DEBUFF_WHILE_PRESENT_TAGS: ReadonlySet<UnitTag> = new Set([
+  UnitTag.HOMELESS,
+  UnitTag.UNTRAINED,
+  UnitTag.INFESTED,
+  UnitTag.BRANDMARKED,
 ]);
 
 /**
