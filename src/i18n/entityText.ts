@@ -8,6 +8,10 @@ export function buildingNameRef(type: BuildingType): TextRef {
   return { key: `building.${type}.name` as TextKey };
 }
 
+export function unitNameRef(type: UnitType): TextRef {
+  return { key: `unit.${type}.name` as TextKey };
+}
+
 export function techNameRef(id: TechId): TextRef {
   return { key: `tech.${id}.name` as TextKey };
 }

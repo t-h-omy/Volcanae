@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.135.8 - Mage upkeep
+
+Crystal Mages, Necromancers and Ember Cultists now cost iron and wood each turn. The HUD, resource breakdown and recruit/unit info show their upkeep, while Crystal Khyron remains free.
+
 ### v0.135.7 - Tech and specialist ability pills
 
 Unit panels and recruit previews now list abilities granted by research and active specialists. Hold Ground, To the Front, and Field Chirurgeon light up when their conditions are met.

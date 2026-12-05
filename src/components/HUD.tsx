@@ -40,6 +40,7 @@ import {
   computeResourceIncome,
   computeSpecialistUpkeep,
   computeBuildingUpkeep,
+  computeUnitUpkeep,
   computeRecruitmentBuildingUsage,
   computeResourceIncomeBreakdown,
   computeCrystalIncomePerTurn,
@@ -1187,8 +1188,8 @@ function TopBar({
   // Resource income per turn (gross) and specialist upkeep; net shown in HUD
   const ironPerTurn = useGameStore((s) => computeResourceIncome(s).ironPerTurn);
   const woodPerTurn = useGameStore((s) => computeResourceIncome(s).woodPerTurn);
-  const ironUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).ironUpkeep + computeBuildingUpkeep(s).ironUpkeep);
-  const woodUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).woodUpkeep + computeBuildingUpkeep(s).woodUpkeep);
+  const ironUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).ironUpkeep + computeBuildingUpkeep(s).ironUpkeep + computeUnitUpkeep(s).ironUpkeep);
+  const woodUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).woodUpkeep + computeBuildingUpkeep(s).woodUpkeep + computeUnitUpkeep(s).woodUpkeep);
 
   // Specialist slots
   const specialists = useGameStore((s) => s.specialists);
@@ -1383,6 +1384,7 @@ function ResourceInfoPopup({
   const techFlags = useGameStore((s) => s.techFlags);
   const techNodes = useGameStore((s) => s.techNodes);
   const specialists = useGameStore((s) => s.specialists);
+  const units = useGameStore((s) => s.units);
   const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
 
   // Crystal income — recomputes when crystal-income-related state changes
@@ -1401,7 +1403,7 @@ function ResourceInfoPopup({
   // Iron/wood breakdown — recomputes when any relevant state changes
   const entries = useMemo(
     () => computeResourceIncomeBreakdown(useGameStore.getState()),
-    [buildings, techNodes, specialists, globalSpecialistStorage],
+    [buildings, techNodes, specialists, units, globalSpecialistStorage],
   );
 
   const fmtPositive = (n: number): string => formatSigned(n);
@@ -1713,7 +1715,7 @@ function UnitInfoPopup({
 
   // Always show base stats from UNIT_DEFINITIONS so info is consistent regardless of call site
   const baseConfig = UNIT_DEFINITIONS[unitType as keyof typeof UNIT_DEFINITIONS] as
-    | { attack: number; defense: number; moveRange: number; attackRange: number; discoverRadius: number }
+    | { attack: number; defense: number; moveRange: number; attackRange: number; discoverRadius: number; upkeepIron?: number; upkeepWood?: number }
     | undefined;
   const stats = baseConfig
     ? {
@@ -1734,6 +1736,11 @@ function UnitInfoPopup({
           <div>
             <div className="info-popup-header-name">{name}</div>
             {costLabel && <div className="info-popup-header-cost">{costLabel}</div>}
+            {baseConfig && ((baseConfig.upkeepIron ?? 0) > 0 || (baseConfig.upkeepWood ?? 0) > 0) && (
+              <div className="info-popup-header-cost">
+                {t('hud.buildingInfo.upkeep', { iron: baseConfig.upkeepIron ?? 0, wood: baseConfig.upkeepWood ?? 0 })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2055,6 +2062,9 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const gameState = useGameStore((s) => s);
 
   const desc = unitDesc(unit.type);
+  const unitDefinition = UNIT_DEFINITIONS[unit.type];
+  const upkeepIron = unitDefinition.upkeepIron ?? 0;
+  const upkeepWood = unitDefinition.upkeepWood ?? 0;
   const tagPills = getUnitTagPills(gameState, unit);
   const abilityPills = getUnitAbilityTags(gameState, unit);
   const emoji = UNIT_EMOJI[unit.type] ?? '?';
@@ -2206,7 +2216,14 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
         {/* Header */}
         <div className="info-popup-header">
           <span className="info-popup-header-emoji">{emoji}</span>
-          <div className="info-popup-header-name">{name}</div>
+          <div>
+            <div className="info-popup-header-name">{name}</div>
+            {unit.faction === Faction.PLAYER && (upkeepIron > 0 || upkeepWood > 0) && (
+              <div className="info-popup-header-cost">
+                {t('hud.buildingInfo.upkeep', { iron: upkeepIron, wood: upkeepWood })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Description */}
@@ -3666,6 +3683,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                 // Units with a configured crystal cost are paid in arcane crystals, not iron/wood.
                 const isCrystalCost = isCrystalCostUnit(unitType);
                 const baseCost = UNIT_DEFINITIONS[unitType]?.cost;
+                const upkeep = UNIT_DEFINITIONS[unitType];
                 const cost = isCrystalCost
                   ? undefined
                   : getEffectiveRecruitCost(gameState, unitType);
@@ -3732,6 +3750,11 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                         </div>
                         {isCrystalCost && <div className="info-row-cost">💎{crystalCost}</div>}
                         {cost && <div className="info-row-cost">⛓️{cost.iron} 🪵{cost.wood}</div>}
+                        {((upkeep?.upkeepIron ?? 0) > 0 || (upkeep?.upkeepWood ?? 0) > 0) && (
+                          <div className="info-row-cost">
+                            {t('hud.buildingInfo.upkeep', { iron: upkeep?.upkeepIron ?? 0, wood: upkeep?.upkeepWood ?? 0 })}
+                          </div>
+                        )}
                       </div>
                     </button>
                     {popCost && (popCost.farmers > 0 || popCost.nobles > 0) && (
