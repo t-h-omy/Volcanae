@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Bouclier arcanique",
+  "ability.ARCANE_SHIELD.desc": "Absorbe jusqu’à {shieldHp} points de dégâts avant la Peau de pierre et les PV. Tant qu’une Chambre de cristal résonne, le bouclier récupère {regen} au début de votre tour.",
   "hint.H21_KHYRON_RESONANCE.short": "Les Khyrons de cristal résonnent avec vos Chambres de cristal. Ils se soignent à chaque tour, et leur première élimination rapporte une montée de niveau.",
   "hint.H21_KHYRON_RESONANCE.detail": "Tant que vos Chambres de cristal résonnent, chaque Khyron de cristal récupère {healAmount} PV au début de chaque tour. Sa première élimination ennemie ou destruction de bâtiment ennemi de chaque Résonance rapporte une montée de niveau, jusqu'au niveau {maxLevel}. Confirmer la montée de niveau permet au Khyron de reprendre les traits positifs de l'ennemi vaincu, comme Fauchage, Percer ou Tir.",
   "hint.H22_QORK_CORRUPTION.short": "Les Qorks dépérissent hors des cases corrompues et explosent à leur mort, blessant toutes les unités adjacentes, même les vôtres.",

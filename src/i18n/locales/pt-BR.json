@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Escudo Arcano",
+  "ability.ARCANE_SHIELD.desc": "Absorve até {shieldHp} de dano antes da Pele de pedra e dos PV. Enquanto pelo menos uma Câmara de cristal ressoar, o escudo regenera {regen} no início do seu turno.",
   "hint.H21_KHYRON_RESONANCE.short": "Os Khyrons de cristal ressoam com suas Câmaras de cristal. Eles se curam a cada turno, e o primeiro abate concede uma subida de nível.",
   "hint.H21_KHYRON_RESONANCE.detail": "Enquanto suas Câmaras de cristal ressoam, cada Khyron de cristal recupera {healAmount} PV no início de cada turno. Seu primeiro abate inimigo ou destruição de edifício inimigo em cada Ressonância concede uma subida de nível, até o nível {maxLevel}. Confirmar a subida de nível permite ao Khyron assumir as tags positivas do inimigo derrotado, como Talhar, Perfurar ou Alcance.",
   "hint.H22_QORK_CORRUPTION.short": "Os Qorks definham fora do terreno corrompido e explodem ao morrer, ferindo todas as unidades adjacentes, inclusive as suas.",

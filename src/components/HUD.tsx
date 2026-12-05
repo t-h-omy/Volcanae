@@ -84,7 +84,10 @@ import {
   type GameStats,
   type GameState,
 } from '../types';
-import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, getNorthermostPlayerY, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
+import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
+import type { AbilityTag } from '../types';
+import { getRecruitAbilityTags, getUnitAbilityTags } from '../abilityTags';
+import { isHoldGroundActive, isToTheFrontActive } from '../techAbilityRules';
 import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isReloadPenaltyActive } from '../combatSystem';
 import { getUnitTagPills, hasUnitDebuffMarker } from '../tagPillState';
 import { isSpecialistEffectActive } from '../specialistSystem';
@@ -1596,6 +1599,25 @@ function TagPillBase({ label, onClick, inactive, active, debuff, highlight, high
   );
 }
 
+function AbilityPills({ pills }: { pills: { ability: AbilityTag; active: boolean }[] }) {
+  const { abilityName, abilityDesc, t } = useText();
+  const [selectedAbility, setSelectedAbility] = useState<AbilityTag | null>(null);
+  return (
+    <>
+      {pills.map(({ ability, active }) => (
+        <TagPillBase key={ability} label={abilityName(ability)} active={active} onClick={() => setSelectedAbility(ability)} />
+      ))}
+      {selectedAbility && (
+        <Popup onClose={() => setSelectedAbility(null)}>
+          <div className="info-popup-header-name" style={{ marginBottom: 10 }}>{abilityName(selectedAbility)}</div>
+          <p className="info-popup-desc" style={{ marginBottom: 16 }}>{abilityDesc(selectedAbility)}</p>
+          <button className="info-popup-btn info-popup-btn--secondary" onClick={() => setSelectedAbility(null)}><FitText text={t('common.ok')} /></button>
+        </Popup>
+      )}
+    </>
+  );
+}
+
 /** Tappable tag pill used in panels and popups */
 function InfoTagPill({ tag, onClick, inactive, active, debuff, highlight, highlightColor, onHighlightEnd }: { tag: UnitTag; onClick: () => void; inactive?: boolean; active?: boolean; debuff?: boolean; highlight?: boolean; highlightColor?: string; onHighlightEnd?: () => void }) {
   const { tagLabel } = useText();
@@ -1684,6 +1706,8 @@ function UnitInfoPopup({
   const [tagPopup, setTagPopup] = useState<UnitTag | null>(null);
   const desc = unitDesc(unitType);
   const baseTags = UNIT_DEFINITIONS[unitType]?.tags ?? [];
+  const gameState = useGameStore((s) => s);
+  const abilityPills = getRecruitAbilityTags(gameState, unitType).map((ability) => ({ ability, active: false }));
   const emoji = UNIT_EMOJI[unitType] ?? '?';
   const name = unitName(unitType);
 
@@ -1735,11 +1759,12 @@ function UnitInfoPopup({
         )}
 
         {/* Tag pills */}
-        {baseTags.length > 0 && (
+        {(baseTags.length > 0 || abilityPills.length > 0) && (
           <div className="info-popup-tags">
             {baseTags.map((tag) => (
               <InfoTagPill key={tag} tag={tag} onClick={() => setTagPopup(tag)} />
             ))}
+            <AbilityPills pills={abilityPills} />
           </div>
         )}
 
@@ -2031,6 +2056,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
 
   const desc = unitDesc(unit.type);
   const tagPills = getUnitTagPills(gameState, unit);
+  const abilityPills = getUnitAbilityTags(gameState, unit);
   const emoji = UNIT_EMOJI[unit.type] ?? '?';
   const name = unitName(unit.type);
 
@@ -2039,27 +2065,11 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const phalanxDefense = getPhalanxDefenseBonus(gameState, unit);
   const graveCurse = getGravestoneDefensePenalty(gameState, unit);
 
-  const contextualDef = useMemo(() => {
-    let def = 0;
-    if (unit.faction === Faction.PLAYER && gameState.techFlags.includes(TechFlag.HOLD_GROUND)) {
-      const tile = gameState.grid[unit.position.y]?.[unit.position.x];
-      if (tile?.buildingId) {
-        const building = gameState.buildings[tile.buildingId];
-        if (building?.faction === Faction.PLAYER) def += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-      }
-    }
-    return def;
-  }, [unit, gameState]);
+  const contextualDef = isHoldGroundActive(gameState, unit) ? ABILITIES.HOLD_GROUND_DEFENSE_BONUS : 0;
 
   const contextualMov = useMemo(() => {
-    let techBonus = 0;
+    const techBonus = isToTheFrontActive(gameState, unit) ? ABILITIES.TO_THE_FRONT_MOVE_BONUS : 0;
     let tagBonus = 0;
-    if (unit.faction === Faction.PLAYER && gameState.techFlags.includes(TechFlag.TO_THE_FRONT)) {
-      const minPlayerY = getNorthermostPlayerY(gameState);
-      if (minPlayerY !== undefined && unit.position.y - minPlayerY > ABILITIES.TO_THE_FRONT_MIN_DISTANCE) {
-        techBonus += ABILITIES.TO_THE_FRONT_MOVE_BONUS;
-      }
-    }
     if (unit.tags.includes(UnitTag.SKIRMISHER)) tagBonus += ABILITIES.SKIRMISHER_MOVE_BONUS;
     if (unit.tags.includes(UnitTag.OUTRIDER)) tagBonus += ABILITIES.OUTRIDER_MOVE_BONUS;
     return { total: techBonus + tagBonus, techBonus, tagBonus };
@@ -2266,7 +2276,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
         )}
 
         {/* Tag pills */}
-        {tagPills.length > 0 && (
+        {(tagPills.length > 0 || abilityPills.length > 0) && (
           <div className="info-popup-tags">
             {tagPills.map(({ tag, state: pillState }) => (
               <InfoTagPill
@@ -2278,6 +2288,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
                 debuff={pillState === 'debuff'}
               />
             ))}
+            <AbilityPills pills={abilityPills} />
           </div>
         )}
 
@@ -2323,6 +2334,7 @@ function SelectedUnitPanel({
   const canConsumeGravestone = isPlayer && canUnitConsumeGravestone(unit, gameState);
 
   const tagPills = getUnitTagPills(gameState, unit);
+  const abilityPills = getUnitAbilityTags(gameState, unit);
 
   const showAiScores = useDevOptionsStore((s) => s.showAiScores);
   const suppressedTags = getSuppressedTagsForUnit(gameState, unit);
@@ -2467,22 +2479,13 @@ function SelectedUnitPanel({
     if (unit.faction !== Faction.PLAYER) return bonuses;
 
     // HOLD_GROUND: defense bonus when standing on own building
-    if (gameState.techFlags.includes(TechFlag.HOLD_GROUND)) {
-      const tile = gameState.grid[unit.position.y]?.[unit.position.x];
-      if (tile?.buildingId) {
-        const building = gameState.buildings[tile.buildingId];
-        if (building?.faction === Faction.PLAYER) {
-          bonuses.def = ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-        }
-      }
+    if (isHoldGroundActive(gameState, unit)) {
+      bonuses.def = ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
     }
 
     // TO_THE_FRONT: movement bonus when far south of northernmost player unit
-    if (gameState.techFlags.includes(TechFlag.TO_THE_FRONT)) {
-      const minPlayerY = getNorthermostPlayerY(gameState);
-      if (minPlayerY !== undefined && unit.position.y - minPlayerY > ABILITIES.TO_THE_FRONT_MIN_DISTANCE) {
-        bonuses.mov = ABILITIES.TO_THE_FRONT_MOVE_BONUS;
-      }
+    if (isToTheFrontActive(gameState, unit)) {
+      bonuses.mov = ABILITIES.TO_THE_FRONT_MOVE_BONUS;
     }
 
     // SKIRMISHER / OUTRIDER: +1 movement range (applied at runtime in movementSystem)
@@ -2706,7 +2709,7 @@ function SelectedUnitPanel({
         </div>
         <span className="hud-unit-stats-hint" aria-hidden="true">📊</span>
       </button>
-      {tagPills.length > 0 && (
+      {(tagPills.length > 0 || abilityPills.length > 0) && (
         <div className="hud-tag-pills">
           {tagPills.map(({ tag, state: pillState }) => {
             return (
@@ -2727,6 +2730,7 @@ function SelectedUnitPanel({
             />
             );
           })}
+          <AbilityPills pills={abilityPills} />
         </div>
       )}
       {isPlayer && (

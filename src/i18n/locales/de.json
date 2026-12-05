@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Arkanschild",
+  "ability.ARCANE_SHIELD.desc": "Fängt bis zu {shieldHp} Schaden ab, bevor Steinhaut und LP Schaden nehmen. Solange mindestens eine Kristallkammer resoniert, regeneriert der Schild zu Beginn deiner Runde {regen}.",
   "hint.H21_KHYRON_RESONANCE.short": "Kristall-Khyron resonieren mit deinen Kristallkammern. Sie heilen jede Runde, und ihr erster besiegter Gegner bringt einen Aufstieg.",
   "hint.H21_KHYRON_RESONANCE.detail": "Solange deine Kristallkammern resonieren, heilt jeder Kristall-Khyron zu Beginn jeder Runde {healAmount} LP. Der erste besiegte Gegner oder das erste zerstörte feindliche Gebäude in jeder Resonanz bringt einen Aufstieg, bis St. {maxLevel}. Bestätigst du den Aufstieg, übernimmt der Khyron die positiven Merkmale des besiegten Gegners, etwa „Spalten“, „Durchstoß“ oder „Fernkampf“.",
   "hint.H22_QORK_CORRUPTION.short": "Qorks verkümmern abseits verdorbener Felder und explodieren beim Tod. Das trifft alle benachbarten Einheiten, auch deine.",

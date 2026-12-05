@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Arcane Shield",
+  "ability.ARCANE_SHIELD.desc": "Absorbs damage before Stone Skin and HP, up to {shieldHp}. While any Crystal Chamber resonates, it regenerates {regen} at the start of your turn.",
   "hint.H21_KHYRON_RESONANCE.short": "Crystal Khyrons resonate with your Chambers. They heal each turn, and their first kill earns a Level Up.",
   "hint.H21_KHYRON_RESONANCE.detail": "While your Crystal Chambers resonate, every Crystal Khyron heals {healAmount} HP at the start of each turn. Its first enemy kill or destroyed enemy building in each Resonance earns a Level Up, up to level {maxLevel}. Confirming the Level Up lets the Khyron take over the positive tags of the enemy it defeated, such as Cleave, Pierce or Ranged.",
   "hint.H22_QORK_CORRUPTION.short": "Qorks wither off corrupted ground and explode when they die, hurting every adjacent unit, yours too.",

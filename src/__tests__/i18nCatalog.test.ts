@@ -2,6 +2,7 @@ import IntlMessageFormat from 'intl-messageformat';
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_LOCALES, type LocaleCode } from '../../config/i18n';
 import {
+  ABILITY_TAG_INFO,
   BUILDING_DEFINITIONS,
   SPECIALIST_DEFINITIONS,
   SPELL_DEFINITIONS,
@@ -64,6 +65,7 @@ describe('localization catalogs', () => {
       ...Object.values(UnitType).flatMap((type) => [`unit.${type}.name`, `unit.${type}.desc`]),
       ...Object.values(BuildingType).flatMap((type) => [`building.${type}.name`, `building.${type}.desc`]),
       ...Object.values(UnitTag).flatMap((tag) => [`tag.${tag}.label`, `tag.${tag}.desc`]),
+      ...Object.keys(ABILITY_TAG_INFO).flatMap((tag) => [`ability.${tag}.name`, `ability.${tag}.desc`]),
       ...Object.values(TerrainTag).flatMap((tag) => [`terrainTag.${tag}.label`, `terrainTag.${tag}.desc`]),
       ...TECH_TREE.flatMap(({ id }) => [`tech.${id}.name`, `tech.${id}.desc`]),
       ...Object.values(TechFlag).map((flag) => `techFlag.${flag}.desc`),
@@ -100,6 +102,7 @@ describe('localization catalogs', () => {
       ...Object.entries(UNIT_DEFINITIONS).map(([id, definition]) => [`unit.${id}.desc`, definition.textParams] as const),
       ...Object.entries(BUILDING_DEFINITIONS).map(([id, definition]) => [`building.${id}.desc`, definition.textParams] as const),
       ...Object.entries(TAG_INFO).map(([id, definition]) => [`tag.${id}.desc`, definition.textParams] as const),
+      ...Object.entries(ABILITY_TAG_INFO).map(([id, definition]) => [`ability.${id}.desc`, definition.textParams] as const),
       ...Object.entries(TERRAIN_TAG_INFO).map(([id, definition]) => [`terrainTag.${id}.desc`, definition.textParams] as const),
       ...TECH_TREE.map((definition) => [`tech.${definition.id}.desc`, definition.textParams] as const),
       ...TECH_TREE.filter((definition) => definition.textParams).map((definition) => [`tech.${definition.id}.desc`, definition.textParams] as const),

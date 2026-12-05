@@ -6,13 +6,18 @@
  * merging it into abilities.ts would create a cycle with buildings.ts.
  */
 
-import { UnitTag } from '../src/types';
+import { AbilityTag, UnitTag } from '../src/types';
 import { ABILITIES } from './abilities';
 import { MAGE } from './magic';
 import { BUILDING_DEFINITIONS } from './buildings';
 import { POPULATION, TRAINING } from './economy';
 import { CORRUPTED_QORK, CRYSTAL_KHYRON } from './units';
 
+export const ABILITY_TAG_INFO = {
+  [AbilityTag.ARCANE_SHIELD]: {
+    textParams: { shieldHp: MAGE.ARCANE_SHIELD_MAX_HP, regen: MAGE.ARCANE_SHIELD_REGEN },
+  },
+};
 
 /**
  * Numeric text values are exposed only as textParams for localized ICU messages.
