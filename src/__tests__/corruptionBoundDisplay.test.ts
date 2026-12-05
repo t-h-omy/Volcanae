@@ -6,7 +6,7 @@ import { Faction, TileStatus, TileType, UnitTag, UnitType, type GameState, type 
 
 function makeUnit(
   tags: UnitTag[],
-  faction = Faction.PLAYER,
+  faction: Faction = Faction.PLAYER,
   position = { x: 1, y: 1 },
   overrides: Partial<Unit> = {},
 ): Unit {

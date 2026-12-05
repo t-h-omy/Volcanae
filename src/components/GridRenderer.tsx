@@ -1864,6 +1864,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
     isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) >= getMageCastBudget(s, unit)
   );
   const magePath = getMagePath(unit);
+  const isStunned = unit.pinnedUntilTurn >= currentTurn;
   const suppressedTags = useGameStore((s) => getSuppressedTagsForUnit(s, unit));
   const hasSuppressedCombatTags = !!suppressedTags && unit.tags.some((tag) => suppressedTags.has(tag));
   const suppressionDisplayTag = hasSuppressedCombatTags
