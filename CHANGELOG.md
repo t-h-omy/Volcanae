@@ -1,5 +1,21 @@
 # Changelog
 
+### v0.135.9 - Loading until the map is drawn
+
+The loading screen now waits for decoded sprites, fonts, status variants and terrain, then fades into a map already centered on the stronghold. Returning to the app covers slow graphics restoration without moving the camera.
+
+### v0.135.8 - Mage upkeep
+
+Crystal Mages, Necromancers and Ember Cultists now cost iron and wood each turn. The HUD, resource breakdown and recruit/unit info show their upkeep, while Crystal Khyron remains free.
+
+### v0.135.7 - Tech and specialist ability pills
+
+Unit panels and recruit previews now list abilities granted by research and active specialists. Hold Ground, To the Front, and Field Chirurgeon light up when their conditions are met.
+
+### v0.135.6 - Unified tag states
+
+Unit tag pills and debuff outlines now share live state rules, Reload applies only after a real attack, and Hit and Run units remain fully colored while their post-attack move is still available.
+
 ### v0.135.5 - Connected terrain and grave zones
 
 Diagonal terrain edges now connect with grass taking priority over water and water over canyon. Ember Rot and Grave Blessing render as connected terrain-layer zones with staggered fade-in, fade-out and cross-fades, while the PNG fallback uses flat connected tints.

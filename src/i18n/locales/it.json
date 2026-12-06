@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Scudo arcano",
+  "ability.ARCANE_SHIELD.desc": "Assorbe fino a {shieldHp} danni prima di Pelle di pietra e dei PS. Finché almeno una Camera di cristallo risuona, lo scudo recupera {regen} all’inizio del tuo turno.",
   "hint.H21_KHYRON_RESONANCE.short": "I Khyron di cristallo risuonano con le tue Camere di cristallo. Si curano ogni turno e la loro prima uccisione conferisce un aumento di livello.",
   "hint.H21_KHYRON_RESONANCE.detail": "Mentre le tue Camere di cristallo risuonano, ogni Khyron di cristallo recupera {healAmount} PF all'inizio di ogni turno. La sua prima uccisione nemica o distruzione di un edificio nemico in ogni Risonanza conferisce un aumento di livello, fino al livello {maxLevel}. Confermare l'aumento di livello permette al Khyron di acquisire i tag positivi del nemico sconfitto, come Fendere, Perforare o Distanza.",
   "hint.H22_QORK_CORRUPTION.short": "I Qork deperiscono lontano dal terreno corrotto ed esplodono alla morte, ferendo tutte le unità adiacenti, anche le tue.",
@@ -511,7 +513,7 @@
   "specialist.spec_23.name": "La Matriarca",
   "specialist.spec_23.desc": "Raddoppia i limiti di alloggiamento per contadini e nobili e i limiti di reclutamento. Il costo in ferro e legno e i PV massimi delle nuove unità si dimezzano, arrotondati per eccesso.",
   "specialist.spec_24.name": "Chirurgo da campo",
-  "specialist.spec_24.desc": "Le unità del giocatore che non hanno agito in questo turno recuperano {healAmount} PV alla fine del turno del giocatore.",
+  "specialist.spec_24.desc": "Le unità del giocatore che non hanno agito in questo turno recuperano {healAmount} PV alla fine del turno del giocatore. Le unità con i tratti Evocato o Meccanico non vengono curate.",
   "specialist.spec_25.name": "Custode tenuta",
   "specialist.spec_25.desc": "Ogni Casa patrizia ospita {capacityBonus} nobile in più.",
   "specialist.spec_26.name": "Quartiermastro",
@@ -656,6 +658,7 @@
   "breakdown.techBonus": "Bonus tecnologico",
   "breakdown.specialistUpkeep": "{name} (mantenimento)",
   "breakdown.buildingUpkeep": "{building} ×{count} (mantenimento)",
+  "breakdown.unitUpkeep": "{unit} ×{count} (mantenimento)",
   "breakdown.strongholdCap": "{building} ×{count} (max {farmers}🌾 / {nobles}🎖️ per edificio)",
   "statDisplay.cinderborn": "Nato dalla brace (tratto)",
   "statDisplay.phalanx": "Formazione a falange (guardia adiacente)",

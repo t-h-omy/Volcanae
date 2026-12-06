@@ -26,6 +26,8 @@ export const MAGE = {
   /** Attack power used for each Crystal Lightning hit. */
   CRYSTAL_LIGHTNING_ATTACK_POWER: 20,
   // ── Mage unit ────────────────────────────────────────────────────────
+  UPKEEP_IRON: 1,
+  UPKEEP_WOOD: 1,
   /** Default number of spells a Mage can cast each turn */
   SPELLS_PER_TURN: 1,
   /** Maximum number of Concentration charges stored by a Mage. */

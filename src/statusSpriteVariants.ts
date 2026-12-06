@@ -7,6 +7,12 @@ import { TileStatus, type TileStatus as TileStatusType } from './types';
 const finishedVariants = new Map<string, string>();
 const pendingVariants = new Map<string, Promise<string>>();
 
+export async function whenStatusVariantsSettled(): Promise<void> {
+  while (pendingVariants.size > 0) {
+    await Promise.allSettled(Array.from(pendingVariants.values()));
+  }
+}
+
 function hash(x: number, y: number): number {
   const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
   return s - Math.floor(s);
@@ -110,7 +116,7 @@ export function generateStatusVariant(path: string, statusIndex: number, k: numb
   const promise = new Promise<string>((resolve) => {
     try {
       const image = new Image();
-      image.onload = () => {
+      image.onload = async () => {
         try {
           const canvas = document.createElement('canvas');
           canvas.width = image.naturalWidth;
@@ -125,6 +131,13 @@ export function generateStatusVariant(path: string, statusIndex: number, k: numb
           imageData.data.set(applyStatusToPixels(imageData.data, canvas.width, canvas.height, statusIndex, k));
           context.putImageData(imageData, 0, 0);
           const result = canvas.toDataURL('image/png');
+          try {
+            const variantImage = new Image();
+            variantImage.src = result;
+            await variantImage.decode?.();
+          } catch {
+            // A failed decode must not block the generated variant.
+          }
           finishedVariants.set(key, result);
           resolve(result);
         } catch {

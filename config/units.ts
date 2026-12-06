@@ -30,6 +30,9 @@ export interface UnitDefinition {
   // ── Costs ────────────────────────────────────────────────────────────────
   /** Iron/wood recruitment cost ({iron:0,wood:0} for enemy-only units). Crystal Drake also sets crystals. */
   cost: { iron: number; wood: number; crystals?: number };
+  /** Per-turn resource upkeep. */
+  upkeepIron?: number;
+  upkeepWood?: number;
   /** Population slot consumption */
   populationCost: { farmers: number; nobles: number };
 
@@ -387,6 +390,8 @@ export const UNIT_DEFINITIONS: Record<UnitType, UnitDefinition> = {
     discoverRadius: 1, triggerRange: 0,
     tags: [UnitTag.PASSIVE, UnitTag.PREP],
     cost: { iron: 4, wood: 12 },
+    upkeepIron: MAGE.UPKEEP_IRON,
+    upkeepWood: MAGE.UPKEEP_WOOD,
     populationCost: { farmers: 0, nobles: 1 },
     levelUp: [
       { xpRequired: LEVEL_UP_VALUES.XP_TO_LEVEL_2, boosts: [{ stat: 'maxHp', mode: 'add', value: LEVEL_UP_VALUES.HP_BOOST_SCOUT }] },
@@ -400,6 +405,8 @@ export const UNIT_DEFINITIONS: Record<UnitType, UnitDefinition> = {
     discoverRadius: 1, triggerRange: 0,
     tags: [UnitTag.PASSIVE, UnitTag.PREP],
     cost: { iron: 4, wood: 12 },
+    upkeepIron: MAGE.UPKEEP_IRON,
+    upkeepWood: MAGE.UPKEEP_WOOD,
     populationCost: { farmers: 0, nobles: 1 },
     levelUp: [
       { xpRequired: LEVEL_UP_VALUES.XP_TO_LEVEL_2, boosts: [{ stat: 'maxHp', mode: 'add', value: LEVEL_UP_VALUES.HP_BOOST_SCOUT }] },
@@ -413,6 +420,8 @@ export const UNIT_DEFINITIONS: Record<UnitType, UnitDefinition> = {
     discoverRadius: 1, triggerRange: 0,
     tags: [UnitTag.PASSIVE, UnitTag.PREP],
     cost: { iron: 4, wood: 12 },
+    upkeepIron: MAGE.UPKEEP_IRON,
+    upkeepWood: MAGE.UPKEEP_WOOD,
     populationCost: { farmers: 0, nobles: 1 },
     levelUp: [
       { xpRequired: LEVEL_UP_VALUES.XP_TO_LEVEL_2, boosts: [{ stat: 'maxHp', mode: 'add', value: LEVEL_UP_VALUES.HP_BOOST_SCOUT }] },

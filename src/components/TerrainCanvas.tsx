@@ -15,6 +15,7 @@ import { useTerrainTuningStore } from '../terrain/terrainTuningStore';
 import { createTerrainRenderer, type TerrainRenderer } from '../terrain/terrainRenderer';
 import { addCameraFrameListener } from '../cameraRig';
 import { getLavaFlowProgress, useTerrainTransitionStore } from '../terrain/terrainTransitionStore';
+import { notifyTerrainFrame } from '../loadingGate';
 
 interface TerrainCanvasProps {
   viewportRef: RefObject<HTMLDivElement | null>;
@@ -199,6 +200,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
     const onContextLost = (event: Event) => {
       event.preventDefault();
       lostCanvases.add(event.currentTarget as HTMLCanvasElement);
+      useTerrainRenderStore.getState().setContextPending(true);
       if (restoreTimer !== null) clearTimeout(restoreTimer);
       restoreTimer = setTimeout(
         () => useTerrainRenderStore.getState().markWebglLost(),
@@ -223,6 +225,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
       lostCanvases.delete(restoredCanvas);
       if (lostCanvases.size === 0) {
         restoreTimer = null;
+        useTerrainRenderStore.getState().setContextPending(false);
       } else {
         restoreTimer = setTimeout(
           () => useTerrainRenderStore.getState().markWebglLost(),
@@ -240,6 +243,8 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
     fogCanvas.addEventListener('webglcontextlost', onContextLost);
     fogCanvas.addEventListener('webglcontextrestored', onContextRestored);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('terrain-frame-request', onVisibilityChange);
+    window.addEventListener('pageshow', onVisibilityChange);
 
     const drawFrame = (now: number) => {
       const reducedMotion = isReducedMotion();
@@ -333,6 +338,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
             };
             rendererRef.current.render(frame);
             fogRendererRef.current.render(frame);
+            notifyTerrainFrame();
             lastDrawAt = now;
             lastSignature = signature;
             lastLook = options.look;
@@ -350,11 +356,14 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
       fogCanvas.removeEventListener('webglcontextlost', onContextLost);
       fogCanvas.removeEventListener('webglcontextrestored', onContextRestored);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('terrain-frame-request', onVisibilityChange);
+      window.removeEventListener('pageshow', onVisibilityChange);
       if (restoreTimer !== null) clearTimeout(restoreTimer);
       rendererRef.current?.dispose();
       fogRendererRef.current?.dispose();
       rendererRef.current = null;
       fogRendererRef.current = null;
+      useTerrainRenderStore.getState().setContextPending(false);
     };
   }, [containerRef, fogCanvasRef, viewportRef]);
 

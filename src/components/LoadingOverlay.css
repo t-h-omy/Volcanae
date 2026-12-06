@@ -1,0 +1,17 @@
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10003;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  opacity: 1;
+  transition: opacity var(--loading-fade-ms);
+}
+
+.loading-overlay--fading {
+  opacity: 0;
+}

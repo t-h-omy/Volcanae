@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Arcane Shield",
+  "ability.ARCANE_SHIELD.desc": "Absorbs damage before Stone Skin and HP, up to {shieldHp}. While any Crystal Chamber resonates, it regenerates {regen} at the start of your turn.",
   "hint.H21_KHYRON_RESONANCE.short": "Crystal Khyrons resonate with your Chambers. They heal each turn, and their first kill earns a Level Up.",
   "hint.H21_KHYRON_RESONANCE.detail": "While your Crystal Chambers resonate, every Crystal Khyron heals {healAmount} HP at the start of each turn. Its first enemy kill or destroyed enemy building in each Resonance earns a Level Up, up to level {maxLevel}. Confirming the Level Up lets the Khyron take over the positive tags of the enemy it defeated, such as Cleave, Pierce or Ranged.",
   "hint.H22_QORK_CORRUPTION.short": "Qorks wither off corrupted ground and explode when they die, hurting every adjacent unit, yours too.",
@@ -511,7 +513,7 @@
   "specialist.spec_23.name": "The Matriarch",
   "specialist.spec_23.desc": "Doubles farmer and noble housing caps and recruitment unit limits. New units have their iron and wood recruitment cost and max HP halved, rounded up.",
   "specialist.spec_24.name": "Field Chirurgeon",
-  "specialist.spec_24.desc": "Player units that took no action this turn are healed for {healAmount} HP at the end of the player turn.",
+  "specialist.spec_24.desc": "Player units that took no action this turn are healed for {healAmount} HP at the end of the player turn. Summoned and Mech units are not healed.",
   "specialist.spec_25.name": "Estate Warden",
   "specialist.spec_25.desc": "Each Patrician House houses {capacityBonus} extra noble.",
   "specialist.spec_26.name": "Quartermaster",
@@ -656,6 +658,7 @@
   "breakdown.techBonus": "Tech bonus",
   "breakdown.specialistUpkeep": "{name} (upkeep)",
   "breakdown.buildingUpkeep": "{building} ×{count} (upkeep)",
+  "breakdown.unitUpkeep": "{unit} ×{count} (upkeep)",
   "breakdown.strongholdCap": "{building} ×{count} (max {farmers}🌾 / {nobles}🎖️ each)",
   "statDisplay.cinderborn": "Cinderborn (tag)",
   "statDisplay.phalanx": "Phalanx Formation (adjacent guard)",

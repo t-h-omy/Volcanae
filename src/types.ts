@@ -459,6 +459,20 @@ export const UnitTag = {
 } as const;
 export type UnitTag = (typeof UnitTag)[keyof typeof UnitTag];
 
+export const AbilityTag = {
+  HOLD_GROUND: 'HOLD_GROUND',
+  TO_THE_FRONT: 'TO_THE_FRONT',
+  FIELD_CHIRURGEON: 'FIELD_CHIRURGEON',
+  ARCANE_SHIELD: 'ARCANE_SHIELD',
+  CONCENTRATION: 'CONCENTRATION',
+  ARCHMAGE: 'ARCHMAGE',
+  TRAPSMITH: 'TRAPSMITH',
+  CINDER_WARDEN: 'CINDER_WARDEN',
+  FARSIGHT_MARSHAL: 'FARSIGHT_MARSHAL',
+  WALLBREAKER: 'WALLBREAKER',
+} as const;
+export type AbilityTag = (typeof AbilityTag)[keyof typeof AbilityTag];
+
 // ============================================================================
 // TECH TREE TYPES
 // ============================================================================
@@ -568,6 +582,8 @@ export interface Unit {
   distractionDefPenalty: number;
   /** Turn number during which this unit last moved. 0 = never moved (or pre-dates this field). */
   lastMovedTurn: number;
+  /** Turn number of the unit's most recent real attack. */
+  lastAttackTurn?: number;
   /**
    * The direction of the unit's last move action as a normalised (dx, dy) vector.
    * `null` / `undefined` means the unit has not moved this turn (or was placed without a move).

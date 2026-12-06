@@ -11240,6 +11240,7 @@ export const EXPECTED_ENEMY_TURN_FINAL_STATE: GameState = {
       "level": 1,
       "pinnedUntilTurn": 0,
       "distractionDefPenalty": 0,
+      "lastAttackTurn": 9,
       "lastMovedTurn": 0,
       "spellsCastThisTurn": 0
     },

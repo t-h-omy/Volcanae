@@ -17,7 +17,7 @@ import { useTerrainTuningStore } from '../terrain/terrainTuningStore';
 import { isReducedMotion, useGraphicsOptionsStore, useReducedMotion } from '../graphicsOptionsStore';
 import { usesNonXpProgression } from '../levelSystem';
 import { getKhyronResonanceTurnsRemaining, isKhyronResonanceActive } from '../khyronSystem';
-import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, RESOURCES, POPULATION, XP, TECH_TREE, ABILITIES, DIFFICULTY_MULTIPLIER, getLavaAdvanceInterval, TAG_STAT_EFFECTS, UPGRADE_TRADEOFF_TAGS, computeResearchCost, SPELL_DEFINITIONS, MAGE, CORRUPTED_SUPPRESSED_TAGS, CRYSTAL_CAVE_CONFIG, CRYSTAL_CHAMBER_CONFIG, MARKET, SPECIALIST_DEFINITIONS, CONDITIONAL_ACTIVE_TAGS, getTechTreeId, getTechMagicPath, TECH_PATH_BY_ENTRY_NODE } from '../gameConfig';
+import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, RESOURCES, POPULATION, XP, TECH_TREE, ABILITIES, DIFFICULTY_MULTIPLIER, getLavaAdvanceInterval, TAG_STAT_EFFECTS, computeResearchCost, SPELL_DEFINITIONS, MAGE, CORRUPTED_SUPPRESSED_TAGS, CRYSTAL_CAVE_CONFIG, CRYSTAL_CHAMBER_CONFIG, MARKET, SPECIALIST_DEFINITIONS, getTechTreeId, getTechMagicPath, TECH_PATH_BY_ENTRY_NODE } from '../gameConfig';
 import { computeTechPathAuras, computeTechTreeLayout, type TechPathAura, type TechTreeLayout } from '../techTreeLayout';
 import type { SpecialistDefinition } from '../gameConfig';
 import { ANIMATION } from '../../config/animation';
@@ -30,7 +30,6 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
-import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
@@ -41,6 +40,7 @@ import {
   computeResourceIncome,
   computeSpecialistUpkeep,
   computeBuildingUpkeep,
+  computeUnitUpkeep,
   computeRecruitmentBuildingUsage,
   computeResourceIncomeBreakdown,
   computeCrystalIncomePerTurn,
@@ -85,8 +85,12 @@ import {
   type GameStats,
   type GameState,
 } from '../types';
-import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, getNorthermostPlayerY, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
-import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isTagConditionActive } from '../combatSystem';
+import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
+import type { AbilityTag } from '../types';
+import { getRecruitAbilityTags, getUnitAbilityTags } from '../abilityTags';
+import { isHoldGroundActive, isToTheFrontActive } from '../techAbilityRules';
+import { getBatteryAttackBonus, getLanceChargeAttackBonus, getPhalanxAttackBonus, getPhalanxDefenseBonus, getGravestoneDefensePenalty, getCrystalTowerChamberBonus, getRageAttackContext, hasAssassinDamageBonusTarget, isReloadPenaltyActive } from '../combatSystem';
+import { getUnitTagPills, hasUnitDebuffMarker } from '../tagPillState';
 import { isSpecialistEffectActive } from '../specialistSystem';
 import { RENDER } from '../../config/render';
 import { useZoneClearedStore } from '../zoneClearedStore';
@@ -1184,8 +1188,8 @@ function TopBar({
   // Resource income per turn (gross) and specialist upkeep; net shown in HUD
   const ironPerTurn = useGameStore((s) => computeResourceIncome(s).ironPerTurn);
   const woodPerTurn = useGameStore((s) => computeResourceIncome(s).woodPerTurn);
-  const ironUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).ironUpkeep + computeBuildingUpkeep(s).ironUpkeep);
-  const woodUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).woodUpkeep + computeBuildingUpkeep(s).woodUpkeep);
+  const ironUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).ironUpkeep + computeBuildingUpkeep(s).ironUpkeep + computeUnitUpkeep(s).ironUpkeep);
+  const woodUpkeep = useGameStore((s) => computeSpecialistUpkeep(s).woodUpkeep + computeBuildingUpkeep(s).woodUpkeep + computeUnitUpkeep(s).woodUpkeep);
 
   // Specialist slots
   const specialists = useGameStore((s) => s.specialists);
@@ -1380,6 +1384,7 @@ function ResourceInfoPopup({
   const techFlags = useGameStore((s) => s.techFlags);
   const techNodes = useGameStore((s) => s.techNodes);
   const specialists = useGameStore((s) => s.specialists);
+  const units = useGameStore((s) => s.units);
   const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
 
   // Crystal income — recomputes when crystal-income-related state changes
@@ -1398,7 +1403,7 @@ function ResourceInfoPopup({
   // Iron/wood breakdown — recomputes when any relevant state changes
   const entries = useMemo(
     () => computeResourceIncomeBreakdown(useGameStore.getState()),
-    [buildings, techNodes, specialists, globalSpecialistStorage],
+    [buildings, techNodes, specialists, units, globalSpecialistStorage],
   );
 
   const fmtPositive = (n: number): string => formatSigned(n);
@@ -1596,6 +1601,25 @@ function TagPillBase({ label, onClick, inactive, active, debuff, highlight, high
   );
 }
 
+function AbilityPills({ pills }: { pills: { ability: AbilityTag; active: boolean }[] }) {
+  const { abilityName, abilityDesc, t } = useText();
+  const [selectedAbility, setSelectedAbility] = useState<AbilityTag | null>(null);
+  return (
+    <>
+      {pills.map(({ ability, active }) => (
+        <TagPillBase key={ability} label={abilityName(ability)} active={active} onClick={() => setSelectedAbility(ability)} />
+      ))}
+      {selectedAbility && (
+        <Popup onClose={() => setSelectedAbility(null)}>
+          <div className="info-popup-header-name" style={{ marginBottom: 10 }}>{abilityName(selectedAbility)}</div>
+          <p className="info-popup-desc" style={{ marginBottom: 16 }}>{abilityDesc(selectedAbility)}</p>
+          <button className="info-popup-btn info-popup-btn--secondary" onClick={() => setSelectedAbility(null)}><FitText text={t('common.ok')} /></button>
+        </Popup>
+      )}
+    </>
+  );
+}
+
 /** Tappable tag pill used in panels and popups */
 function InfoTagPill({ tag, onClick, inactive, active, debuff, highlight, highlightColor, onHighlightEnd }: { tag: UnitTag; onClick: () => void; inactive?: boolean; active?: boolean; debuff?: boolean; highlight?: boolean; highlightColor?: string; onHighlightEnd?: () => void }) {
   const { tagLabel } = useText();
@@ -1684,12 +1708,14 @@ function UnitInfoPopup({
   const [tagPopup, setTagPopup] = useState<UnitTag | null>(null);
   const desc = unitDesc(unitType);
   const baseTags = UNIT_DEFINITIONS[unitType]?.tags ?? [];
+  const gameState = useGameStore((s) => s);
+  const abilityPills = getRecruitAbilityTags(gameState, unitType).map((ability) => ({ ability, active: false }));
   const emoji = UNIT_EMOJI[unitType] ?? '?';
   const name = unitName(unitType);
 
   // Always show base stats from UNIT_DEFINITIONS so info is consistent regardless of call site
   const baseConfig = UNIT_DEFINITIONS[unitType as keyof typeof UNIT_DEFINITIONS] as
-    | { attack: number; defense: number; moveRange: number; attackRange: number; discoverRadius: number }
+    | { attack: number; defense: number; moveRange: number; attackRange: number; discoverRadius: number; upkeepIron?: number; upkeepWood?: number }
     | undefined;
   const stats = baseConfig
     ? {
@@ -1710,6 +1736,11 @@ function UnitInfoPopup({
           <div>
             <div className="info-popup-header-name">{name}</div>
             {costLabel && <div className="info-popup-header-cost">{costLabel}</div>}
+            {baseConfig && ((baseConfig.upkeepIron ?? 0) > 0 || (baseConfig.upkeepWood ?? 0) > 0) && (
+              <div className="info-popup-header-cost">
+                {t('hud.buildingInfo.upkeep', { iron: baseConfig.upkeepIron ?? 0, wood: baseConfig.upkeepWood ?? 0 })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1735,11 +1766,12 @@ function UnitInfoPopup({
         )}
 
         {/* Tag pills */}
-        {baseTags.length > 0 && (
+        {(baseTags.length > 0 || abilityPills.length > 0) && (
           <div className="info-popup-tags">
             {baseTags.map((tag) => (
               <InfoTagPill key={tag} tag={tag} onClick={() => setTagPopup(tag)} />
             ))}
+            <AbilityPills pills={abilityPills} />
           </div>
         )}
 
@@ -2005,8 +2037,8 @@ function BuildingStatDetailModal({ building, onClose }: { building: Building; on
   );
 }
 
-function getReloadDefensePenalty(unit: Unit, effectiveDefenseBeforeReload: number): number {
-  if (!unit.tags.includes(UnitTag.RELOAD) || !unit.hasAttackedThisTurn) return 0;
+function getReloadDefensePenalty(unit: Unit, effectiveDefenseBeforeReload: number, turn: number): number {
+  if (!isReloadPenaltyActive(unit, turn)) return 0;
   return Math.floor(
     Math.max(0, effectiveDefenseBeforeReload) * ABILITIES.RELOAD_DEF_PENALTY_PCT / 100,
   );
@@ -2028,10 +2060,13 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const { unitName, unitDesc, statAbbr, tagLabel, techName, formatNumber, t } = useText();
   const [tagPopup, setTagPopup] = useState<UnitTag | null>(null);
   const gameState = useGameStore((s) => s);
-  const hasCorruptionBoundDebuff = unit.faction === Faction.PLAYER && isCorruptionBoundDrainActive(gameState, unit);
 
   const desc = unitDesc(unit.type);
-  const visibleTags = unit.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t));
+  const unitDefinition = UNIT_DEFINITIONS[unit.type];
+  const upkeepIron = unitDefinition.upkeepIron ?? 0;
+  const upkeepWood = unitDefinition.upkeepWood ?? 0;
+  const tagPills = getUnitTagPills(gameState, unit);
+  const abilityPills = getUnitAbilityTags(gameState, unit);
   const emoji = UNIT_EMOJI[unit.type] ?? '?';
   const name = unitName(unit.type);
 
@@ -2040,27 +2075,11 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const phalanxDefense = getPhalanxDefenseBonus(gameState, unit);
   const graveCurse = getGravestoneDefensePenalty(gameState, unit);
 
-  const contextualDef = useMemo(() => {
-    let def = 0;
-    if (unit.faction === Faction.PLAYER && gameState.techFlags.includes(TechFlag.HOLD_GROUND)) {
-      const tile = gameState.grid[unit.position.y]?.[unit.position.x];
-      if (tile?.buildingId) {
-        const building = gameState.buildings[tile.buildingId];
-        if (building?.faction === Faction.PLAYER) def += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-      }
-    }
-    return def;
-  }, [unit, gameState]);
+  const contextualDef = isHoldGroundActive(gameState, unit) ? ABILITIES.HOLD_GROUND_DEFENSE_BONUS : 0;
 
   const contextualMov = useMemo(() => {
-    let techBonus = 0;
+    const techBonus = isToTheFrontActive(gameState, unit) ? ABILITIES.TO_THE_FRONT_MOVE_BONUS : 0;
     let tagBonus = 0;
-    if (unit.faction === Faction.PLAYER && gameState.techFlags.includes(TechFlag.TO_THE_FRONT)) {
-      const minPlayerY = getNorthermostPlayerY(gameState);
-      if (minPlayerY !== undefined && unit.position.y - minPlayerY > ABILITIES.TO_THE_FRONT_MIN_DISTANCE) {
-        techBonus += ABILITIES.TO_THE_FRONT_MOVE_BONUS;
-      }
-    }
     if (unit.tags.includes(UnitTag.SKIRMISHER)) tagBonus += ABILITIES.SKIRMISHER_MOVE_BONUS;
     if (unit.tags.includes(UnitTag.OUTRIDER)) tagBonus += ABILITIES.OUTRIDER_MOVE_BONUS;
     return { total: techBonus + tagBonus, techBonus, tagBonus };
@@ -2084,10 +2103,6 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
     lanceChargeBonus: getLanceChargeAttackBonus(gameState, unit),
     assassinBonusActive: hasAssassinDamageBonusTarget(gameState, unit),
   }), [unit, gameState, phalanxAttack, rageBonus, rageAdjacentCount, batteryBonus]);
-  const isConditionalTagActive = useCallback((tag: UnitTag) => {
-    return CONDITIONAL_ACTIVE_TAGS.has(tag) && isTagConditionActive(gameState, unit, tag);
-  }, [gameState, unit]);
-
   // ── Modifier maps for inline stat display ─────────────────────────────────
   // applied = baked into unit.stats; contextual = runtime-only
   const { applied, net, hasAny } = useMemo(() => {
@@ -2119,6 +2134,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
     const reloadPenalty = getReloadDefensePenalty(
       unit,
       Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
+      gameState.turn,
     );
     if (reloadPenalty > 0) addC('defense', -reloadPenalty);
     if (attackDisplayMods.appliedAttackBonus !== 0) addA('attack', attackDisplayMods.appliedAttackBonus);
@@ -2183,6 +2199,7 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
   const reloadPenalty = getReloadDefensePenalty(
     unit,
     Math.max(0, unit.stats.defense + phalanxDefense + contextualDef - unit.distractionDefPenalty - graveCurse),
+    gameState.turn,
   );
   if (reloadPenalty > 0) mods.push({ stat: statAbbr('defense'), value: -reloadPenalty, kind: 'active', source: t('hud.statSource.reload', { penalty: ABILITIES.RELOAD_DEF_PENALTY_PCT }) });
 
@@ -2199,7 +2216,14 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
         {/* Header */}
         <div className="info-popup-header">
           <span className="info-popup-header-emoji">{emoji}</span>
-          <div className="info-popup-header-name">{name}</div>
+          <div>
+            <div className="info-popup-header-name">{name}</div>
+            {unit.faction === Faction.PLAYER && (upkeepIron > 0 || upkeepWood > 0) && (
+              <div className="info-popup-header-cost">
+                {t('hud.buildingInfo.upkeep', { iron: upkeepIron, wood: upkeepWood })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Description */}
@@ -2269,17 +2293,19 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
         )}
 
         {/* Tag pills */}
-        {visibleTags.length > 0 && (
+        {(tagPills.length > 0 || abilityPills.length > 0) && (
           <div className="info-popup-tags">
-            {visibleTags.map((tag) => (
+            {tagPills.map(({ tag, state: pillState }) => (
               <InfoTagPill
                 key={tag}
                 tag={tag}
                 onClick={() => setTagPopup(tag)}
-                active={isConditionalTagActive(tag)}
-                debuff={tag === UnitTag.CORRUPTION_BOUND && hasCorruptionBoundDebuff}
+                inactive={pillState === 'inactive'}
+                active={pillState === 'active'}
+                debuff={pillState === 'debuff'}
               />
             ))}
+            <AbilityPills pills={abilityPills} />
           </div>
         )}
 
@@ -2300,34 +2326,6 @@ function UnitCombinedInfoPopup({ unit, onClose }: { unit: Unit; onClose: () => v
 // ============================================================================
 // SELECTED UNIT PANEL
 // ============================================================================
-
-/** Returns true if the unit currently has any active debuff worth flagging. */
-function unitHasDebuff(unit: Unit, suppressedTags: ReadonlySet<UnitTag> | null, state: GameState): boolean {
-  if (isCorruptionBoundDrainActive(state, unit)) return true;
-  // Active RELOAD is a temporary DEF debuff after attacking.
-  if (unit.tags.includes(UnitTag.RELOAD) && unit.hasAttackedThisTurn) return true;
-
-  // 1. Stat debuffs from tags (exclude upgrade tradeoffs — e.g. DISTRACTION / HIT_AND_RUN)
-  for (const tag of unit.tags) {
-    if (UPGRADE_TRADEOFF_TAGS.has(tag)) continue;
-    const effects = TAG_STAT_EFFECTS[tag];
-    if (effects) {
-      for (const effect of effects) {
-        if (
-          (effect.mode === 'add' && effect.value < 0) ||
-          (effect.mode === 'percent' && effect.value < 0)
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-  // 2. Stun (behavioral debuff)
-  if (unit.pinnedUntilTurn > 0) return true;
-  // 3. Suppression is a debuff only when the unit has an affected tag.
-  if (suppressedTags && unit.tags.some((tag) => suppressedTags.has(tag))) return true;
-  return false;
-}
 
 function SelectedUnitPanel({
   unit,
@@ -2352,7 +2350,8 @@ function SelectedUnitPanel({
   const canExtinguish = isPlayer && canUnitExtinguish(unit, gameState);
   const canConsumeGravestone = isPlayer && canUnitConsumeGravestone(unit, gameState);
 
-  const visibleTags = unit.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t));
+  const tagPills = getUnitTagPills(gameState, unit);
+  const abilityPills = getUnitAbilityTags(gameState, unit);
 
   const showAiScores = useDevOptionsStore((s) => s.showAiScores);
   const suppressedTags = getSuppressedTagsForUnit(gameState, unit);
@@ -2360,11 +2359,8 @@ function SelectedUnitPanel({
   const suppressionDisplayTag = hasSuppressedTags
     ? unit.faction === Faction.PLAYER ? UnitTag.CORRUPTED : UnitTag.CRYSTALLINE
     : null;
-  const displayedTags: UnitTag[] = suppressionDisplayTag ? [suppressionDisplayTag, ...visibleTags] : visibleTags;
   const healSuppressedByCorruption = isHealSuppressedByCorruption(gameState, unit.id);
-  const hasDebuff = (isPlayer && unitHasDebuff(unit, suppressedTags, gameState))
-    || (!isPlayer && hasSuppressedTags);
-  const hasCorruptionBoundDebuff = isPlayer && isCorruptionBoundDrainActive(gameState, unit);
+  const hasDebuff = hasUnitDebuffMarker(gameState, unit);
   const fieldworkBlocked = canFieldwork && (() => {
     const tile = gameState.grid[unit.position.y]?.[unit.position.x];
     if (!tile) return true;
@@ -2500,22 +2496,13 @@ function SelectedUnitPanel({
     if (unit.faction !== Faction.PLAYER) return bonuses;
 
     // HOLD_GROUND: defense bonus when standing on own building
-    if (gameState.techFlags.includes(TechFlag.HOLD_GROUND)) {
-      const tile = gameState.grid[unit.position.y]?.[unit.position.x];
-      if (tile?.buildingId) {
-        const building = gameState.buildings[tile.buildingId];
-        if (building?.faction === Faction.PLAYER) {
-          bonuses.def = ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
-        }
-      }
+    if (isHoldGroundActive(gameState, unit)) {
+      bonuses.def = ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
     }
 
     // TO_THE_FRONT: movement bonus when far south of northernmost player unit
-    if (gameState.techFlags.includes(TechFlag.TO_THE_FRONT)) {
-      const minPlayerY = getNorthermostPlayerY(gameState);
-      if (minPlayerY !== undefined && unit.position.y - minPlayerY > ABILITIES.TO_THE_FRONT_MIN_DISTANCE) {
-        bonuses.mov = ABILITIES.TO_THE_FRONT_MOVE_BONUS;
-      }
+    if (isToTheFrontActive(gameState, unit)) {
+      bonuses.mov = ABILITIES.TO_THE_FRONT_MOVE_BONUS;
     }
 
     // SKIRMISHER / OUTRIDER: +1 movement range (applied at runtime in movementSystem)
@@ -2542,9 +2529,6 @@ function SelectedUnitPanel({
     lanceChargeBonus: getLanceChargeAttackBonus(gameState, unit),
     assassinBonusActive: hasAssassinDamageBonusTarget(gameState, unit),
   }), [unit, gameState, phalanxAttack, rageBonus, rageAdjacentCount, batteryBonus]);
-  const isConditionalTagActive = useCallback((tag: UnitTag) => {
-    return CONDITIONAL_ACTIVE_TAGS.has(tag) && isTagConditionActive(gameState, unit, tag);
-  }, [gameState, unit]);
   // Unified modifier map: applied = baked into unit.stats; contextual = runtime-only.
   // Used to show white base value + one green/red/neutral net modifier badge per stat.
   const inlineStatMods = useMemo(() => {
@@ -2592,6 +2576,7 @@ function SelectedUnitPanel({
     const reloadPenalty = getReloadDefensePenalty(
       unit,
       Math.max(0, unit.stats.defense + phalanxDefense + statBonuses.def - unit.distractionDefPenalty - graveCurse),
+      gameState.turn,
     );
     if (reloadPenalty > 0) addContextual('defense', -reloadPenalty);
 
@@ -2741,19 +2726,17 @@ function SelectedUnitPanel({
         </div>
         <span className="hud-unit-stats-hint" aria-hidden="true">📊</span>
       </button>
-      {displayedTags.length > 0 && (
+      {(tagPills.length > 0 || abilityPills.length > 0) && (
         <div className="hud-tag-pills">
-          {displayedTags.map((tag) => {
-          const inactiveReason = getInactiveTagReason(unit, tag, suppressedTags);
-          const inactive = inactiveReason !== null;
+          {tagPills.map(({ tag, state: pillState }) => {
             return (
             <InfoTagPill
               key={tag}
               tag={tag}
               onClick={() => setTagPopup(tag)}
-              inactive={inactive}
-              active={!inactive && isConditionalTagActive(tag)}
-              debuff={tag === UnitTag.CORRUPTION_BOUND && hasCorruptionBoundDebuff}
+              inactive={pillState === 'inactive'}
+              active={pillState === 'active'}
+              debuff={pillState === 'debuff'}
               highlight={tag === suppressionDisplayTag && highlightSuppressed}
               highlightColor={tag === suppressionDisplayTag
                 ? suppressionDisplayTag === UnitTag.CRYSTALLINE
@@ -2764,6 +2747,7 @@ function SelectedUnitPanel({
             />
             );
           })}
+          <AbilityPills pills={abilityPills} />
         </div>
       )}
       {isPlayer && (
@@ -3336,6 +3320,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
   const [recruitScores, setRecruitScores] = useState<{ type: UnitType; score: number }[]>([]);
   const [buildingInfoOpen, setBuildingInfoOpen] = useState(false);
   const [buildingStatDetailOpen, setBuildingStatDetailOpen] = useState(false);
+  const [buildingTagPopup, setBuildingTagPopup] = useState<UnitTag | null>(null);
 
   const factionLabel =
     building.faction === Faction.PLAYER
@@ -3512,10 +3497,12 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
       {/* Tag pills for attacking buildings */}
       {building.tags.length > 0 && (
         <div className="hud-tag-pills">
-          {building.tags.filter((t) => !HIDDEN_UNIT_TAGS.has(t)).map((tag) => (
-            <span key={tag} className="hud-tag-pill">
-              {tag === UnitTag.RANGED ? `◎ ${t('hud.buildingPanel.ranged')}` : tagLabel(tag)}
-            </span>
+          {building.tags.filter((tag) => !HIDDEN_UNIT_TAGS.has(tag)).map((tag) => (
+            <TagPillBase
+              key={tag}
+              label={tag === UnitTag.RANGED ? `◎ ${t('hud.buildingPanel.ranged')}` : tagLabel(tag)}
+              onClick={() => setBuildingTagPopup(tag)}
+            />
           ))}
         </div>
       )}
@@ -3696,6 +3683,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                 // Units with a configured crystal cost are paid in arcane crystals, not iron/wood.
                 const isCrystalCost = isCrystalCostUnit(unitType);
                 const baseCost = UNIT_DEFINITIONS[unitType]?.cost;
+                const upkeep = UNIT_DEFINITIONS[unitType];
                 const cost = isCrystalCost
                   ? undefined
                   : getEffectiveRecruitCost(gameState, unitType);
@@ -3762,6 +3750,11 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                         </div>
                         {isCrystalCost && <div className="info-row-cost">💎{crystalCost}</div>}
                         {cost && <div className="info-row-cost">⛓️{cost.iron} 🪵{cost.wood}</div>}
+                        {((upkeep?.upkeepIron ?? 0) > 0 || (upkeep?.upkeepWood ?? 0) > 0) && (
+                          <div className="info-row-cost">
+                            {t('hud.buildingInfo.upkeep', { iron: upkeep?.upkeepIron ?? 0, wood: upkeep?.upkeepWood ?? 0 })}
+                          </div>
+                        )}
                       </div>
                     </button>
                     {popCost && (popCost.farmers > 0 || popCost.nobles > 0) && (
@@ -3824,6 +3817,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
       )}
       {buildingStatDetailOpen && (
         <BuildingStatDetailModal building={building} onClose={() => setBuildingStatDetailOpen(false)} />
+      )}
+      {buildingTagPopup && (
+        <TagPopup tag={buildingTagPopup} onClose={() => setBuildingTagPopup(null)} />
       )}
     </div>
   );

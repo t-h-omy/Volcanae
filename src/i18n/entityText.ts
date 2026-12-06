@@ -1,10 +1,15 @@
 import type { BuildingType, Difficulty, ResourceType, SpellId, TechEffect, TechFlag, TechId, TerrainTag, UnitStats, UnitTag, UnitType } from '../types';
-import { BUILDING_DEFINITIONS, SPELL_DEFINITIONS, SPECIALIST_DEFINITIONS, TAG_INFO, TECH_TREE, TERRAIN_TAG_INFO, UNIT_DEFINITIONS } from '../gameConfig';
+import { AbilityTag } from '../types';
+import { ABILITY_TAG_INFO, BUILDING_DEFINITIONS, SPELL_DEFINITIONS, SPECIALIST_DEFINITIONS, TAG_INFO, TECH_TREE, TERRAIN_TAG_INFO, UNIT_DEFINITIONS } from '../gameConfig';
 import { HINT_DEFINITIONS, type HintId } from '../../config/hints';
 import { formatSigned, t, type TextKey, type TextParams, type TextRef } from './i18n';
 
 export function buildingNameRef(type: BuildingType): TextRef {
   return { key: `building.${type}.name` as TextKey };
+}
+
+export function unitNameRef(type: UnitType): TextRef {
+  return { key: `unit.${type}.name` as TextKey };
 }
 
 export function techNameRef(id: TechId): TextRef {
@@ -37,6 +42,32 @@ export function tagLabel(tag: UnitTag): string {
 
 export function tagDesc(tag: UnitTag): string {
   return t(`tag.${tag}.desc`, TAG_INFO[tag].textParams);
+}
+
+const ABILITY_TEXT_SOURCES = {
+  [AbilityTag.HOLD_GROUND]: { tech: 'HOLD_GROUND' },
+  [AbilityTag.TO_THE_FRONT]: { tech: 'TO_THE_FRONT' },
+  [AbilityTag.CONCENTRATION]: { tech: 'CONCENTRATION' },
+  [AbilityTag.FIELD_CHIRURGEON]: { specialist: 'spec_24' },
+  [AbilityTag.ARCHMAGE]: { specialist: 'spec_06' },
+  [AbilityTag.TRAPSMITH]: { specialist: 'spec_08' },
+  [AbilityTag.CINDER_WARDEN]: { specialist: 'spec_10' },
+  [AbilityTag.FARSIGHT_MARSHAL]: { specialist: 'spec_11' },
+  [AbilityTag.WALLBREAKER]: { specialist: 'spec_19' },
+};
+
+export function abilityName(ability: AbilityTag): string {
+  if (ability === AbilityTag.ARCANE_SHIELD) return t('ability.ARCANE_SHIELD.name');
+  const source = ABILITY_TEXT_SOURCES[ability];
+  return 'tech' in source ? techName(source.tech) : specialistName(source.specialist);
+}
+
+export function abilityDesc(ability: AbilityTag): string {
+  if (ability === AbilityTag.ARCANE_SHIELD) {
+    return t('ability.ARCANE_SHIELD.desc', ABILITY_TAG_INFO[ability].textParams);
+  }
+  const source = ABILITY_TEXT_SOURCES[ability];
+  return 'tech' in source ? techDesc(source.tech) : specialistDesc(source.specialist);
 }
 
 export function terrainTagLabel(tag: TerrainTag): string {

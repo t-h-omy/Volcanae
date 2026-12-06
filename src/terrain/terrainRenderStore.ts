@@ -7,6 +7,8 @@ export type TerrainRenderMode = 'shader' | 'png';
 
 interface TerrainRenderState {
   webglStatus: WebglStatus;
+  contextPending: boolean;
+  setContextPending: (pending: boolean) => void;
   markWebglUnavailable: () => void;
   markWebglLost: () => void;
 }
@@ -22,8 +24,10 @@ function probeWebgl(): WebglStatus {
 
 export const useTerrainRenderStore = create<TerrainRenderState>()((set) => ({
   webglStatus: probeWebgl(),
-  markWebglUnavailable: () => set({ webglStatus: 'unavailable' }),
-  markWebglLost: () => set({ webglStatus: 'lost' }),
+  contextPending: false,
+  setContextPending: (contextPending) => set({ contextPending }),
+  markWebglUnavailable: () => set({ webglStatus: 'unavailable', contextPending: false }),
+  markWebglLost: () => set({ webglStatus: 'lost', contextPending: false }),
 }));
 
 export function resolveTerrainRenderMode(quality: GraphicsQualityType, status: WebglStatus): TerrainRenderMode {

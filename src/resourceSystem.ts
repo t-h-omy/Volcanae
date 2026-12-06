@@ -14,7 +14,7 @@ import { getGrantedTags, getStatMods, getBuildingProductionMods, getFlatIncomeMo
 import { getTagsFromActiveSpecialists, isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag, getActiveEffectParams } from './specialistSystem';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { expireKhyronResonance, healResonatingKhyrons, isAnyChamberResonating } from './khyronSystem';
-import { buildingNameRef, specialistNameRef, techNameRef } from './i18n/entityText';
+import { buildingNameRef, specialistNameRef, techNameRef, unitNameRef } from './i18n/entityText';
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
@@ -491,6 +491,10 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     state.resources.wood = Math.max(0, state.resources.wood - wood);
   }
 
+  const unitUpkeep = computeUnitUpkeep(state);
+  state.resources.iron = Math.max(0, state.resources.iron - unitUpkeep.ironUpkeep);
+  state.resources.wood = Math.max(0, state.resources.wood - unitUpkeep.woodUpkeep);
+
   // Read before the tick loop decrements counters so an N-turn Resonance yields N shield ticks.
   const chamberResonatedAtTickStart = isAnyChamberResonating(state);
   const healingChambers = state.techFlags.includes(TechFlag.CHAMBER_HEALING)
@@ -663,8 +667,8 @@ export interface ResourceIncomeEntry {
  * current player turn.  All amounts are deterministic expected values
  * (probabilistic bonuses are included as fractions).
  *
- * The breakdown mirrors the logic in `computeResourceIncome` and
- * `computeSpecialistUpkeep` exactly so UI numbers always match gameplay.
+ * The breakdown mirrors the logic in `computeResourceIncome` and upkeep
+ * calculations so UI numbers always match gameplay.
  */
 export function computeResourceIncomeBreakdown(
   state: GameState | Draft<GameState>,
@@ -839,6 +843,14 @@ export function computeResourceIncomeBreakdown(
     });
   }
 
+  for (const [unitType, { count, iron, wood }] of getPlayerUnitUpkeepByType(state)) {
+    entries.push({
+      label: { key: 'breakdown.unitUpkeep', params: { unit: unitNameRef(unitType), count } },
+      iron: -iron,
+      wood: -wood,
+    });
+  }
+
   return entries;
 }
 
@@ -868,7 +880,7 @@ export function computeSpecialistUpkeep(
  * player resources each turn for all active (non-disabled) player-owned
  * recruitment buildings.
  *
- * Use this alongside computeResourceIncome and computeSpecialistUpkeep to
+ * Use this alongside computeResourceIncome and other upkeep calculations to
  * show the player their NET income so UI numbers always match gameplay.
  */
 export function computeBuildingUpkeep(
@@ -882,6 +894,40 @@ export function computeBuildingUpkeep(
     const def = BUILDING_DEFINITIONS[building.type];
     ironUpkeep += def.upkeepIron ?? 0;
     woodUpkeep += def.upkeepWood ?? 0;
+  }
+  return { ironUpkeep, woodUpkeep };
+}
+
+function getPlayerUnitUpkeepByType(
+  state: GameState | Draft<GameState>,
+): Map<UnitType, { count: number; iron: number; wood: number }> {
+  const upkeepByType = new Map<UnitType, { count: number; iron: number; wood: number }>();
+  for (const unit of Object.values(state.units)) {
+    if (unit.faction !== Faction.PLAYER || unit.stats.currentHp <= 0) continue;
+    const def = UNIT_DEFINITIONS[unit.type];
+    const iron = def.upkeepIron ?? 0;
+    const wood = def.upkeepWood ?? 0;
+    if (iron === 0 && wood === 0) continue;
+    const entry = upkeepByType.get(unit.type) ?? { count: 0, iron: 0, wood: 0 };
+    entry.count += 1;
+    entry.iron += iron;
+    entry.wood += wood;
+    upkeepByType.set(unit.type, entry);
+  }
+  return upkeepByType;
+}
+
+/**
+ * Computes the total upkeep charged for living player units at resource collection.
+ */
+export function computeUnitUpkeep(
+  state: GameState | Draft<GameState>,
+): { ironUpkeep: number; woodUpkeep: number } {
+  let ironUpkeep = 0;
+  let woodUpkeep = 0;
+  for (const { iron, wood } of getPlayerUnitUpkeepByType(state).values()) {
+    ironUpkeep += iron;
+    woodUpkeep += wood;
   }
   return { ironUpkeep, woodUpkeep };
 }

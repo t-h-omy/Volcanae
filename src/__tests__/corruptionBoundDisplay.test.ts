@@ -1,21 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import GRID_RENDERER_TSX from '../components/GridRenderer.tsx?raw';
-import HUD_TSX from '../components/HUD.tsx?raw';
-import HUD_CSS from '../components/HUD.css?raw';
 import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
 import { TAG_INFO, UNIT_DEFINITIONS } from '../gameConfig';
+import { getTagPillState, getUnitTagPills, hasUnitDebuffMarker } from '../tagPillState';
 import { Faction, TileStatus, TileType, UnitTag, UnitType, type GameState, type Tile, type Unit } from '../types';
 
-function makeUnit(tags: UnitTag[], currentHp: number, faction: Faction, type: UnitType): Unit {
+function makeUnit(
+  tags: UnitTag[],
+  faction: Faction = Faction.PLAYER,
+  position = { x: 1, y: 1 },
+  overrides: Partial<Unit> = {},
+): Unit {
+  const type = UnitType.SWORDSMAN;
   const definition = UNIT_DEFINITIONS[type];
   return {
-    id: 'bound-display',
+    id: `test-${type}-${faction}-${position.x}-${position.y}`,
     type,
     faction,
-    position: { x: 0, y: 0 },
+    position,
     stats: {
       maxHp: definition.maxHp,
-      currentHp,
+      currentHp: definition.maxHp,
       attack: definition.attack,
       defense: definition.defense,
       moveRange: definition.moveRange,
@@ -39,74 +43,202 @@ function makeUnit(tags: UnitTag[], currentHp: number, faction: Faction, type: Un
     lastMovedTurn: 0,
     pinnedUntilTurn: 0,
     distractionDefPenalty: 0,
+    ...overrides,
   };
 }
 
-const badge = GRID_RENDERER_TSX.slice(GRID_RENDERER_TSX.indexOf('function UnitBadge('));
-const debuffCheck = HUD_TSX.slice(HUD_TSX.indexOf('function unitHasDebuff('), HUD_TSX.indexOf('function SelectedUnitPanel('));
-const selectedPanel = HUD_TSX.slice(HUD_TSX.indexOf('function SelectedUnitPanel('));
-const livePopup = HUD_TSX.slice(HUD_TSX.indexOf('function UnitCombinedInfoPopup('), HUD_TSX.indexOf('function unitHasDebuff('));
+function makeState(units: Unit[], status: TileStatus | null = null): GameState {
+  const grid: Tile[][] = Array.from({ length: 3 }, (_, y) =>
+    Array.from({ length: 3 }, (_, x) => ({
+      position: { x, y },
+      isRevealed: true,
+      buildingId: null,
+      unitId: null,
+      isLava: false,
+      isLavaPreview: false,
+      isRuin: false,
+      isStrongholdRuin: false,
+      terrainType: TileType.PLAINS,
+      status: null,
+    })),
+  );
+  const unitMap = Object.fromEntries(units.map((unit) => [unit.id, unit]));
+  for (const unit of units) {
+    grid[unit.position.y][unit.position.x].unitId = unit.id;
+  }
+  if (status) {
+    const unit = units[0];
+    grid[unit.position.y][unit.position.x].status = status;
+  }
+  return {
+    turn: 3,
+    grid,
+    units: unitMap,
+    buildings: {},
+    techFlags: [],
+    arcaneCrystals: 0,
+    phase: 'PLAYER_TURN',
+  } as unknown as GameState;
+}
 
-describe('Corruption-Bound display predicate', () => {
-  it.each([
-    { name: 'tagged off corruption', tagged: true, hp: 10, status: null, active: true },
-    { name: 'tagged on corruption', tagged: true, hp: 10, status: TileStatus.CORRUPTED, active: false },
-    { name: 'untagged off corruption', tagged: false, hp: 10, status: null, active: false },
-    { name: 'untagged on corruption', tagged: false, hp: 10, status: TileStatus.CORRUPTED, active: false },
-    { name: 'dead off corruption', tagged: true, hp: 0, status: null, active: false },
-    { name: 'dead on corruption', tagged: true, hp: 0, status: TileStatus.CORRUPTED, active: false },
-    { name: 'tagged on another status', tagged: true, hp: 10, status: TileStatus.BURNING, active: true },
-  ])('$name uses the shared terrain and life checks', ({ tagged, hp, status, active }) => {
-    for (const faction of [Faction.PLAYER, Faction.ENEMY]) {
-      for (const type of [UnitType.CORRUPTED_QORK, UnitType.SWORDSMAN]) {
-        const unit = makeUnit(tagged ? [UnitTag.CORRUPTION_BOUND] : [], hp, faction, type);
-        const tile = { position: unit.position, terrainType: TileType.PLAINS, status } as Tile;
-        const state = { grid: [[tile]], units: { [unit.id]: unit } } as GameState;
-        expect(isCorruptionBoundDrainActive(state, unit)).toBe(active);
-      }
-    }
+describe('Corruption-Bound display state', () => {
+  it('uses the shared tile and life checks for its drain', () => {
+    const unit = makeUnit([UnitTag.CORRUPTION_BOUND]);
+    const state = makeState([unit]);
+    expect(isCorruptionBoundDrainActive(state, unit)).toBe(true);
+
+    state.grid[1][1].status = TileStatus.CORRUPTED;
+    expect(isCorruptionBoundDrainActive(state, unit)).toBe(false);
   });
 
-  it('uses the configured rose icon only for active player badge tags', () => {
+  it('uses the configured rose icon', () => {
     expect(TAG_INFO[UnitTag.CORRUPTION_BOUND]?.icon).toBe('🥀');
-    expect(badge).toContain('unit.faction === Faction.PLAYER && isCorruptionBoundDrainActive(s, unit)');
-    expect(badge).toContain('getSuppressedTagsForUnit(s, unit)');
-    expect(badge).toContain('hasSuppressedCombatTags');
-    expect(badge).toContain('UnitTag.CRYSTALLINE');
-    expect(badge).toContain('.filter((tag) => tag !== UnitTag.CORRUPTION_BOUND || hasCorruptionBoundDebuff)');
-    expect(badge).toContain('.map((tag) => TAG_INFO[tag]?.icon)');
-    expect(badge).not.toContain('.filter((tag) => tag !== UnitTag.TAUNT)');
   });
 
-  it('adds the shared predicate without removing existing HUD debuffs or the player gate', () => {
-    expect(debuffCheck).toContain('if (isCorruptionBoundDrainActive(state, unit)) return true;');
-    expect(debuffCheck).toContain('UnitTag.RELOAD');
-    expect(debuffCheck).toContain('UPGRADE_TRADEOFF_TAGS.has(tag)');
-    expect(debuffCheck).toContain('TAG_STAT_EFFECTS[tag]');
-    expect(debuffCheck).toContain('unit.pinnedUntilTurn > 0');
-    expect(debuffCheck).toContain('suppressedTags.has(tag)');
-    expect(selectedPanel).toContain('isPlayer && unitHasDebuff(unit, suppressedTags, gameState)');
+  it('shows Corruption-Bound as a debuff only while its drain is active', () => {
+    const unit = makeUnit([UnitTag.CORRUPTION_BOUND]);
+    const state = makeState([unit]);
+    expect(getTagPillState(state, unit, UnitTag.CORRUPTION_BOUND)).toBe('debuff');
+
+    state.grid[1][1].status = TileStatus.CORRUPTED;
+    expect(getTagPillState(state, unit, UnitTag.CORRUPTION_BOUND)).toBe('neutral');
   });
 });
 
-describe('Corruption-Bound pill presentation', () => {
-  it('forwards an optional debuff flag into a distinct config-derived red tint', () => {
-    expect(HUD_TSX).toContain('debuff?: boolean');
-    expect(HUD_TSX).toContain('debuff={debuff}');
-    expect(HUD_TSX).toContain("${debuff ? ' info-popup-tag-pill--debuff' : ''}");
-    expect(HUD_TSX).toContain("'--info-popup-debuff-color': RENDER.COLORS.DEBUFF_BORDER");
-    expect(HUD_CSS).toContain('.info-popup-tag-pill--debuff {');
-    expect(HUD_CSS).toContain('color-mix(in srgb, var(--info-popup-debuff-color) 25%, #ff4444)');
-    expect(HUD_CSS).toContain('--info-popup-tag-pill-border: var(--info-popup-debuff-tint);');
+describe('tag pill state rules', () => {
+  it.each([UnitTag.HOMELESS, UnitTag.UNTRAINED, UnitTag.INFESTED, UnitTag.BRANDMARKED])(
+    '%s is a debuff while present',
+    (tag) => {
+      const unit = makeUnit([tag]);
+      expect(getTagPillState(makeState([unit]), unit, tag)).toBe('debuff');
+    },
+  );
+
+  it('uses neutral for tags with no active rule', () => {
+    const unit = makeUnit([UnitTag.RANGED]);
+    expect(getTagPillState(makeState([unit]), unit, UnitTag.RANGED)).toBe('neutral');
   });
 
-  it('flags only active player Corruption-Bound pills in the panel and live popup', () => {
-    expect(selectedPanel).toContain('hasCorruptionBoundDebuff = isPlayer && isCorruptionBoundDrainActive(gameState, unit)');
-    expect(livePopup).toContain('hasCorruptionBoundDebuff = unit.faction === Faction.PLAYER && isCorruptionBoundDrainActive(gameState, unit)');
-    for (const source of [selectedPanel, livePopup]) {
-      expect(source).toContain('debuff={tag === UnitTag.CORRUPTION_BOUND && hasCorruptionBoundDebuff}');
-      expect(source).toContain('isConditionalTagActive(tag)');
-    }
-    expect(HUD_TSX.match(/debuff=\{tag === UnitTag\.CORRUPTION_BOUND && hasCorruptionBoundDebuff\}/g)).toHaveLength(2);
+  it('marks PREP active only after a real move this turn', () => {
+    const moved = makeUnit([UnitTag.PREP], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      lastMovedTurn: 3,
+    });
+    const recruited = makeUnit([UnitTag.PREP], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      lastMovedTurn: 0,
+      recruitedOnTurn: 3,
+    });
+    const attacked = makeUnit([UnitTag.PREP], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      hasAttackedThisTurn: true,
+      lastMovedTurn: 3,
+    });
+    expect(getTagPillState(makeState([moved]), moved, UnitTag.PREP)).toBe('active');
+    expect(getTagPillState(makeState([recruited]), recruited, UnitTag.PREP)).toBe('neutral');
+    expect(getTagPillState(makeState([attacked]), attacked, UnitTag.PREP)).toBe('neutral');
+  });
+
+  it.each([
+    [UnitTag.BATTERY, UnitTag.BATTERY],
+    [UnitTag.PHALANX, UnitTag.PHALANX],
+  ])('%s is active when its attack bonus is positive', (tag, allyTag) => {
+    const unit = makeUnit([tag]);
+    const ally = makeUnit([allyTag], Faction.PLAYER, { x: 1, y: 0 }, { id: 'ally' });
+    expect(getTagPillState(makeState([unit, ally]), unit, tag)).toBe('active');
+  });
+
+  it('marks HIT_AND_RUN active while a real post-attack move remains open', () => {
+    const unit = makeUnit([UnitTag.HIT_AND_RUN], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      hasAttackedThisTurn: true,
+      lastAttackTurn: 3,
+    });
+    const state = makeState([unit]);
+    expect(getTagPillState(state, unit, UnitTag.HIT_AND_RUN)).toBe('active');
+
+    unit.hasUsedPostAttackMoveThisTurn = true;
+    expect(getTagPillState(state, unit, UnitTag.HIT_AND_RUN)).toBe('neutral');
+  });
+
+  it('shows Reload as a debuff only after a real attack this turn', () => {
+    const unit = makeUnit([UnitTag.RELOAD], Faction.PLAYER, undefined, {
+      hasAttackedThisTurn: true,
+      recruitedOnTurn: 3,
+    });
+    const state = makeState([unit]);
+    expect(getTagPillState(state, unit, UnitTag.RELOAD)).toBe('neutral');
+
+    unit.lastAttackTurn = 3;
+    expect(getTagPillState(state, unit, UnitTag.RELOAD)).toBe('debuff');
+  });
+
+  it('prioritizes suppression over an active conditional tag', () => {
+    const unit = makeUnit([UnitTag.BLOODLUST], Faction.PLAYER, undefined, {
+      bloodlustAttackAvailable: true,
+    });
+    const state = makeState([unit], TileStatus.CORRUPTED);
+    expect(getTagPillState(state, unit, UnitTag.BLOODLUST)).toBe('inactive');
+    expect(getUnitTagPills(state, unit)[0]).toEqual({ tag: UnitTag.CORRUPTED, state: 'debuff' });
+  });
+});
+
+describe('shared debuff marker', () => {
+  it.each([UnitTag.INFESTED, UnitTag.BRANDMARKED])(
+    'marks a player unit with %s',
+    (tag) => {
+      const unit = makeUnit([tag]);
+      expect(hasUnitDebuffMarker(makeState([unit]), unit)).toBe(true);
+    },
+  );
+
+  it('does not mark an active PREP unit as debuffed', () => {
+    const unit = makeUnit([UnitTag.PREP], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      lastMovedTurn: 3,
+    });
+    const state = makeState([unit]);
+    expect(getTagPillState(state, unit, UnitTag.PREP)).toBe('active');
+    expect(hasUnitDebuffMarker(state, unit)).toBe(false);
+  });
+
+  it('marks Reload after attack but ignores attack-slot flags from non-attacks', () => {
+    const unit = makeUnit([UnitTag.RELOAD], Faction.PLAYER, undefined, {
+      hasAttackedThisTurn: true,
+    });
+    const state = makeState([unit]);
+    expect(hasUnitDebuffMarker(state, unit)).toBe(false);
+
+    unit.lastAttackTurn = state.turn;
+    expect(hasUnitDebuffMarker(state, unit)).toBe(true);
+  });
+
+  it('does not mark an enemy Infested unit as debuffed', () => {
+    const unit = makeUnit([UnitTag.INFESTED], Faction.ENEMY);
+    expect(hasUnitDebuffMarker(makeState([unit]), unit)).toBe(false);
+  });
+
+  it('marks a pinned player unit and an enemy with a suppressed tag', () => {
+    const pinned = makeUnit([], Faction.PLAYER, undefined, { pinnedUntilTurn: 3 });
+    expect(hasUnitDebuffMarker(makeState([pinned]), pinned)).toBe(true);
+
+    const enemy = makeUnit([UnitTag.RAGE], Faction.ENEMY);
+    const state = makeState([enemy], TileStatus.CRYSTALLINE);
+    expect(hasUnitDebuffMarker(state, enemy)).toBe(true);
+  });
+
+  it('returns a consistent pill list for both unit information views', () => {
+    const unit = makeUnit([UnitTag.PREP, UnitTag.INFESTED], Faction.PLAYER, undefined, {
+      hasMovedThisTurn: true,
+      lastMovedTurn: 3,
+    });
+    const state = makeState([unit]);
+    const panelPills = getUnitTagPills(state, unit);
+    const popupPills = getUnitTagPills(state, unit);
+    expect(panelPills).toEqual(popupPills);
+    expect(panelPills.map(({ tag, state: pillState }) => [tag, pillState])).toEqual([
+      [UnitTag.PREP, 'active'],
+      [UnitTag.INFESTED, 'debuff'],
+    ]);
   });
 });

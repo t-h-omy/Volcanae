@@ -1,4 +1,6 @@
 {
+  "ability.ARCANE_SHIELD.name": "Escudo arcano",
+  "ability.ARCANE_SHIELD.desc": "Absorbe hasta {shieldHp} de daño antes que la Piel de piedra y los PS. Mientras resuene alguna Cámara de cristal, el escudo regenera {regen} al inicio de tu turno.",
   "hint.H21_KHYRON_RESONANCE.short": "Los Khyrons de cristal resuenan con tus Cámaras de cristal. Se curan cada turno y su primera baja otorga una subida de nivel.",
   "hint.H21_KHYRON_RESONANCE.detail": "Mientras tus Cámaras de cristal resuenan, cada Khyron de cristal recupera {healAmount} PS al inicio de cada turno. Su primera baja enemiga o destrucción de un edificio enemigo en cada Resonancia otorga una subida de nivel, hasta el nivel {maxLevel}. Confirmar la subida de nivel permite al Khyron adoptar las etiquetas positivas del enemigo derrotado, como Hender, Perforar o Rango.",
   "hint.H22_QORK_CORRUPTION.short": "Los Qorks se marchitan fuera del terreno corrompido y explotan al morir, dañando a todas las unidades adyacentes, también las tuyas.",
@@ -511,7 +513,7 @@
   "specialist.spec_23.name": "La Matriarca",
   "specialist.spec_23.desc": "Duplica el límite de alojamiento de campesinos y nobles y los límites de reclutamiento. El coste de hierro y madera y los PV máximos de las unidades nuevas se reducen a la mitad, redondeando hacia arriba.",
   "specialist.spec_24.name": "Cirujano de campaña",
-  "specialist.spec_24.desc": "Las unidades propias que no actuaron este turno recuperan {healAmount} PV al final del turno del jugador.",
+  "specialist.spec_24.desc": "Las unidades propias que no actuaron este turno recuperan {healAmount} PV al final del turno del jugador. Las unidades con los rasgos Invocado o Mecánico no se curan.",
   "specialist.spec_25.name": "Guardián rural",
   "specialist.spec_25.desc": "Cada Casa patricia aloja {capacityBonus} noble adicional.",
   "specialist.spec_26.name": "Intendente",
@@ -656,6 +658,7 @@
   "breakdown.techBonus": "Bonificación tecnológica",
   "breakdown.specialistUpkeep": "{name} (mantenimiento)",
   "breakdown.buildingUpkeep": "{building} ×{count} (mantenimiento)",
+  "breakdown.unitUpkeep": "{unit} ×{count} (mantenimiento)",
   "breakdown.strongholdCap": "{building} ×{count} (máx. {farmers}🌾 / {nobles}🎖️ cada uno)",
   "statDisplay.cinderborn": "Nacido de ascuas (rasgo)",
   "statDisplay.phalanx": "Formación de falange (guardia adyacente)",

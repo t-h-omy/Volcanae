@@ -14,7 +14,7 @@
 
 import { beforeAll, describe, it, expect } from 'vitest';
 import { produce } from 'immer';
-import { resolveAttack } from '../combatSystem';
+import { isReloadPenaltyActive, resolveAttack, resolveAttackOnBuilding } from '../combatSystem';
 import { getRecruitableUnitTypes, computeRecruitmentBuildingUsage } from '../resourceSystem';
 import {
   UNIT_DEFINITIONS,
@@ -332,6 +332,7 @@ describe('Crossbowman — RELOAD', () => {
     // Crossbowman has already fired this turn
     const crossbow = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5, {
       hasAttackedThisTurn: true,
+      lastAttackTurn: 1,
     });
 
     const state = makeState([attacker, crossbow]);
@@ -375,7 +376,7 @@ describe('Crossbowman — RELOAD', () => {
 
   it('RELOAD penalty damage is strictly greater than normal damage', () => {
     const attacker = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 1, 5);
-    const cbFired   = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5, { hasAttackedThisTurn: true });
+    const cbFired   = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5, { hasAttackedThisTurn: true, lastAttackTurn: 1 });
     const cbRested  = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 5, 5, { hasAttackedThisTurn: false });
 
     const stateFired  = makeState([attacker, cbFired]);
@@ -415,6 +416,42 @@ describe('Crossbowman — RELOAD', () => {
     const hpLost = UNIT_DEFINITIONS[UnitType.CROSSBOWMAN].maxHp - cbAfter.stats.currentHp;
     expect(hpLost).toBe(dmgNormal);
   });
+
+  it('records attacks on units and buildings through the enemy turn', () => {
+    const unitTarget = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 5);
+    const unitAttacker = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5);
+    const unitAttackState = makeState([unitAttacker, unitTarget]);
+    const afterUnitAttack = produce(unitAttackState, (draft) => {
+      resolveAttack(draft, unitAttacker.id, unitTarget.id, true);
+    });
+    expect(afterUnitAttack.units[unitAttacker.id].lastAttackTurn).toBe(unitAttackState.turn);
+    expect(isReloadPenaltyActive(afterUnitAttack.units[unitAttacker.id], unitAttackState.turn)).toBe(true);
+
+    const buildingAttacker = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5);
+    const buildingTarget = makeBuilding('enemy-building', BuildingType.OUTPOST, 5, 5, {
+      faction: Faction.ENEMY,
+      hp: 100,
+      maxHp: 100,
+    });
+    const buildingState = makeState([buildingAttacker]);
+    buildingState.buildings[buildingTarget.id] = buildingTarget;
+    const afterBuildingAttack = produce(buildingState, (draft) => {
+      resolveAttackOnBuilding(draft, buildingAttacker.id, buildingTarget.id, true);
+    });
+    expect(afterBuildingAttack.units[buildingAttacker.id].lastAttackTurn).toBe(buildingState.turn);
+    expect(isReloadPenaltyActive(afterBuildingAttack.units[buildingAttacker.id], buildingState.turn)).toBe(true);
+  });
+
+  it.each(['recruit', 'cave exploration', 'enemy stun block'])(
+    'does not treat attack-slot flags from %s as Reload activation',
+    () => {
+      const crossbow = makeUnit(UnitType.CROSSBOWMAN, Faction.PLAYER, 3, 5, {
+        hasAttackedThisTurn: true,
+        lastAttackTurn: undefined,
+      });
+      expect(isReloadPenaltyActive(crossbow, 1)).toBe(false);
+    },
+  );
 });
 
 // ── 4. Recruitment and unlock ─────────────────────────────────────────────────

@@ -92,6 +92,32 @@ export function hasUnitActed(
   );
 }
 
+export function hasPerformedAttackThisTurn(unit: Unit, turn: number): boolean {
+  return unit.hasAttackedThisTurn && unit.lastAttackTurn === turn;
+}
+
+export function tookNoActionThisTurn(unit: Unit): boolean {
+  return (
+    !unit.hasMovedThisTurn &&
+    !unit.hasAttackedThisTurn &&
+    !unit.hasCapturedThisTurn &&
+    !unit.hasTradedThisTurn &&
+    !unit.hasConstructedThisTurn &&
+    !unit.hasDestroyedThisTurn &&
+    (unit.spellsCastThisTurn ?? 0) === 0
+  );
+}
+
+export function hasOpenPostAttackMove(
+  unit: Unit,
+  state: GameState | Draft<GameState>,
+): boolean {
+  return unit.faction === Faction.PLAYER
+    && unit.tags.includes(UnitTag.HIT_AND_RUN)
+    && hasPerformedAttackThisTurn(unit, state.turn)
+    && canUnitMove(unit, state);
+}
+
 export function getRemainingActions(
   state: GameState | Draft<GameState>,
   unit: Unit,
@@ -111,14 +137,9 @@ export function isUnitDisplayExhausted(unit: Unit, state: GameState): boolean {
   if (isRecruitedThisTurn && !unit.tags.includes(UnitTag.READY)) return true;
   if (canUnitConsumeGravestone(unit, state)) return false;
 
-  // HIT_AND_RUN: after attacking, the unit still has its post-attack move.
-  // Only show it as active if that move is allowed and has a legal destination.
-  if (
-    unit.faction === Faction.PLAYER &&
-    unit.tags.includes(UnitTag.HIT_AND_RUN) &&
-    unit.hasAttackedThisTurn &&
-    getMovableTiles(unit, state).size > 0
-  ) {
+  // HIT_AND_RUN remains active while its post-attack move is available, even
+  // when no destination is currently open because another unit may move away.
+  if (hasOpenPostAttackMove(unit, state)) {
     return false;
   }
 
@@ -165,24 +186,6 @@ export function canUnitConsumeGravestone(
   if (!tile?.buildingId) return false;
   const building = state.buildings[tile.buildingId];
   return building?.type === BuildingType.GRAVESTONE && building.faction === Faction.PLAYER;
-}
-
-/**
- * Returns the Y coordinate of the northernmost (lowest Y) player unit.
- * Returns undefined if there are no player units.
- */
-export function getNorthermostPlayerY(
-  state: GameState | Draft<GameState>,
-): number | undefined {
-  let minY: number | undefined;
-  for (const u of Object.values(state.units)) {
-    if (u.faction === Faction.PLAYER) {
-      if (minY === undefined || u.position.y < minY) {
-        minY = u.position.y;
-      }
-    }
-  }
-  return minY;
 }
 
 // ── MOVE ─────────────────────────────────────────────────────────────────────
