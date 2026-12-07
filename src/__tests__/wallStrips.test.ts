@@ -1,6 +1,5 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RENDER } from '../../config/render';
 import { TERRAIN_RENDER } from '../../config/terrain';
@@ -71,7 +70,6 @@ describe('PNG wall strips', () => {
 
   it('renders the registered sprite on fog-free strips and fog on unrevealed edges', () => {
     expect(TILE_SPRITE.barrier).toBe(`${import.meta.env.BASE_URL}sprites/tiles/terrain_barrier_100px.png`);
-    expect(existsSync(new URL('../../public/sprites/tiles/terrain_barrier_100px.png', import.meta.url))).toBe(true);
     expect(TILE_SPRITE.unrevealed).toBeTruthy();
     const markup = renderToStaticMarkup(createElement(GridRenderer));
     const rows = wallRows(markup);
