@@ -141,7 +141,7 @@ describe('GridRenderer initial camera placement', () => {
 
     for (const x of [0, MAP.GRID_WIDTH - 1]) {
       resetHooks();
-      setCameraTarget({ x, y: 29, zoom: 1 }, { animate: false, durationMs: 0 });
+      useAnimationStore.getState().setCameraTarget({ x, y: 29 }, 0);
       render();
       const actualOffset = (hooks.states[2] as { x: number }).x;
       const requestedOffset = viewportWidth / 2 - (borderPx + x * tileSize + tileSize / 2);

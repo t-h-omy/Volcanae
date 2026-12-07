@@ -39,9 +39,13 @@ describe('terrain tuning store', () => {
       group.params.map(([key]) => `${group.path}.${key}`),
     );
     const lookPaths = flattenNumeric(TERRAIN_LOOK);
+    const deferredBarrierPaths = flattenNumeric(TERRAIN_LOOK.terrain.barrier, 'terrain.barrier');
 
     expect(new Set(schemaPaths).size).toBe(schemaPaths.length);
-    expect([...schemaPaths].sort()).toEqual([...lookPaths].sort());
+    expect(schemaPaths.some((path) => path.startsWith('terrain.barrier.'))).toBe(false);
+    expect([...schemaPaths].sort()).toEqual(
+      lookPaths.filter((path) => !deferredBarrierPaths.includes(path)).sort(),
+    );
   });
 
   it('clamps a value and leaves all other look values at the config defaults', () => {

@@ -119,12 +119,13 @@ describe('encodeTerrainMap', () => {
     grid[flowRow - 1][0].status = TileStatus.BURNING;
     const data = encodeTerrainMap(grid, 0, 1, undefined, { lavaFlowRow: flowRow });
 
-    const leftLevels = [2, 0, 1, 2, 3];
+    const leftLevels = [2, 0, 1, 2, 2];
     const rightLevels = [1, 0, 3];
     leftLevels.forEach((level, y) => {
       expect(wallChannel(data, 0, y, 0)).toBe(level + TERRAIN_WALL_BIT);
       expect(wallChannel(data, 0, y, 1)).toBe(0);
     });
+    expect(wallChannel(data, 0, 5, 0)).toBe(3 + TERRAIN_WALL_BIT);
     rightLevels.forEach((level, y) => {
       const wallX = TERRAIN_RENDER.BORDER_COLS + MAP.GRID_WIDTH;
       expect(wallChannel(data, wallX, y, 0)).toBe(level + TERRAIN_WALL_BIT);

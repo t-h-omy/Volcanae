@@ -245,6 +245,7 @@ export default function GridRenderer() {
   const userZoom = useZoomStore((s) => s.zoom);
 
   const tileSize = useTileSize();
+  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
   const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -409,7 +410,7 @@ export default function GridRenderer() {
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
     }, currentZoom);
     if (isInitialPlacement) initialCameraOffsetRef.current = nextOffset;
-  }, [cameraTarget, tileSize, overviewZoom, moveCamera]);
+  }, [cameraTarget, tileSize, borderPx, overviewZoom, moveCamera]);
 
   // ── Pan / Drag handlers ──
   // On desktop: drag is activated only while RMB is held.
@@ -1110,7 +1111,6 @@ export default function GridRenderer() {
   // ── Render ──
   const gridWidth = MAP.GRID_WIDTH * tileSize;
   const gridHeight = MAP.GRID_HEIGHT * tileSize;
-  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
   const fullWidth = (MAP.GRID_WIDTH + 2 * TERRAIN_RENDER.BORDER_COLS) * tileSize;
 
   return (
