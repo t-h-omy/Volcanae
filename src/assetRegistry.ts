@@ -202,7 +202,7 @@ export const TILE_SPRITE: Partial<Record<TileType | 'lava' | 'unrevealed' | 'bar
   WATER:        '/sprites/tiles/terrain_water_100px.png',
   lava:         '/sprites/tiles/terrain_lava_100px.png',
   unrevealed:   '/sprites/tiles/terrain_undiscovered_100px.png',
-  barrier:      '', // target: /sprites/tiles/terrain_barrier_100px.png, pink placeholder until the art exists
+  barrier:      '/sprites/tiles/terrain_barrier_100px.png',
   ruin:         '/sprites/buildings/ruin_standard_100px.png',
   strongholdRuin: '/sprites/buildings/ruin_stronghold_100px.png',
 });

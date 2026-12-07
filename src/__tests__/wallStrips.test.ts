@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RENDER } from '../../config/render';
 import { TERRAIN_RENDER } from '../../config/terrain';
@@ -68,8 +69,9 @@ describe('PNG wall strips', () => {
     useTerrainTransitionStore.setState(originalTransition, true);
   });
 
-  it('uses the missing sprite slot and positions fog-aware strips on both edges', () => {
-    expect(TILE_SPRITE.barrier).toBe('');
+  it('renders the registered sprite on fog-free strips and fog on unrevealed edges', () => {
+    expect(TILE_SPRITE.barrier).toBe(`${import.meta.env.BASE_URL}sprites/tiles/terrain_barrier_100px.png`);
+    expect(existsSync(new URL('../../public/sprites/tiles/terrain_barrier_100px.png', import.meta.url))).toBe(true);
     expect(TILE_SPRITE.unrevealed).toBeTruthy();
     const markup = renderToStaticMarkup(createElement(GridRenderer));
     const rows = wallRows(markup);
@@ -81,11 +83,12 @@ describe('PNG wall strips', () => {
     expect(rows[0]).toContain('left:0');
     expect(rows[0]).toContain(`width:${borderPx}px`);
     expect(rows[1]).toContain(`left:${borderPx + MAP.GRID_WIDTH * tileSize}px`);
-    expect(rows[1].match(/class="missing-sprite"/g)).toHaveLength(TERRAIN_RENDER.BORDER_COLS);
+    expect(rows[1]).toContain(`background-image:url(&quot;${TILE_SPRITE.barrier}&quot;)`);
+    expect(rows[1]).not.toContain('class="missing-sprite"');
     expect(rows[3]).toContain(`background-image:url(&quot;${TILE_SPRITE.unrevealed}&quot;)`);
-    expect(rows[4].match(/class="missing-sprite"/g)).toHaveLength(TERRAIN_RENDER.BORDER_COLS);
-    expect(rows[6].match(/class="missing-sprite"/g)).toHaveLength(TERRAIN_RENDER.BORDER_COLS);
-    expect(rows[7].match(/class="missing-sprite"/g)).toHaveLength(TERRAIN_RENDER.BORDER_COLS);
+    expect(rows[4]).toContain(`background-image:url(&quot;${TILE_SPRITE.barrier}&quot;)`);
+    expect(rows[6]).toContain(`background-image:url(&quot;${TILE_SPRITE.barrier}&quot;)`);
+    expect(rows[7]).toContain(`background-image:url(&quot;${TILE_SPRITE.barrier}&quot;)`);
     expect(rows[6]).toContain(`top:${3 * tileSize}px`);
   });
 
@@ -94,14 +97,12 @@ describe('PNG wall strips', () => {
     expect(renderToStaticMarkup(createElement(GridRenderer))).not.toContain('wall-strip-row');
   });
 
-  it('repeats a registered barrier sprite for revealed edge tiles', () => {
+  it('renders placeholders for a missing barrier sprite', () => {
     const previous = TILE_SPRITE.barrier;
-    TILE_SPRITE.barrier = '/test-wall.png';
+    TILE_SPRITE.barrier = '';
     try {
       const rows = wallRows(renderToStaticMarkup(createElement(GridRenderer)));
-      expect(rows[1]).toContain('background-image:url(&quot;/test-wall.png&quot;)');
-      expect(rows[1]).toContain(`background-size:${RENDER.TILE_SIZE_DESKTOP}px ${RENDER.TILE_SIZE_DESKTOP}px`);
-      expect(rows[1]).not.toContain('class="missing-sprite"');
+      expect(rows[1].match(/class="missing-sprite"/g)).toHaveLength(TERRAIN_RENDER.BORDER_COLS);
       expect(rows[0]).toContain(`background-image:url(&quot;${TILE_SPRITE.unrevealed}&quot;)`);
     } finally {
       TILE_SPRITE.barrier = previous;

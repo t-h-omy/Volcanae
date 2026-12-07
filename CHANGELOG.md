@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.2 - Basalt Wall artwork
+
+Basic graphics now show the Basalt Wall sprite in place of the pink placeholders.
+
 ### v0.136.1 - Basalt Wall fallback and tuning
 
 Basic graphics and devices without WebGL2 now show a fog-aware Basalt Wall using placeholder art until the PNG sprite is available. The terrain tuning panel now includes Basalt Wall controls.
