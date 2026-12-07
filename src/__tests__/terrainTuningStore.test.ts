@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TERRAIN_LOOK, TERRAIN_TUNING_SCHEMA } from '../../config/terrain';
 import { getTerrainLook } from '../terrain/terrainLook';
+import { packTerrainUniforms } from '../terrain/terrainUniforms';
 import { useTerrainTuningStore } from '../terrain/terrainTuningStore';
 
 function flattenNumeric(value: unknown, path = ''): string[] {
@@ -39,13 +40,46 @@ describe('terrain tuning store', () => {
       group.params.map(([key]) => `${group.path}.${key}`),
     );
     const lookPaths = flattenNumeric(TERRAIN_LOOK);
-    const deferredBarrierPaths = flattenNumeric(TERRAIN_LOOK.terrain.barrier, 'terrain.barrier');
 
     expect(new Set(schemaPaths).size).toBe(schemaPaths.length);
-    expect(schemaPaths.some((path) => path.startsWith('terrain.barrier.'))).toBe(false);
-    expect([...schemaPaths].sort()).toEqual(
-      lookPaths.filter((path) => !deferredBarrierPaths.includes(path)).sort(),
-    );
+    expect([...schemaPaths].sort()).toEqual([...lookPaths].sort());
+  });
+
+  it('sets, clamps, resets, exports, and imports the Basalt Wall glow', () => {
+    const store = useTerrainTuningStore.getState();
+    const group = TERRAIN_TUNING_SCHEMA.find((item) => item.path === 'terrain.barrier');
+    const glow = group?.params.find(([key]) => key === 'glow');
+    expect(group?.label).toBe('Basalt Wall');
+    expect(glow).toBeDefined();
+    const min = glow![2];
+    const max = glow![3];
+    const value = (min + max) / 2;
+    const revision = store.revision;
+
+    store.setValue('terrain.barrier', 'glow', value);
+    expect(getTerrainLook().terrain.barrier.glow).toBe(value);
+    expect(packTerrainUniforms(getTerrainLook()).barGlow).toBe(value);
+    expect(useTerrainTuningStore.getState().revision).toBeGreaterThan(revision);
+    const exported: unknown = JSON.parse(JSON.stringify(useTerrainTuningStore.getState().exportValues()));
+    expect(exported).toMatchObject({ terrain: { barrier: { glow: value } } });
+
+    store.setValue('terrain.barrier', 'glow', max + 1);
+    expect(getTerrainLook().terrain.barrier.glow).toBe(max);
+    store.setValue('terrain.barrier', 'glow', min - 1);
+    expect(getTerrainLook().terrain.barrier.glow).toBe(min);
+    store.resetGroup('terrain.barrier');
+    expect(getTerrainLook().terrain.barrier).toEqual(TERRAIN_LOOK.terrain.barrier);
+
+    expect(store.importValues(exported)).toBeGreaterThan(0);
+    expect(getTerrainLook().terrain.barrier.glow).toBe(value);
+  });
+
+  it('imports an older export without a barrier group', () => {
+    const store = useTerrainTuningStore.getState();
+    const oldExport = store.exportValues();
+    const terrain = Object.fromEntries(Object.entries(oldExport.terrain).filter(([key]) => key !== 'barrier'));
+    expect(store.importValues({ ...oldExport, terrain })).toBeGreaterThan(0);
+    expect(getTerrainLook().terrain.barrier).toEqual(TERRAIN_LOOK.terrain.barrier);
   });
 
   it('clamps a value and leaves all other look values at the config defaults', () => {

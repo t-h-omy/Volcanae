@@ -1142,6 +1142,12 @@ export default function GridRenderer() {
           ...(spellCasterPath ? { '--spell-target-color': MAGIC_PATH_COLORS[spellCasterPath].primary } : {}),
         }}
       >
+        {terrainMode !== 'shader' && Array.from({ length: MAP.GRID_HEIGHT }, (_, y) => (
+          <React.Fragment key={y}>
+            <WallStripRow y={y} side="left" tileSize={tileSize} />
+            <WallStripRow y={y} side="right" tileSize={tileSize} />
+          </React.Fragment>
+        ))}
         <div
           className="grid-playfield"
           style={{
@@ -1234,6 +1240,43 @@ export default function GridRenderer() {
     </div>
   );
 }
+
+const WallStripRow = React.memo(function WallStripRow({
+  y,
+  side,
+  tileSize,
+}: {
+  y: number;
+  side: 'left' | 'right';
+  tileSize: number;
+}) {
+  const edgeX = side === 'left' ? 0 : MAP.GRID_WIDTH - 1;
+  const edgeFogFree = useGameStore((state) => {
+    const tile = state.grid[y]?.[edgeX];
+    return !!tile && isFogFree(tile, y);
+  });
+  const lavaFlowHere = useTerrainTransitionStore((state) => state.lavaFlow?.row === y);
+  const sprite = edgeFogFree || lavaFlowHere ? TILE_SPRITE.barrier : TILE_SPRITE.unrevealed;
+  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
+
+  return (
+    <div
+      className={`wall-strip-row wall-strip-row--${side}`}
+      aria-hidden="true"
+      style={{
+        left: side === 'left' ? 0 : borderPx + MAP.GRID_WIDTH * tileSize,
+        top: y * tileSize,
+        width: borderPx,
+        height: tileSize,
+        ...(sprite ? { backgroundImage: `url("${sprite}")`, backgroundSize: `${tileSize}px ${tileSize}px` } : {}),
+      }}
+    >
+      {!sprite && Array.from({ length: TERRAIN_RENDER.BORDER_COLS }, (_, index) => (
+        <MissingSprite key={index} size={tileSize} />
+      ))}
+    </div>
+  );
+});
 
 // ============================================================================
 // TILE CELL (memoised)

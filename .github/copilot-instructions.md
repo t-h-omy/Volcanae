@@ -24,5 +24,6 @@
     - JS timings live in `config/animation.ts`, CSS-only timings and sizes use component custom properties, colors use tokens, input stays enabled, VFX appear only on revealed tiles, and reduced motion is honored.
 11. **Terrain and display rules:**
     - Art data: the GLSL strings in `src/terrain/terrainShader.ts` and the pixel recipe in `src/statusSpriteVariants.ts` keep their color and shape constants inline. Everything tuned per terrain, status or object comes from `config/terrain.ts`. Shader changes are delivered by the developer, never written by the agent.
+    - The Basalt Wall is a render border. DOM layers live inside `.grid-playfield` and keep playfield tile coordinates. Texture coordinates add `TERRAIN_RENDER.BORDER_COLS` and only `terrainMapEncoding.ts` and `terrainRenderer.ts` convert. The logic grid never gets wider.
     - Reduced motion is the root class `reduce-motion` on `<html>`. CSS uses `:root.reduce-motion` selectors, JS uses `isReducedMotion()`. No `prefers-reduced-motion` media blocks.
     - Every dismissible overlay, popup or panel registers with `useBackDismiss(handler, priority, active)` and a `BACK_PRIORITY` entry. Forced-choice overlays pass a `null` handler.

@@ -193,7 +193,7 @@ export const TERRAIN_RESOURCE_SPRITE: Partial<Record<TileType, string>> = withBa
 });
 
 /** Maps every TileType value plus special keys to a sprite path (empty = missing). */
-export const TILE_SPRITE: Partial<Record<TileType | 'lava' | 'unrevealed' | 'ruin' | 'strongholdRuin', string>> = withBase({
+export const TILE_SPRITE: Partial<Record<TileType | 'lava' | 'unrevealed' | 'barrier' | 'ruin' | 'strongholdRuin', string>> = withBase({
   EMPTY:        '/sprites/tiles/terrain_grass_100px.png',
   PLAINS:       '/sprites/tiles/terrain_grass_100px.png',
   FOREST:       '/sprites/tiles/terrain_grass_100px.png',
@@ -202,6 +202,7 @@ export const TILE_SPRITE: Partial<Record<TileType | 'lava' | 'unrevealed' | 'rui
   WATER:        '/sprites/tiles/terrain_water_100px.png',
   lava:         '/sprites/tiles/terrain_lava_100px.png',
   unrevealed:   '/sprites/tiles/terrain_undiscovered_100px.png',
+  barrier:      '', // target: /sprites/tiles/terrain_barrier_100px.png, pink placeholder until the art exists
   ruin:         '/sprites/buildings/ruin_standard_100px.png',
   strongholdRuin: '/sprites/buildings/ruin_stronghold_100px.png',
 });
