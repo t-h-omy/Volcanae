@@ -245,6 +245,7 @@ export default function GridRenderer() {
   const userZoom = useZoomStore((s) => s.zoom);
 
   const tileSize = useTileSize();
+  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
   const viewportRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -403,13 +404,13 @@ export default function GridRenderer() {
     const isInitialPlacement = initialCameraPlacementRef.current === 'pending';
     if (isInitialPlacement) initialCameraPlacementRef.current = 'applying';
     const nextOffset = moveCamera({
-      x: viewportW / 2 - (overviewZoom !== null
+      x: viewportW / 2 - (borderPx + (overviewZoom !== null
         ? MAP.GRID_WIDTH * tileSize / 2
-        : cameraTarget.x * tileSize + tileSize / 2) * currentZoom,
+        : cameraTarget.x * tileSize + tileSize / 2)) * currentZoom,
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
     }, currentZoom);
     if (isInitialPlacement) initialCameraOffsetRef.current = nextOffset;
-  }, [cameraTarget, tileSize, overviewZoom, moveCamera]);
+  }, [cameraTarget, tileSize, borderPx, overviewZoom, moveCamera]);
 
   // ── Pan / Drag handlers ──
   // On desktop: drag is activated only while RMB is held.
@@ -1110,6 +1111,7 @@ export default function GridRenderer() {
   // ── Render ──
   const gridWidth = MAP.GRID_WIDTH * tileSize;
   const gridHeight = MAP.GRID_HEIGHT * tileSize;
+  const fullWidth = (MAP.GRID_WIDTH + 2 * TERRAIN_RENDER.BORDER_COLS) * tileSize;
 
   return (
     <div
@@ -1131,10 +1133,8 @@ export default function GridRenderer() {
         ref={containerRef}
         style={{
           ...MAGIC_PATH_CSS_VARS,
-          width: gridWidth,
+          width: fullWidth,
           height: gridHeight,
-          gridTemplateColumns: `repeat(${MAP.GRID_WIDTH}, ${tileSize}px)`,
-          gridTemplateRows: `repeat(${MAP.GRID_HEIGHT}, ${tileSize}px)`,
           // Transform origin is set to 0 0 so the scale is anchored at the
           // container origin, matching the offset arithmetic used throughout.
           transformOrigin: '0 0',
@@ -1142,8 +1142,26 @@ export default function GridRenderer() {
           ...(spellCasterPath ? { '--spell-target-color': MAGIC_PATH_COLORS[spellCasterPath].primary } : {}),
         }}
       >
-        {grid.map((row, y) =>
-          row.map((tile, x) => {
+        {terrainMode !== 'shader' && Array.from({ length: MAP.GRID_HEIGHT }, (_, y) => (
+          <React.Fragment key={y}>
+            <WallStripRow y={y} side="left" tileSize={tileSize} />
+            <WallStripRow y={y} side="right" tileSize={tileSize} />
+          </React.Fragment>
+        ))}
+        <div
+          className="grid-playfield"
+          style={{
+            left: borderPx,
+            top: 0,
+            width: gridWidth,
+            height: gridHeight,
+            display: 'grid',
+            gridTemplateColumns: `repeat(${MAP.GRID_WIDTH}, ${tileSize}px)`,
+            gridTemplateRows: `repeat(${MAP.GRID_HEIGHT}, ${tileSize}px)`,
+          }}
+        >
+          {grid.map((row, y) =>
+            row.map((tile, x) => {
             const building = tile.buildingId ? buildings[tile.buildingId] : undefined;
             const unit = tile.unitId && deathGhosts.get(tile.unitId)?.variant !== 'dying-in-place'
               ? units[tile.unitId]
@@ -1197,21 +1215,22 @@ export default function GridRenderer() {
                 isMagePortal={isMagePortal}
               />
             );
-          }),
-        )}
-        <CaptureIndicatorLayer tileSize={tileSize} />
-        <BuildIndicatorLayer tileSize={tileSize} />
-        <LevelUpIndicatorLayer tileSize={tileSize} />
-        <DamageFloaterLayer tileSize={tileSize} />
-        <LeashLineLayer tileSize={tileSize} />
-        <CrystalTowerConnectionLayer tileSize={tileSize} />
-        <CharcoalKilnConnectionLayer tileSize={tileSize} />
-        <ProjectileLayer />
-        <SlideKillGhostLayer tileSize={tileSize} />
-        <ShockwaveLayer />
-        <CleaveVfxLayer tileSize={tileSize} />
-        <TileVfxLayer tileSize={tileSize} />
-        <LineVfxLayer tileSize={tileSize} />
+            }),
+          )}
+          <CaptureIndicatorLayer tileSize={tileSize} />
+          <BuildIndicatorLayer tileSize={tileSize} />
+          <LevelUpIndicatorLayer tileSize={tileSize} />
+          <DamageFloaterLayer tileSize={tileSize} />
+          <LeashLineLayer tileSize={tileSize} />
+          <CrystalTowerConnectionLayer tileSize={tileSize} />
+          <CharcoalKilnConnectionLayer tileSize={tileSize} />
+          <ProjectileLayer />
+          <SlideKillGhostLayer tileSize={tileSize} />
+          <ShockwaveLayer />
+          <CleaveVfxLayer tileSize={tileSize} />
+          <TileVfxLayer tileSize={tileSize} />
+          <LineVfxLayer tileSize={tileSize} />
+        </div>
       </div>
       {terrainMode === 'shader' && <canvas ref={fogCanvasRef} className="terrain-fog-canvas" aria-hidden="true" />}
       <div className="zoom-controls">
@@ -1221,6 +1240,43 @@ export default function GridRenderer() {
     </div>
   );
 }
+
+const WallStripRow = React.memo(function WallStripRow({
+  y,
+  side,
+  tileSize,
+}: {
+  y: number;
+  side: 'left' | 'right';
+  tileSize: number;
+}) {
+  const edgeX = side === 'left' ? 0 : MAP.GRID_WIDTH - 1;
+  const edgeFogFree = useGameStore((state) => {
+    const tile = state.grid[y]?.[edgeX];
+    return !!tile && isFogFree(tile, y);
+  });
+  const lavaFlowHere = useTerrainTransitionStore((state) => state.lavaFlow?.row === y);
+  const sprite = edgeFogFree || lavaFlowHere ? TILE_SPRITE.barrier : TILE_SPRITE.unrevealed;
+  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
+
+  return (
+    <div
+      className={`wall-strip-row wall-strip-row--${side}`}
+      aria-hidden="true"
+      style={{
+        left: side === 'left' ? 0 : borderPx + MAP.GRID_WIDTH * tileSize,
+        top: y * tileSize,
+        width: borderPx,
+        height: tileSize,
+        ...(sprite ? { backgroundImage: `url("${sprite}")`, backgroundSize: `${tileSize}px ${tileSize}px` } : {}),
+      }}
+    >
+      {!sprite && Array.from({ length: TERRAIN_RENDER.BORDER_COLS }, (_, index) => (
+        <MissingSprite key={index} size={tileSize} />
+      ))}
+    </div>
+  );
+});
 
 // ============================================================================
 // TILE CELL (memoised)

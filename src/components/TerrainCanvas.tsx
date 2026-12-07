@@ -5,7 +5,7 @@ import { MAP } from '../../config/map';
 import { useGameStore } from '../gameStore';
 import { useGraphicsOptionsStore, isReducedMotion } from '../graphicsOptionsStore';
 import { GridLineMode, GraphicsQuality } from '../types';
-import { encodeTerrainMap } from '../terrain/terrainMapEncoding';
+import { encodeTerrainMap, TERRAIN_TEXTURE_WIDTH, writeFogValue } from '../terrain/terrainMapEncoding';
 import { activatePendingLifts, fogValueAt, isFogFree, planFogLift, snapshotRevealed } from '../terrain/fogLift';
 import { getGraveZoneMap } from '../graveZoneSystem';
 import { advanceGraveZoneFade, createGraveZoneFadeState } from '../terrain/graveZoneFade';
@@ -35,7 +35,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
   const rendererRef = useRef<TerrainRenderer | null>(null);
   const fogRendererRef = useRef<TerrainRenderer | null>(null);
   const lavaFlowRef = useRef(useTerrainTransitionStore.getState().lavaFlow);
-  const mapRef = useRef<Uint8Array<ArrayBufferLike>>(new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4));
+  const mapRef = useRef<Uint8Array<ArrayBufferLike>>(new Uint8Array(TERRAIN_TEXTURE_WIDTH * MAP.GRID_HEIGHT * 4));
   const zoneMapDataRef = useRef<Uint8Array<ArrayBufferLike>>(new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4));
   const zoneFadeStateRef = useRef(createGraveZoneFadeState());
   const zoneMapRef = useRef(getGraveZoneMap(useGameStore.getState().buildings));
@@ -258,7 +258,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
           const wasLifting = liftStartsRef.current.size > 0;
           for (const [index, startMs] of liftStartsRef.current) {
             const value = fogValueAt(startMs, now, liftMs);
-            mapRef.current[index * 4 + 2] = value;
+            writeFogValue(mapRef.current, index, value);
             updatedFog = true;
             if (value === 0) liftStartsRef.current.delete(index);
           }
@@ -325,7 +325,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
                 x: containerRect.left - viewportRect.left,
                 y: containerRect.top - viewportRect.top,
               },
-              tileCss: containerRect.width / MAP.GRID_WIDTH,
+              tileCss: containerRect.width / TERRAIN_TEXTURE_WIDTH,
               dpr,
               timeS: (now / 1000) % TERRAIN_RENDER.TIME_WRAP_S,
               animate: !reducedMotion,
@@ -335,6 +335,7 @@ export default function TerrainCanvas({ viewportRef, containerRef, fogCanvasRef 
                 : TERRAIN_RENDER.GRID_ALPHA_SHADER[options.gridLines],
               fogSplit: true,
               lavaFlow: lavaFlowUniform,
+              barPulse: !reducedMotion && options.quality === GraphicsQuality.HIGH,
             };
             rendererRef.current.render(frame);
             fogRendererRef.current.render(frame);

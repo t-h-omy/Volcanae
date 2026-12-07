@@ -28,6 +28,8 @@ export interface PackedTerrainUniforms {
   fogLift: [number, number, number, number];
   saddle: number;
   zone: [number, number, number, number];
+  bar: [number, number, number, number];
+  barGlow: number;
 }
 
 export function packTerrainUniforms(look: TerrainLook): PackedTerrainUniforms {
@@ -78,5 +80,12 @@ export function packTerrainUniforms(look: TerrainLook): PackedTerrainUniforms {
       look.terrain.graveZones.blend,
       look.terrain.graveZones.noise,
     ],
+    bar: [
+      look.terrain.barrier.blend,
+      look.terrain.barrier.noise,
+      look.terrain.barrier.wallHeight,
+      look.terrain.barrier.detail,
+    ],
+    barGlow: look.terrain.barrier.glow,
   };
 }

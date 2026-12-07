@@ -8,6 +8,7 @@ import {
   type TerrainUniformName,
 } from './terrainShader';
 import { packTerrainUniforms } from './terrainUniforms';
+import { padPlayfieldTexels, TERRAIN_TEXTURE_WIDTH } from './terrainMapEncoding';
 
 export interface TerrainRenderFrame {
   widthPx: number;
@@ -21,6 +22,7 @@ export interface TerrainRenderFrame {
   gridAlpha: number;
   fogSplit: boolean;
   lavaFlow: [number, number];
+  barPulse: boolean;
 }
 
 export interface TerrainRenderer {
@@ -91,6 +93,7 @@ export function createTerrainRenderer(
     gl.deleteProgram(program);
     return null;
   }
+  const zoneTextureBuffer = new Uint8Array(TERRAIN_TEXTURE_WIDTH * MAP.GRID_HEIGHT * 4);
 
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -110,12 +113,12 @@ export function createTerrainRenderer(
     gl.TEXTURE_2D,
     0,
     gl.RGBA8,
-    MAP.GRID_WIDTH,
+    TERRAIN_TEXTURE_WIDTH,
     MAP.GRID_HEIGHT,
     0,
     gl.RGBA,
     gl.UNSIGNED_BYTE,
-    new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4),
+    new Uint8Array(TERRAIN_TEXTURE_WIDTH * MAP.GRID_HEIGHT * 4),
   );
 
   gl.activeTexture(gl.TEXTURE0 + TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
@@ -129,12 +132,12 @@ export function createTerrainRenderer(
     gl.TEXTURE_2D,
     0,
     gl.RGBA8,
-    MAP.GRID_WIDTH,
+    TERRAIN_TEXTURE_WIDTH,
     MAP.GRID_HEIGHT,
     0,
     gl.RGBA,
     gl.UNSIGNED_BYTE,
-    new Uint8Array(MAP.GRID_WIDTH * MAP.GRID_HEIGHT * 4),
+    new Uint8Array(TERRAIN_TEXTURE_WIDTH * MAP.GRID_HEIGHT * 4),
   );
 
   const locations = new Map<TerrainUniformName, WebGLUniformLocation | null>();
@@ -153,13 +156,23 @@ export function createTerrainRenderer(
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAP.GRID_WIDTH, MAP.GRID_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TERRAIN_TEXTURE_WIDTH, MAP.GRID_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, data);
     },
     setZoneMap(data) {
       gl.activeTexture(gl.TEXTURE0 + TERRAIN_RENDER.ZONE_TEXTURE_UNIT);
       gl.bindTexture(gl.TEXTURE_2D, zoneTexture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAP.GRID_WIDTH, MAP.GRID_HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        TERRAIN_TEXTURE_WIDTH,
+        MAP.GRID_HEIGHT,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        padPlayfieldTexels(data, zoneTextureBuffer),
+      );
       gl.activeTexture(gl.TEXTURE0);
     },
     render(frame) {
@@ -178,7 +191,7 @@ export function createTerrainRenderer(
       gl.uniform2f(locations.get('uOff') ?? null, frame.offsetCss.x, frame.offsetCss.y);
       gl.uniform1f(locations.get('uScale') ?? null, frame.tileCss);
       gl.uniform1f(locations.get('uDpr') ?? null, frame.dpr);
-      gl.uniform2f(locations.get('uGrid') ?? null, MAP.GRID_WIDTH, MAP.GRID_HEIGHT);
+      gl.uniform2f(locations.get('uGrid') ?? null, TERRAIN_TEXTURE_WIDTH, MAP.GRID_HEIGHT);
       gl.uniform1f(locations.get('uTime') ?? null, frame.timeS);
       gl.uniform1f(locations.get('uAnim') ?? null, frame.animate ? 1 : 0);
       gl.uniform4fv(locations.get('uTP') ?? null, packed.tp);
@@ -194,6 +207,8 @@ export function createTerrainRenderer(
       gl.uniform4f(locations.get('uFogLift') ?? null, packed.fogLift[0], packed.fogLift[1], packed.fogLift[2], packed.fogLift[3]);
       gl.uniform1f(locations.get('uSaddle') ?? null, packed.saddle);
       gl.uniform4f(locations.get('uZone') ?? null, packed.zone[0], packed.zone[1], packed.zone[2], packed.zone[3]);
+      gl.uniform4fv(locations.get('uBar') ?? null, packed.bar);
+      gl.uniform2f(locations.get('uBarGlow') ?? null, packed.barGlow, frame.barPulse ? 1 : 0);
       gl.uniform1f(locations.get('uGridA') ?? null, frame.gridAlpha);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);

@@ -2,6 +2,7 @@ import { ANIMATION } from '../config/animation';
 import { MAP } from '../config/map';
 
 export function getResonanceOverviewZoom(viewportWidth: number, tileSize: number, zoom: number): number {
+  // The wall is intentionally excluded from the overview fit.
   return Math.min(zoom, viewportWidth / (MAP.GRID_WIDTH * tileSize));
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createResonanceLightningPaths, getResonanceOverviewZoom } from '../resonanceVfx';
 import { MAP } from '../../config/map';
+import { RENDER } from '../../config/render';
 
 describe('resonance overview zoom', () => {
   it.each([240, 320, 390, 480])('fits every column in a %ipx viewport, even below manual zoom limits', (width) => {
@@ -11,6 +12,16 @@ describe('resonance overview zoom', () => {
 
   it('does not zoom in when the playfield already fits', () => {
     expect(getResonanceOverviewZoom(1920, 80, 0.5)).toBe(0.5);
+  });
+
+  it('continues to fit the playfield width without including the wall', () => {
+    const tileSize = RENDER.TILE_SIZE_DESKTOP;
+    const viewportWidth = MAP.GRID_WIDTH * tileSize;
+    const zoom = getResonanceOverviewZoom(viewportWidth, tileSize, 1);
+
+    expect(MAP.GRID_WIDTH * tileSize * zoom).toBe(viewportWidth);
+    expect(zoom).toBe(viewportWidth / (MAP.GRID_WIDTH * tileSize));
+    expect(zoom).toBe(1);
   });
 });
 

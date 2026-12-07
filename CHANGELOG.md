@@ -1,5 +1,17 @@
 # Changelog
 
+### v0.136.2 - Basalt Wall artwork
+
+Basic graphics now show the Basalt Wall sprite in place of the pink placeholders.
+
+### v0.136.1 - Basalt Wall fallback and tuning
+
+Basic graphics and devices without WebGL2 now show a fog-aware Basalt Wall using placeholder art until the PNG sprite is available. The terrain tuning panel now includes Basalt Wall controls.
+
+### v0.136.0 - Basalt Wall
+
+The playfield is framed by an impassable Basalt Wall on both sides, with the camera reaching its outer edge.
+
 ### v0.135.9 - Loading until the map is drawn
 
 The loading screen now waits for decoded sprites, fonts, status variants and terrain, then fades into a map already centered on the stronghold. Returning to the app covers slow graphics restoration without moving the camera.
