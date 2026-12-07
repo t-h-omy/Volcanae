@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RENDER } from '../../config/render';
+import { TERRAIN_RENDER } from '../../config/terrain';
 import { useAnimationStore } from '../animationStore';
 import { attachCameraContainer, getCameraPose, setCameraTarget } from '../cameraRig';
 import GridRenderer from '../components/GridRenderer';
@@ -84,7 +85,7 @@ describe('GridRenderer initial camera placement', () => {
     cleanups = [];
     container = {
       style: {},
-      offsetWidth: MAP.GRID_WIDTH * RENDER.TILE_SIZE_DESKTOP,
+      offsetWidth: (MAP.GRID_WIDTH + 2 * TERRAIN_RENDER.BORDER_COLS) * RENDER.TILE_SIZE_DESKTOP,
       offsetHeight: MAP.GRID_HEIGHT * RENDER.TILE_SIZE_DESKTOP,
     };
     vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
@@ -130,5 +131,24 @@ describe('GridRenderer initial camera placement', () => {
     render();
     expect(getCameraPose()).toEqual(initialPose);
     expect(requestAnimationFrame).toHaveBeenCalled();
+  });
+
+  it('centers targets on both edge columns from the playfield origin inside the full-width clamp', () => {
+    const tileSize = RENDER.TILE_SIZE_DESKTOP;
+    const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
+    const viewportWidth = 320;
+    const maxLeft = viewportWidth - container.offsetWidth;
+
+    for (const x of [0, MAP.GRID_WIDTH - 1]) {
+      resetHooks();
+      setCameraTarget({ x, y: 29, zoom: 1 }, { animate: false, durationMs: 0 });
+      render();
+      const actualOffset = (hooks.states[2] as { x: number }).x;
+      const requestedOffset = viewportWidth / 2 - (borderPx + x * tileSize + tileSize / 2);
+
+      expect(requestedOffset).toBeGreaterThan(maxLeft);
+      expect(requestedOffset).toBeLessThan(0);
+      expect(actualOffset).toBe(requestedOffset);
+    }
   });
 });

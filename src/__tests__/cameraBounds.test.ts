@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RENDER } from '../../config/render';
+import { MAP } from '../../config/map';
+import { TERRAIN_RENDER } from '../../config/terrain';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
 
 const NO_OVERSCROLL = { LEFT_PX: 0, RIGHT_PX: 0, TOP_PX: 0, BOTTOM_PX: 0 };
@@ -7,6 +9,16 @@ const OVERSCROLL = { LEFT_PX: 10, RIGHT_PX: 20, TOP_PX: 30, BOTTOM_PX: 40 };
 const dims = { zoom: 2, viewportW: 100, viewportH: 200, mapW: 100, mapH: 150 };
 
 describe('clampCameraOffset', () => {
+  it('clamps at the outer edges of the full wall-and-playfield width', () => {
+    const mapW = (MAP.GRID_WIDTH + 2 * TERRAIN_RENDER.BORDER_COLS) * RENDER.TILE_SIZE_DESKTOP;
+    const mapDims = { zoom: 1, viewportW: mapW - 1, viewportH: 200, mapW, mapH: 150 };
+    const bounds = RENDER.CAMERA_OVERSCROLL;
+
+    expect(clampCameraOffset({ x: 1, y: 0 }, mapDims, bounds).x).toBe(bounds.LEFT_PX);
+    expect(clampCameraOffset({ x: -mapW, y: 0 }, mapDims, bounds).x)
+      .toBe(mapDims.viewportW - mapW - bounds.RIGHT_PX);
+  });
+
   it('clamps offsets above the start bound to the start overscroll', () => {
     expect(clampCameraOffset({ x: 500, y: 500 }, dims, OVERSCROLL)).toEqual({
       x: OVERSCROLL.LEFT_PX,

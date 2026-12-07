@@ -7,6 +7,7 @@ export const TERRAIN_LOOK = {
     canyon: { blend: 0.25, noise: 0.22, wallHeight: 0.275, detail: 1 },
     water: { blend: 0.25, noise: 0.22, foam: 0.7, waves: 0.7 },
     lava: { blend: 0.25, noise: 0.22, crust: 0.5, glow: 0.5, previewHeat: 0.7, previewBlend: 0.5, previewNoise: 0.4 },
+    barrier: { blend: 0.25, noise: 0.22, wallHeight: 0.45, detail: 0.2, glow: 0.25 },
     connect: { diagonal: 0.4 },
     graveZones: { blend: 0.2, noise: 0.12, emberRot: 0.85, blessing: 0.85 },
     fog: { blend: 0.25, noise: 0.22, shadow: 0.5, contrast: 0.6, liftMs: 900, liftStaggerMs: 300, liftBillow: 0.3, liftDrift: 0.35, liftThin: 0.33, liftBillowSpeed: 0.6 },
@@ -42,6 +43,8 @@ export const TERRAIN_TUNING_SCHEMA = [
 export const TERRAIN_TUNING = { STEPS: 40, PANEL_MAX_HEIGHT_VH: 44 } as const;
 
 export const TERRAIN_RENDER = {
+  /** Tiles of wall per side, render only. */
+  BORDER_COLS: 3,
   /** Device pixel ratio cap and terrain animation frame rate per graphics quality. BASIC uses the PNG tiles. */
   QUALITY: {
     HIGH: { MAX_DPR: 2, ANIM_FPS: 30 },
@@ -68,6 +71,7 @@ export const TERRAIN_RENDER = {
   /** Texture unit reserved for the grave-zone intensity map. */
   ZONE_TEXTURE_UNIT: 1,
 } as const satisfies {
+  BORDER_COLS: number;
   QUALITY: Record<Exclude<GraphicsQuality, 'BASIC'>, { MAX_DPR: number; ANIM_FPS: number }>;
   GRID_ALPHA_SHADER: Record<Exclude<GridLineMode, 'OFF'>, number>;
   GRID_ALPHA_DOM: Record<Exclude<GridLineMode, 'OFF'>, number>;

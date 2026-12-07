@@ -93,5 +93,12 @@ describe('packTerrainUniforms', () => {
       TERRAIN_LOOK.terrain.graveZones.blend,
       TERRAIN_LOOK.terrain.graveZones.noise,
     ]);
+    expect(packed.bar).toEqual([
+      TERRAIN_LOOK.terrain.barrier.blend,
+      TERRAIN_LOOK.terrain.barrier.noise,
+      TERRAIN_LOOK.terrain.barrier.wallHeight,
+      TERRAIN_LOOK.terrain.barrier.detail,
+    ]);
+    expect(packed.barGlow).toBe(TERRAIN_LOOK.terrain.barrier.glow);
   });
 });

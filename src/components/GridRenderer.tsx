@@ -403,9 +403,9 @@ export default function GridRenderer() {
     const isInitialPlacement = initialCameraPlacementRef.current === 'pending';
     if (isInitialPlacement) initialCameraPlacementRef.current = 'applying';
     const nextOffset = moveCamera({
-      x: viewportW / 2 - (overviewZoom !== null
+      x: viewportW / 2 - (borderPx + (overviewZoom !== null
         ? MAP.GRID_WIDTH * tileSize / 2
-        : cameraTarget.x * tileSize + tileSize / 2) * currentZoom,
+        : cameraTarget.x * tileSize + tileSize / 2)) * currentZoom,
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
     }, currentZoom);
     if (isInitialPlacement) initialCameraOffsetRef.current = nextOffset;
@@ -1110,6 +1110,8 @@ export default function GridRenderer() {
   // ── Render ──
   const gridWidth = MAP.GRID_WIDTH * tileSize;
   const gridHeight = MAP.GRID_HEIGHT * tileSize;
+  const borderPx = TERRAIN_RENDER.BORDER_COLS * tileSize;
+  const fullWidth = (MAP.GRID_WIDTH + 2 * TERRAIN_RENDER.BORDER_COLS) * tileSize;
 
   return (
     <div
@@ -1131,10 +1133,8 @@ export default function GridRenderer() {
         ref={containerRef}
         style={{
           ...MAGIC_PATH_CSS_VARS,
-          width: gridWidth,
+          width: fullWidth,
           height: gridHeight,
-          gridTemplateColumns: `repeat(${MAP.GRID_WIDTH}, ${tileSize}px)`,
-          gridTemplateRows: `repeat(${MAP.GRID_HEIGHT}, ${tileSize}px)`,
           // Transform origin is set to 0 0 so the scale is anchored at the
           // container origin, matching the offset arithmetic used throughout.
           transformOrigin: '0 0',
@@ -1142,8 +1142,20 @@ export default function GridRenderer() {
           ...(spellCasterPath ? { '--spell-target-color': MAGIC_PATH_COLORS[spellCasterPath].primary } : {}),
         }}
       >
-        {grid.map((row, y) =>
-          row.map((tile, x) => {
+        <div
+          className="grid-playfield"
+          style={{
+            left: borderPx,
+            top: 0,
+            width: gridWidth,
+            height: gridHeight,
+            display: 'grid',
+            gridTemplateColumns: `repeat(${MAP.GRID_WIDTH}, ${tileSize}px)`,
+            gridTemplateRows: `repeat(${MAP.GRID_HEIGHT}, ${tileSize}px)`,
+          }}
+        >
+          {grid.map((row, y) =>
+            row.map((tile, x) => {
             const building = tile.buildingId ? buildings[tile.buildingId] : undefined;
             const unit = tile.unitId && deathGhosts.get(tile.unitId)?.variant !== 'dying-in-place'
               ? units[tile.unitId]
@@ -1197,21 +1209,22 @@ export default function GridRenderer() {
                 isMagePortal={isMagePortal}
               />
             );
-          }),
-        )}
-        <CaptureIndicatorLayer tileSize={tileSize} />
-        <BuildIndicatorLayer tileSize={tileSize} />
-        <LevelUpIndicatorLayer tileSize={tileSize} />
-        <DamageFloaterLayer tileSize={tileSize} />
-        <LeashLineLayer tileSize={tileSize} />
-        <CrystalTowerConnectionLayer tileSize={tileSize} />
-        <CharcoalKilnConnectionLayer tileSize={tileSize} />
-        <ProjectileLayer />
-        <SlideKillGhostLayer tileSize={tileSize} />
-        <ShockwaveLayer />
-        <CleaveVfxLayer tileSize={tileSize} />
-        <TileVfxLayer tileSize={tileSize} />
-        <LineVfxLayer tileSize={tileSize} />
+            }),
+          )}
+          <CaptureIndicatorLayer tileSize={tileSize} />
+          <BuildIndicatorLayer tileSize={tileSize} />
+          <LevelUpIndicatorLayer tileSize={tileSize} />
+          <DamageFloaterLayer tileSize={tileSize} />
+          <LeashLineLayer tileSize={tileSize} />
+          <CrystalTowerConnectionLayer tileSize={tileSize} />
+          <CharcoalKilnConnectionLayer tileSize={tileSize} />
+          <ProjectileLayer />
+          <SlideKillGhostLayer tileSize={tileSize} />
+          <ShockwaveLayer />
+          <CleaveVfxLayer tileSize={tileSize} />
+          <TileVfxLayer tileSize={tileSize} />
+          <LineVfxLayer tileSize={tileSize} />
+        </div>
       </div>
       {terrainMode === 'shader' && <canvas ref={fogCanvasRef} className="terrain-fog-canvas" aria-hidden="true" />}
       <div className="zoom-controls">

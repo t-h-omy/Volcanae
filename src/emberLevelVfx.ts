@@ -12,7 +12,7 @@ function centerOfElement(el: Element): { x: number; y: number } {
 
 function tileToScreenCenter(position: Position): { x: number; y: number } | null {
   if (typeof document === 'undefined') return null;
-  const gridEl = document.querySelector('.grid-container');
+  const gridEl = document.querySelector('.grid-playfield');
   if (!gridEl) return null;
   const rect = gridEl.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;

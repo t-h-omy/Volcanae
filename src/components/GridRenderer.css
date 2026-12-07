@@ -15,8 +15,11 @@
 
 .grid-container {
   position: absolute;
-  display: grid;
   will-change: transform;
+}
+
+.grid-playfield {
+  position: absolute;
 }
 
 .terrain-canvas,
