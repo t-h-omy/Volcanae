@@ -1,4 +1,8 @@
 {
+  "floater.immune": {
+    "note": "Floater shown when Alert prevents a stun.",
+    "sameAsSource": ["it"]
+  },
   "floater.restocked": {
     "note": "Floater shown after a market restock."
   },

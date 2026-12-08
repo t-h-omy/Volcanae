@@ -123,7 +123,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 🦠 Lava Mold | Infect an enemy unit; Infested units take damage at faction-turn end and spread infection when they die |
 | ❄️ Frostcraft | Freeze a Plains, Forest, Mountain or Water tile. Units that end movement on Frozen slide one more tile; sliding into water, a canyon or lava is fatal. Frozen Water carries your units, enemies cannot enter it, and the ice lasts until lava or another tile status replaces it. |
 | 🔷 Crystallize | Create a permanent Crystalline tile and its four orthogonal neighbors on allowed terrain. Enemy units standing there lose their combat tags. |
-| ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. |
+| ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. It bursts and stuns every affected enemy at once. Alert units show their immunity. |
 | 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. Brandmarked units cannot be sacrificed. |
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |

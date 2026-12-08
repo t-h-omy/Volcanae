@@ -61,7 +61,7 @@ import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } fr
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
 import { getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
-import { useShockwaveStore } from './shockwaveStore';
+import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { processPendingPortalTeleports } from './portalSystem';
 import { cleanupRoostedUnits, removeGravestone } from './buildingRemoval';
 import { rollNextWaveTheme, applyThemeToFoggedUnits } from './waveThemeSystem';
@@ -2180,7 +2180,7 @@ export const useGameStore = create<GameStore>()(
           const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
             ? RENDER.TILE_SIZE_MOBILE
             : RENDER.TILE_SIZE_DESKTOP;
-          const explosionFinalScale = Math.round((1.5 * tileSize) / 3);
+          const explosionFinalScale = getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize);
           useShockwaveStore.getState().addShockwave({
             id: crypto.randomUUID(),
             cx: targetPosition.x * tileSize + tileSize / 2,
@@ -2193,7 +2193,7 @@ export const useGameStore = create<GameStore>()(
           const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
             ? RENDER.TILE_SIZE_MOBILE
             : RENDER.TILE_SIZE_DESKTOP;
-          const explosionFinalScale = Math.round((1.5 * tileSize) / 3);
+          const explosionFinalScale = getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize);
           useShockwaveStore.getState().addShockwave({
             id: crypto.randomUUID(),
             cx: targetPosition.x * tileSize + tileSize / 2,
@@ -2967,6 +2967,7 @@ export const useGameStore = create<GameStore>()(
       }
       let emberLevelUpFired = false;
       const directQorkDeathPositions: Position[] = [];
+      const stunFeedback: { position: Position; immune: boolean; isEnemy: boolean }[] = [];
       let createdGravestoneId: string | null = null;
       let soulWisp: { from: Position; to: Position } | null = null;
       set((state) => {
@@ -4083,6 +4084,10 @@ export const useGameStore = create<GameStore>()(
           }
 
           case 'STUN_BLOCKED':
+            if (!options.silent && state.grid[event.position.y]?.[event.position.x]?.isRevealed) {
+              stunFeedback.push({ position: { ...event.position }, immune: true, isEnemy: state.units[event.unitId]?.faction === Faction.ENEMY });
+            }
+            break;
           case 'DEFENSE_BONUS_IGNORED':
           case 'CORRUPTION_FIZZLE':
             // Presentation-only: no state mutation required.
@@ -4107,6 +4112,24 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'GRAVE_TRAP_TRIGGERED': {
+            for (const entry of event.stunned) {
+              if (state.units[entry.unitId]) state.units[entry.unitId].pinnedUntilTurn = entry.pinnedUntilTurn;
+              if (!options.silent && state.grid[entry.position.y]?.[entry.position.x]?.isRevealed) {
+                stunFeedback.push({ position: { ...entry.position }, immune: false, isEnemy: true });
+              }
+            }
+            for (const entry of event.immune) {
+              if (!options.silent && state.grid[entry.position.y]?.[entry.position.x]?.isRevealed) {
+                stunFeedback.push({ position: { ...entry.position }, immune: true, isEnemy: true });
+              }
+            }
+            const trapTile = state.grid[event.position.y]?.[event.position.x];
+            if (trapTile?.buildingId === event.buildingId) trapTile.buildingId = null;
+            delete state.buildings[event.buildingId];
+            break;
+          }
+
           case 'TRAP_TRIGGERED': {
             // Remove the consumed trap building from the live display state so it
             // disappears at the correct moment in the animation sequence.
@@ -4122,6 +4145,16 @@ export const useGameStore = create<GameStore>()(
             assertNever(event);
         }
       });
+      for (const { position, immune, isEnemy } of stunFeedback) {
+        useFloaterStore.getState().addFloater({
+          value: 0,
+          label: immune ? `🛡️ ${t('floater.immune')}` : `💫 ${t('floater.stunned')}`,
+          x: position.x,
+          y: position.y,
+          isEnemy,
+          floaterType: 'revive',
+        });
+      }
       if (soulWisp) {
         const wisp = soulWisp as { from: Position; to: Position };
         addGraveSoulWisp(wisp.from, wisp.to);

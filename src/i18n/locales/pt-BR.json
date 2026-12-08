@@ -638,6 +638,7 @@
   "floater.trapSet": "Armadilha preparada",
   "floater.extinguished": "Extinto",
   "floater.stunned": "Atordoado",
+  "floater.immune": "Imune",
   "floater.attackGain": "+{amount} ATQ",
   "floater.bound": "Vinculado!",
   "floater.brandmarked": "Marcado",

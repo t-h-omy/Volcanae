@@ -4,6 +4,11 @@
  */
 
 import { create } from 'zustand';
+import { ANIMATION } from '../config/animation';
+
+export function getShockwaveFinalScale(radiusTiles: number, tileSize: number): number {
+  return Math.round((radiusTiles * tileSize) / ANIMATION.SHOCKWAVE_RING_SPREAD_PX);
+}
 
 export interface Shockwave {
   id: string;

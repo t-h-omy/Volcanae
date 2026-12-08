@@ -638,6 +638,7 @@
   "floater.trapSet": "Trap set",
   "floater.extinguished": "Extinguished",
   "floater.stunned": "Stunned",
+  "floater.immune": "Immune",
   "floater.attackGain": "+{amount} ATK",
   "floater.bound": "Bound!",
   "floater.brandmarked": "Brandmarked",

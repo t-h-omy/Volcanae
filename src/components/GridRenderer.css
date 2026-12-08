@@ -1199,6 +1199,16 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--path-ember-primary) 60%, transparent);
 }
 
+.shockwave-ring--necro {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--path-necro-primary) 95%, transparent),
+    0 0 12px 4px color-mix(in srgb, var(--path-necro-glow) 68%, transparent);
+}
+
+.shockwave-ring--necro::after {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--path-necro-primary) 60%, transparent);
+}
+
 .shockwave-ring--crystal-cave {
   border-radius: 34%;
   box-shadow:
@@ -1880,7 +1890,19 @@
 :root.reduce-motion .line-vfx--spell-cast,
 :root.reduce-motion .line-vfx--blood-rush { animation-name: spellCastReducedMotion; }
 :root.reduce-motion .shockwave-ring--ember,
-:root.reduce-motion .shockwave-ring--ember::after { animation-duration: var(--shockwave-reduced-motion-duration); }
+:root.reduce-motion .shockwave-ring--ember::after,
+:root.reduce-motion .shockwave-ring--necro,
+:root.reduce-motion .shockwave-ring--necro::after { animation-duration: var(--shockwave-reduced-motion-duration); }
+:root.reduce-motion .shockwave-ring--necro,
+:root.reduce-motion .shockwave-ring--necro::after {
+  transform: translate(-50%, -50%) scale(var(--sw-final-scale, 6.5));
+  animation-name: spellVfxReducedMotion;
+}
+:root.reduce-motion .tile-vfx--spell-impact-stun,
+:root.reduce-motion .tile-vfx--stun-blocked-shield {
+  transform: none;
+  animation-name: spellVfxReducedMotion;
+}
 
 @keyframes spellTargetReducedMotion {
   0%, 100% { opacity: 0.72; }

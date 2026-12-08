@@ -638,6 +638,7 @@
   "floater.trapSet": "Trampa colocada",
   "floater.extinguished": "Extinguido",
   "floater.stunned": "Aturdido",
+  "floater.immune": "Inmune",
   "floater.attackGain": "+{amount} ATQ",
   "floater.bound": "¡Vinculado!",
   "floater.brandmarked": "Marcado",

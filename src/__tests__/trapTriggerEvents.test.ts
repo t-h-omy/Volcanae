@@ -3,11 +3,10 @@
  *
  * Covers:
  *  - checkGraveTrapTrigger with events array (enemy path):
- *      STUN_APPLIED for trigger unit, STUN_APPLIED per non-ALERT AOE victim,
- *      TRAP_TRIGGERED last; ALERT units produce no STUN_APPLIED.
+ *      one grouped event with stunned and immune units.
  *  - checkScoutTrapTrigger with events array (enemy path):
  *      TILE_DAMAGE (damageSource: 'TRAP') + STUN_APPLIED + TRAP_TRIGGERED;
- *      FLYING units produce nothing; ALERT unit → damage only, no STUN_APPLIED.
+ *      FLYING units produce nothing; ALERT units emit STUN_BLOCKED.
  *  - Player path regression: calling without events keeps current behavior
  *      (state changes identical, no events emitted).
  */
@@ -26,10 +25,15 @@ import { useGameStore } from '../gameStore';
 import { useAnimationStore } from '../animationStore';
 import { useFloaterStore } from '../floaterStore';
 import { useAnimationEngine } from '../useAnimationEngine';
-import { runEnemyTurn } from '../enemySystem';
+import { runEnemyTurn, wasUnitTrapped } from '../enemySystem';
 import * as tunnelSystem from '../tunnelSystem';
 import * as portalSystem from '../portalSystem';
 import { ANIMATION } from '../../config/animation';
+import { getShockwaveFinalScale, useShockwaveStore } from '../shockwaveStore';
+import { useCombatAnimationStore } from '../combatAnimationStore';
+import { t } from '../i18n/i18n';
+import { MagicPath } from '../types';
+import { RENDER } from '../../config/render';
 
 const effects = vi.hoisted(() => ({ cleanup: undefined as (() => void) | undefined }));
 vi.mock('react', async (importOriginal) => ({
@@ -251,11 +255,13 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
     };
     const { finalState, events } = runEnemyTurn(state);
     expect(finalState.buildings[trap.id]).toBeUndefined();
-    expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === enemy.id)).toBe(!alert);
-    expect(events.some((event) => event.type === 'STUN_APPLIED' && event.unitId === adjacent.id)).toBe(true);
-    expect(events.find((event) => event.type === 'STUN_APPLIED' && event.unitId === adjacent.id))
-      .toMatchObject({ pinnedUntilTurn: state.turn + MAGE.GRAVE_TRAP_STUN_TURNS - 1 });
-    const trigger = events.findIndex((event) => event.type === 'TRAP_TRIGGERED' && event.buildingId === trap.id);
+    const grouped = events.find((event) => event.type === 'GRAVE_TRAP_TRIGGERED');
+    expect(grouped?.stunned.some((entry) => entry.unitId === enemy.id)).toBe(!alert);
+    expect(grouped?.immune.some((entry) => entry.unitId === enemy.id)).toBe(alert);
+    expect(grouped?.stunned).toContainEqual(expect.objectContaining({
+      unitId: adjacent.id, pinnedUntilTurn: state.turn + MAGE.GRAVE_TRAP_STUN_TURNS - 1,
+    }));
+    const trigger = events.findIndex((event) => event.type === 'GRAVE_TRAP_TRIGGERED' && event.buildingId === trap.id);
     expect(trigger).toBeGreaterThanOrEqual(0);
     expect(events.slice(0, trigger).every((event) => event.type !== 'ENEMY_MOVE')).toBe(true);
     expect(finalState.units[adjacent.id].position).toEqual(adjacent.position);
@@ -280,7 +286,7 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
     portal.mockRestore();
   });
 
-  it('emits STUN_APPLIED for trigger unit then TRAP_TRIGGERED', () => {
+  it('emits a single grouped event for the trigger unit', () => {
     const enemy = makeEnemyUnit({ position: { x: 5, y: 5 } });
     const trap = makeGraveTrap(5, 5);
     const state = makeState({ units: [enemy], buildings: [trap] });
@@ -295,26 +301,17 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
     expect(next.buildings[trap.id]).toBeUndefined();
     expect(next.grid[5][5].buildingId).toBeNull();
 
-    // Events: ENEMY_MOVE would have been pushed before this call in production;
-    // we only verify the trap-related events here.
-    const stunEvents = events.filter((e) => e.type === 'STUN_APPLIED');
-    const trapEvent = events.find((e) => e.type === 'TRAP_TRIGGERED');
-
-    expect(stunEvents).toHaveLength(1);
-    expect(stunEvents[0]).toMatchObject({ type: 'STUN_APPLIED', unitId: enemy.id });
-
-    expect(trapEvent).toBeDefined();
-    expect(trapEvent).toMatchObject({
-      type: 'TRAP_TRIGGERED',
+    expect(events).toEqual([{
+      type: 'GRAVE_TRAP_TRIGGERED',
       buildingId: trap.id,
       position: { x: 5, y: 5 },
-    });
-
-    // TRAP_TRIGGERED must be the last event
-    expect(events[events.length - 1].type).toBe('TRAP_TRIGGERED');
+      triggerUnitId: enemy.id,
+      stunned: [{ unitId: enemy.id, position: { x: 5, y: 5 }, pinnedUntilTurn: next.units[enemy.id].pinnedUntilTurn }],
+      immune: [],
+    }]);
   });
 
-  it('emits STUN_APPLIED for trigger unit and each non-ALERT AOE neighbour', () => {
+  it('groups the trigger and each non-ALERT neighbour', () => {
     const trigger = makeEnemyUnit({ id: 'trigger', position: { x: 5, y: 5 } });
     const aoe1 = makeEnemyUnit({ id: 'aoe1', position: { x: 5, y: 4 } });   // directly above
     const aoe2 = makeEnemyUnit({ id: 'aoe2', position: { x: 6, y: 5 } });   // directly right
@@ -326,21 +323,15 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
       checkGraveTrapTrigger(draft, trigger.id, events);
     });
 
-    const stunEvents = events.filter((e) => e.type === 'STUN_APPLIED') as Extract<GameEvent, { type: 'STUN_APPLIED' }>[];
-    expect(stunEvents).toHaveLength(3);
-    expect(stunEvents.map((e) => e.unitId)).toContain(trigger.id);
-    expect(stunEvents.map((e) => e.unitId)).toContain(aoe1.id);
-    expect(stunEvents.map((e) => e.unitId)).toContain(aoe2.id);
-
-    // All STUN_APPLIED events must come before TRAP_TRIGGERED
-    const trapIdx = events.findIndex((e) => e.type === 'TRAP_TRIGGERED');
-    expect(trapIdx).toBeGreaterThan(0);
-    for (const sev of stunEvents) {
-      expect(events.indexOf(sev)).toBeLessThan(trapIdx);
-    }
+    expect(events).toHaveLength(1);
+    const event = events[0] as Extract<GameEvent, { type: 'GRAVE_TRAP_TRIGGERED' }>;
+    expect(event.type).toBe('GRAVE_TRAP_TRIGGERED');
+    expect(event.stunned.map((e) => e.unitId)).toEqual(expect.arrayContaining([trigger.id, aoe1.id, aoe2.id]));
+    expect(event.stunned).toHaveLength(3);
+    expect(event.immune).toEqual([]);
   });
 
-  it('does not emit STUN_APPLIED for ALERT-tagged trigger unit', () => {
+  it('records an ALERT-tagged trigger as immune', () => {
     const alertUnit = makeEnemyUnit({ tags: [UnitTag.ALERT] });
     const trap = makeGraveTrap(5, 5);
     const state = makeState({ units: [alertUnit], buildings: [trap] });
@@ -350,8 +341,9 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
       checkGraveTrapTrigger(draft, alertUnit.id, events);
     });
 
-    expect(events.filter((e) => e.type === 'STUN_APPLIED')).toHaveLength(0);
-    expect(events.find((e) => e.type === 'TRAP_TRIGGERED')).toBeDefined();
+    expect(events).toEqual([expect.objectContaining({
+      type: 'GRAVE_TRAP_TRIGGERED', stunned: [], immune: [{ unitId: alertUnit.id, position: alertUnit.position }],
+    })]);
   });
 
   it('Crystalline suppresses ALERT immunity to a Grave Trap', () => {
@@ -366,10 +358,12 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
     });
 
     expect(next.units[alertUnit.id]!.pinnedUntilTurn).toBeGreaterThan(0);
-    expect(events.some((event) => event.type === 'STUN_APPLIED')).toBe(true);
+    expect(events).toEqual([expect.objectContaining({
+      type: 'GRAVE_TRAP_TRIGGERED', stunned: [expect.objectContaining({ unitId: alertUnit.id })], immune: [],
+    })]);
   });
 
-  it('does not emit STUN_APPLIED for ALERT-tagged AOE units', () => {
+  it('records ALERT-tagged neighbours as immune', () => {
     const trigger = makeEnemyUnit({ id: 'tr', position: { x: 5, y: 5 } });
     const alertNeighbour = makeEnemyUnit({ id: 'alert', position: { x: 5, y: 4 }, tags: [UnitTag.ALERT] });
     const normalNeighbour = makeEnemyUnit({ id: 'normal', position: { x: 6, y: 5 } });
@@ -381,10 +375,13 @@ describe('checkGraveTrapTrigger (enemy path, events array)', () => {
       checkGraveTrapTrigger(draft, trigger.id, events);
     });
 
-    const stunIds = (events.filter((e) => e.type === 'STUN_APPLIED') as Extract<GameEvent, { type: 'STUN_APPLIED' }>[]).map((e) => e.unitId);
+    expect(events).toHaveLength(1);
+    const event = events[0] as Extract<GameEvent, { type: 'GRAVE_TRAP_TRIGGERED' }>;
+    const stunIds = event.stunned.map((e) => e.unitId);
     expect(stunIds).toContain(trigger.id);
     expect(stunIds).toContain(normalNeighbour.id);
     expect(stunIds).not.toContain(alertNeighbour.id);
+    expect(event.immune).toEqual([{ unitId: alertNeighbour.id, position: alertNeighbour.position }]);
   });
 });
 
@@ -407,6 +404,144 @@ describe('checkGraveTrapTrigger (player path, no events)', () => {
     expect(next.grid[5][5].buildingId).toBeNull();
   });
 });
+
+    describe('grouped trap replay and trace', () => {
+      const position = { x: 5, y: 5 };
+      const adjacent = { x: 6, y: 5 };
+      const immunePos = { x: 5, y: 4 };
+      function fixture() {
+        const trap = makeGraveTrap(position.x, position.y);
+        const trigger = makeEnemyUnit({ id: 'trigger', position });
+        const neighbor = makeEnemyUnit({ id: 'neighbor', position: adjacent });
+        const immune = makeEnemyUnit({ id: 'immune', position: immunePos, tags: [UnitTag.ALERT] });
+        const live = { ...useGameStore.getInitialState(), ...makeState({ units: [trigger, neighbor, immune], buildings: [trap] }) };
+        const events: GameEvent[] = [];
+        const resolved = produce(live, (draft) => checkGraveTrapTrigger(draft, trigger.id, events));
+        const event = events[0] as Extract<GameEvent, { type: 'GRAVE_TRAP_TRIGGERED' }>;
+        return { live, resolved, event, trap, trigger, neighbor, immune };
+      }
+
+      beforeEach(() => {
+        useAnimationStore.getState().clear();
+        useFloaterStore.setState({ floaters: [] });
+        useCombatAnimationStore.setState({ tileVfx: [] });
+        useShockwaveStore.setState({ shockwaves: [] });
+      });
+
+      afterEach(() => {
+        effects.cleanup?.();
+        effects.cleanup = undefined;
+        vi.restoreAllMocks();
+        vi.clearAllTimers();
+        vi.useRealTimers();
+        useAnimationStore.getState().clear();
+      });
+
+      it('applies all stuns and trap removal while respecting visibility and silence', () => {
+        const { live, event, trap, trigger, neighbor, immune } = fixture();
+        const partlyHidden = produce(live, (draft) => { draft.grid[immunePos.y][immunePos.x].isRevealed = false; });
+        useGameStore.setState(partlyHidden);
+        useGameStore.getState().applyEvent(event);
+        const next = useGameStore.getState();
+        expect(next.buildings[trap.id]).toBeUndefined();
+        expect(next.grid[position.y][position.x].buildingId).toBeNull();
+        expect(next.units[trigger.id].pinnedUntilTurn).toBe(event.stunned[0].pinnedUntilTurn);
+        expect(next.units[neighbor.id].pinnedUntilTurn).toBe(event.stunned[1].pinnedUntilTurn);
+        expect(next.units[immune.id].pinnedUntilTurn).toBe(0);
+        expect(useFloaterStore.getState().floaters.map((f) => f.label)).toEqual([`💫 ${t('floater.stunned')}`, `💫 ${t('floater.stunned')}`]);
+        useFloaterStore.setState({ floaters: [] });
+        useGameStore.setState(partlyHidden);
+        useGameStore.getState().applyEvent(event, { silent: true });
+        expect(useGameStore.getState().buildings[trap.id]).toBeUndefined();
+        expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      });
+
+      it.each(['PUNCTURE', 'PIN_DOWN', 'SCOUT_TRAP'] as const)('shows immunity feedback for %s only on revealed tiles', (source) => {
+        const { live, immune } = fixture();
+        useGameStore.setState(live);
+        const event: GameEvent = { type: 'STUN_BLOCKED', unitId: immune.id, position: immunePos, source, reason: 'ALERT' };
+        useGameStore.getState().applyEvent(event);
+        expect(useFloaterStore.getState().floaters).toMatchObject([{ label: `🛡️ ${t('floater.immune')}`, ...immunePos }]);
+        useFloaterStore.setState({ floaters: [] });
+        useGameStore.getState().applyEvent(event, { silent: true });
+        useGameStore.setState(produce(useGameStore.getState(), (draft) => { draft.grid[immunePos.y][immunePos.x].isRevealed = false; }));
+        useGameStore.getState().applyEvent(event);
+        expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      });
+
+      it('detects trap damage, scout stuns and grouped grave stuns for the matching unit', () => {
+        const { event, trigger, immune } = fixture();
+        const damage: GameEvent = { type: 'TILE_DAMAGE', unitId: trigger.id, position, amount: 1, damageSource: 'TRAP' };
+        const otherDamage: GameEvent = { ...damage, damageSource: 'TAG' };
+        const stun: GameEvent = { type: 'STUN_APPLIED', unitId: trigger.id, position };
+        for (const e of [damage, stun, event]) {
+          expect(wasUnitTrapped([e], trigger.id)).toBe(true);
+          expect(wasUnitTrapped([e], immune.id)).toBe(false);
+        }
+        expect(wasUnitTrapped([otherDamage], trigger.id)).toBe(false);
+      });
+
+      it('calculates shockwave scale from animation constants', () => {
+        const size = RENDER.TILE_SIZE_DESKTOP;
+        expect(getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, size))
+          .toBe(Math.round(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES * size / ANIMATION.SHOCKWAVE_RING_SPREAD_PX));
+      });
+
+      it('pans once and applies the whole wave at its arrival', async () => {
+        vi.useFakeTimers();
+        const { live, resolved, event, trap } = fixture();
+        useGameStore.setState(live);
+        const replay = vi.spyOn(useGameStore.getState(), 'applyEvent');
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+        renderToStaticMarkup(createElement(AnimationEngineHarness));
+        useAnimationStore.getState().enqueue([event], resolved);
+        useAnimationStore.setState({ resolvedState: null });
+        await vi.advanceTimersByTimeAsync(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+        expect(camera).toHaveBeenCalledTimes(1);
+        expect(camera).toHaveBeenCalledWith(position);
+        expect(vfx).toHaveBeenCalledWith(expect.objectContaining({ variant: 'SPELL_IMPACT', tone: MagicPath.NECRO, ...position }));
+        expect(useShockwaveStore.getState().shockwaves).toMatchObject([{
+          variant: 'necro', durationMs: ANIMATION.GRAVE_TRAP_SHOCKWAVE_MS,
+          finalScale: getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, RENDER.TILE_SIZE_DESKTOP),
+        }]);
+        expect(replay).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(ANIMATION.GRAVE_TRAP_STUN_DELAY_MS - 1);
+        expect(replay).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(replay).toHaveBeenCalledTimes(1);
+        expect(replay).toHaveBeenCalledWith(event);
+        expect(useGameStore.getState().buildings[trap.id]).toBeUndefined();
+        const emitted = vfx.mock.calls.map(([entry]) => entry.variant);
+        expect(emitted.filter((type) => type === 'SPELL_IMPACT_STUN')).toHaveLength(2);
+        expect(emitted.filter((type) => type === 'STUN_BLOCKED_SHIELD')).toHaveLength(1);
+        expect(emitted).toContain('GRAVESTONE_CONSUMED');
+        expect(useFloaterStore.getState().floaters).toHaveLength(3);
+        await vi.runAllTimersAsync();
+      });
+
+      it('applies an entirely hidden trap silently without waiting or emitting effects', async () => {
+        vi.useFakeTimers();
+        const { live, resolved, event, trap } = fixture();
+        const hidden = produce(live, (draft) => {
+          for (const row of draft.grid) for (const tile of row) tile.isRevealed = false;
+        });
+        useGameStore.setState(hidden);
+        const replay = vi.spyOn(useGameStore.getState(), 'applyEvent');
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        camera.mockClear();
+        renderToStaticMarkup(createElement(AnimationEngineHarness));
+        useAnimationStore.getState().enqueue([event], resolved);
+        useAnimationStore.setState({ resolvedState: null });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(replay).toHaveBeenCalledWith(event, { silent: true });
+        expect(camera).not.toHaveBeenCalled();
+        expect(useGameStore.getState().buildings[trap.id]).toBeUndefined();
+        expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(0);
+        expect(useShockwaveStore.getState().shockwaves).toHaveLength(0);
+        expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      });
+    });
 
 // ============================================================================
 // checkScoutTrapTrigger — enemy path (events array provided)
@@ -448,7 +583,7 @@ describe('checkScoutTrapTrigger (enemy path, events array)', () => {
     });
   });
 
-  it('does not emit STUN_APPLIED for ALERT-tagged unit (still emits TILE_DAMAGE + TRAP_TRIGGERED)', () => {
+  it('emits damage, immunity, and trap consumption in order for ALERT', () => {
     const alertEnemy = makeEnemyUnit({ tags: [UnitTag.ALERT] });
     const trap = makeScoutTrap(5, 5);
     const state = makeState({ units: [alertEnemy], buildings: [trap] });
@@ -458,9 +593,8 @@ describe('checkScoutTrapTrigger (enemy path, events array)', () => {
       checkScoutTrapTrigger(draft, alertEnemy.id, events);
     });
 
-    expect(events.some((e) => e.type === 'TILE_DAMAGE')).toBe(true);
-    expect(events.some((e) => e.type === 'STUN_APPLIED')).toBe(false);
-    expect(events.some((e) => e.type === 'TRAP_TRIGGERED')).toBe(true);
+    expect(events.map((e) => e.type)).toEqual(['TILE_DAMAGE', 'STUN_BLOCKED', 'TRAP_TRIGGERED']);
+    expect(events[1]).toMatchObject({ unitId: alertEnemy.id, position: alertEnemy.position, source: 'SCOUT_TRAP', reason: 'ALERT' });
   });
 
   it('emits nothing for FLYING units', () => {

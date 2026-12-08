@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.7 - Grave Trap burst and Alert immunity
+
+Grave Traps burst in a single wave that stuns affected enemies together. Alert now shows immunity feedback whenever it blocks a stun.
+
 ### v0.136.6 - Specialist replacement popup
 
 Market specialist replacements now use the same popup as Cave Monster rewards, showing specialist details, upkeep and the crystal price.

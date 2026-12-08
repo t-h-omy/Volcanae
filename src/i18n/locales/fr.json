@@ -638,6 +638,7 @@
   "floater.trapSet": "Piège posé",
   "floater.extinguished": "Éteint",
   "floater.stunned": "Étourdi",
+  "floater.immune": "Immunisé",
   "floater.attackGain": "+{amount} ATQ",
   "floater.bound": "Lié !",
   "floater.brandmarked": "Marqué",

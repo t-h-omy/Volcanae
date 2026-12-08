@@ -331,7 +331,7 @@ export type GameEvent =
     }
   | {
       /**
-       * Emitted when a PUNCTURE attacker stuns a high-DEF defender.
+       * Emitted when a Scout Trap stuns a unit.
        */
       type: 'STUN_APPLIED';
       /** ID of the unit that was stunned */
@@ -426,15 +426,14 @@ export type GameEvent =
     }
   | {
       /**
-       * Emitted when an attacker would have applied a stun (PUNCTURE on a
-       * high-DEF defender, or PIN_DOWN proc) but the stun was prevented by
-       * the defender's ALERT immunity. Purely a feedback event — does not
+       * Emitted when PUNCTURE, PIN_DOWN, or a Scout Trap is blocked by
+       * the target's ALERT immunity. Purely a feedback event, it does not
        * change game state.
        */
       type: 'STUN_BLOCKED';
       unitId: string;
       position: Position;
-      source: 'PUNCTURE' | 'PIN_DOWN';
+      source: 'PUNCTURE' | 'PIN_DOWN' | 'SCOUT_TRAP';
       reason: 'ALERT';
     }
   | {
@@ -494,7 +493,7 @@ export type GameEvent =
     }
   | {
       /**
-       * Emitted after a GRAVE_TRAP or SCOUT_TRAP consumes itself during an
+       * Emitted after a SCOUT_TRAP consumes itself during an
        * enemy unit's move. The trap building has already been deleted from the
        * resolved state; this event mirrors the deletion into the live display
        * state during animation replay so the building disappears at the right
@@ -505,6 +504,14 @@ export type GameEvent =
       buildingId: string;
       /** Tile position of the trap */
       position: Position;
+    }
+  | {
+      type: 'GRAVE_TRAP_TRIGGERED';
+      buildingId: string;
+      position: Position;
+      triggerUnitId: string;
+      stunned: { unitId: string; position: Position; pinnedUntilTurn: number }[];
+      immune: { unitId: string; position: Position }[];
     }
   | {
       type: 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY';

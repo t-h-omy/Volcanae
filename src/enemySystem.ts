@@ -58,6 +58,14 @@ import {
 
 let enemyIdCounter = 0;
 
+export function wasUnitTrapped(events: readonly GameEvent[], unitId: string): boolean {
+  return events.some((event) =>
+    (event.type === 'TILE_DAMAGE' && event.damageSource === 'TRAP' && event.unitId === unitId) ||
+    (event.type === 'STUN_APPLIED' && event.unitId === unitId) ||
+    (event.type === 'GRAVE_TRAP_TRIGGERED' && event.stunned.some((entry) => entry.unitId === unitId)),
+  );
+}
+
 function generateEnemyId(): string {
   return `enemy_unit_${Date.now()}_${++enemyIdCounter}`;
 }
@@ -3632,10 +3640,7 @@ function decideAndExecute(
     ...(chosen.type === 'EXPLODE' ? ['EXPLODED' as const] : []),
     ...(recentEvents.some((event) => event.type === 'PORTAL_USED' && event.unitId === unit.id) ? ['TELEPORTED' as const] : []),
     ...(moveOutcome?.slid ? ['SLID' as const] : []),
-    ...(recentEvents.some((event) =>
-      (event.type === 'TILE_DAMAGE' && event.damageSource === 'TRAP' && event.unitId === unit.id) ||
-      (event.type === 'STUN_APPLIED' && event.unitId === unit.id),
-    ) ? ['TRAPPED' as const] : []),
+    ...(wasUnitTrapped(recentEvents, unit.id) ? ['TRAPPED' as const] : []),
     ...(recentEvents.some((event) =>
       (event.type === 'ENEMY_ATTACK' || event.type === 'UNIT_ATTACK_BUILDING') &&
       'attackerHpLost' in event &&
@@ -4153,10 +4158,7 @@ function runCaveMonsterAi(
             ...((moveOutcome.bridgeSteps > 0) ? ['BRIDGE_USED' as const] : []),
             ...(recentEvents.some((event) => event.type === 'BUILDING_ATTACK' && event.defenderId === unit.id) ? ['OVERWATCH_HIT' as const] : []),
             ...(recentEvents.some((event) => event.type === 'PLAYER_ATTACK' && event.defenderId === unit.id) ? ['PREVENTIVE_HIT' as const] : []),
-            ...(recentEvents.some((event) =>
-              (event.type === 'TILE_DAMAGE' && event.damageSource === 'TRAP' && event.unitId === unit.id) ||
-              (event.type === 'STUN_APPLIED' && event.unitId === unit.id),
-            ) ? ['TRAPPED' as const] : []),
+            ...(wasUnitTrapped(recentEvents, unit.id) ? ['TRAPPED' as const] : []),
             ...(recentEvents.some((event) =>
               (event.type === 'ENEMY_ATTACK' || event.type === 'UNIT_ATTACK_BUILDING') &&
               'attackerHpLost' in event &&
@@ -4296,10 +4298,7 @@ function runCaveMonsterAi(
           ...((moveOutcome.bridgeSteps > 0) ? ['BRIDGE_USED' as const] : []),
           ...(recentEvents.some((event) => event.type === 'BUILDING_ATTACK' && event.defenderId === unit.id) ? ['OVERWATCH_HIT' as const] : []),
           ...(recentEvents.some((event) => event.type === 'PLAYER_ATTACK' && event.defenderId === unit.id) ? ['PREVENTIVE_HIT' as const] : []),
-          ...(recentEvents.some((event) =>
-            (event.type === 'TILE_DAMAGE' && event.damageSource === 'TRAP' && event.unitId === unit.id) ||
-            (event.type === 'STUN_APPLIED' && event.unitId === unit.id),
-          ) ? ['TRAPPED' as const] : []),
+          ...(wasUnitTrapped(recentEvents, unit.id) ? ['TRAPPED' as const] : []),
         ]),
         context,
       });

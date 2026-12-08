@@ -638,6 +638,7 @@
   "floater.trapSet": "Trappola piazzata",
   "floater.extinguished": "Estinto",
   "floater.stunned": "Stordito",
+  "floater.immune": "Immune",
   "floater.attackGain": "+{amount} ATT",
   "floater.bound": "Vincolato!",
   "floater.brandmarked": "Marchiato",
