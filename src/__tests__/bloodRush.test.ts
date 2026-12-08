@@ -92,6 +92,37 @@ beforeEach(() => {
     cleaveVfxList: [],
     tileVfx: [],
   });
+
+  describe('Brandmarked sacrifice targets', () => {
+    it.each([SpellId.EXPLODE, SpellId.BLOOD_RUSH])('%s excludes Brandmarked units and rejects their sacrifice', (spellId) => {
+      const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+      const marked = makeUnit('marked', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.BRANDMARKED]);
+      const normal = makeUnit('normal', UnitType.GUARD, { x: 4, y: 5 });
+      const state = makeState([caster, marked, normal]);
+      state.unlockedSpells = [spellId];
+
+      expect(getValidSpellTargets(state, caster.id, spellId)).toContainEqual(normal.position);
+      expect(getValidSpellTargets(state, caster.id, spellId)).not.toContainEqual(marked.position);
+      expect(explainInvalidSpellTarget(state, caster.id, spellId, marked.position)?.key)
+        .toBe('reason.spell.sacrificeBrandmarked');
+
+      const after = produce(state, (draft) => {
+        expect(castSpell(draft, caster.id, spellId, marked.position)).toBe(false);
+      });
+      expect(after).toEqual(state);
+      expect(after.arcaneCrystals).toBe(state.arcaneCrystals);
+    });
+
+    it('explains Brandmarked Blood Rush targets before checking remaining actions', () => {
+      const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+      const marked = makeUnit('marked', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.BRANDMARKED]);
+      marked.hasMovedThisTurn = true;
+      marked.hasAttackedThisTurn = true;
+      const state = makeState([caster, marked]);
+      expect(explainInvalidSpellTarget(state, caster.id, SpellId.BLOOD_RUSH, marked.position)?.key)
+        .toBe('reason.spell.sacrificeBrandmarked');
+    });
+  });
   useShockwaveStore.setState({ shockwaves: [] });
 });
 

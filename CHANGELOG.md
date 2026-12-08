@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.4 - Brandmarked units cannot be sacrificed
+
+Explode and Blood Rush no longer sacrifice Brandmarked units, and show a reason when one is selected.
+
 ### v0.136.3 - Ghoul heals in place and Khyron cost
 
 Heal effects and floaters now follow the healed unit during playback. Crystal Khyrons now require both iron and Arcane Crystals, with the full cost shown when recruiting and in the tech tree.

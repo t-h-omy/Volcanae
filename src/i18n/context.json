@@ -1,4 +1,13 @@
 {
+  "reason.spell.sacrificeBrandmarked": {
+    "note": "Invalid sacrifice target warning for a unit with the Brandmarked tag."
+  },
+  "spell.EXPLODE.desc": {
+    "note": "Brandmarked units are ineligible sacrifice targets."
+  },
+  "spell.BLOOD_RUSH.desc": {
+    "note": "Brandmarked units are ineligible sacrifice targets."
+  },
   "tech.CRYSTAL_KHYRON.desc": {
     "note": "The recruitment cost includes both iron and Arcane Crystals."
   },

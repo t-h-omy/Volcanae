@@ -110,7 +110,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 🐗 Corrupted Qork | Summon a ready ranged, leashed creature on an empty corrupted tile; it loses HP off corruption and explodes on death |
 | 🩸 Brandmark | Fully heal a friendly unit; the healed unit gains the BRANDMARKED tag, cannot be healed by Patch Up, and loses HP each turn, spawning a hostile Ember Demon on death |
 | 💢 Blood Frenzy | Permanently halve an allied non-Mage unit's maximum HP and grant it permanent Berserk |
-| 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors |
+| 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors. Brandmarked units cannot be sacrificed. |
 | 💀 Raise Skeleton | Animate a Gravestone as a Skeleton that acts at once and takes no counter-damage when attacking. |
 | 🪦 Grave Mark | Mark enemies around a target tile to leave player Gravestones when they die on valid tiles |
 | ⏳ Death's Door | Protect an own unit from lethal damage and grant 50% of its base ATK until the end of the next player turn, then it dies and leaves a Gravestone |
@@ -122,7 +122,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | ❄️ Frostcraft | Freeze a Plains, Forest, Mountain or Water tile. Units that end movement on Frozen slide one more tile; sliding into water, a canyon or lava is fatal. Frozen Water carries your units, enemies cannot enter it, and the ice lasts until lava or another tile status replaces it. |
 | 🔷 Crystallize | Create a permanent Crystalline tile and its four orthogonal neighbors on allowed terrain. Enemy units standing there lose their combat tags. |
 | ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. |
-| 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. |
+| 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. Brandmarked units cannot be sacrificed. |
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
 
