@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.8 - Lava overview camera
+
+Lava advances and resonance waves share the same overview timing, returning the camera to its previous position before the next event.
+
 ### v0.136.7 - Grave Trap burst and Alert immunity
 
 Grave Traps burst in a single wave that stuns affected enemies together. Alert now shows immunity feedback whenever it blocks a stun.

@@ -952,6 +952,29 @@ export function useAnimationEngine(): void {
           useAnimationStore.getState().setCameraTarget(position, durationMs);
         }
       };
+      let overviewReturnTarget: Position | null = null;
+      const enterOverview = async (focus: Position | null) => {
+        if (followsCamera) {
+          if (holdUntil > Date.now()) await releaseView();
+          const animationStore = useAnimationStore.getState();
+          if (!animationStore.resonanceOverview) overviewReturnTarget = animationStore.cameraTarget;
+          animationStore.setResonanceOverview(true);
+        }
+        if (focus) await moveView(focus, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+        await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+      };
+      const exitOverview = async () => {
+        if (followsCamera) {
+          await releaseView();
+          const animationStore = useAnimationStore.getState();
+          animationStore.setResonanceOverview(false);
+          if (overviewReturnTarget) {
+            animationStore.setCameraTarget(overviewReturnTarget, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+          }
+          overviewReturnTarget = null;
+        }
+        await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+      };
       // Cave rewards chosen during the queue, reapplied in finishQueueResolution.
       const caveRewards: CaveRewardRecord[] = [];
       // Resolve Scout Trap effects as one arrival sequence without extra camera pauses.
@@ -1075,23 +1098,13 @@ export function useAnimationEngine(): void {
           );
 
           if (visible) {
-            if (followsCamera) {
-              if (holdUntil > Date.now()) await releaseView();
-              useAnimationStore.getState().setResonanceOverview(true);
-            }
             const source = event.sources.find((entry) => isTileRevealed(entry.position));
             const focusPosition = source?.position ??
               event.reachedNodes.find((node) => isTileRevealed(node.position))?.position ??
               (event.survivingKhyronIds ?? [])
                 .map((id) => useGameStore.getState().units[id])
                 .find((unit) => unit !== undefined && isTileRevealed(unit.position))?.position;
-            if (focusPosition) {
-              await moveView(
-                focusPosition,
-                ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
-              );
-            }
-            await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+            await enterOverview(focusPosition ?? null);
             if (!alive) return;
             for (const source of event.sources) {
               if (!isTileRevealed(source.position)) continue;
@@ -1246,10 +1259,7 @@ export function useAnimationEngine(): void {
             }
             if (attemptedKhyronHint) tryTriggerHint('H21_KHYRON_RESONANCE');
           }
-          if (visible) {
-            useAnimationStore.getState().setResonanceOverview(false);
-            await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
-          }
+          if (visible) await exitOverview();
           continue;
         }
 
@@ -1260,15 +1270,7 @@ export function useAnimationEngine(): void {
             (event.destroyedChamberPosition ? [event.destroyedChamberPosition] : []);
           const focusPos = destroyedChamberPositions[0]
             ?? { x: Math.floor(MAP.GRID_WIDTH / 2), y: event.newLavaRow };
-          if (followsCamera) {
-            if (holdUntil > Date.now()) await releaseView();
-            useAnimationStore.getState().setResonanceOverview(true);
-          }
-          await moveView(
-            focusPos,
-            ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
-          );
-          await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+          await enterOverview(focusPos);
           tryTriggerHint('H06_LAVA_ADVANCE');
 
           const victims = collectLavaVictims(useGameStore.getState(), event);
@@ -1340,8 +1342,7 @@ export function useAnimationEngine(): void {
             useAnimationStore.getState().eventQueue,
             isEventVisible,
           )) {
-            await releaseView();
-            useAnimationStore.getState().setResonanceOverview(false);
+            await exitOverview();
           }
 
           continue;

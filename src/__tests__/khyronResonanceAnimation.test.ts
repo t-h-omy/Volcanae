@@ -190,11 +190,13 @@ describe('Khyron resonance event presentation', () => {
   });
 
   it('presents the source and each graph hop before activating Khyrons', async () => {
+    const initialTarget = useAnimationStore.getState().cameraTarget;
     const { activate, camera, animation } = replay([resonance()]);
     await vi.runAllTimersAsync();
     expect(camera.mock.calls).toEqual([
       [{ x: 0, y: 3 }, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS],
       [{ x: 0, y: 0 }, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS],
+      [initialTarget, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS],
     ]);
     expect(useGameStore.getState().buildings.chamber.resonanceTurnsRemaining).toBeGreaterThan(0);
     expect(useGameStore.getState().buildings.cave.resonanceTurnsRemaining).toBeGreaterThan(0);
@@ -253,13 +255,14 @@ describe('Khyron resonance event presentation', () => {
     const live = state(false);
     live.grid[1][2].isRevealed = true;
     useGameStore.setState(live);
+    const initialTarget = useAnimationStore.getState().cameraTarget;
     const { activate, camera, animation } = replay([resonance()]);
     await vi.runAllTimersAsync();
     expect(activate.mock.calls).toEqual([['first'], ['second']]);
-    expect(camera.mock.calls).toEqual([[
-      { x: 2, y: 1 },
-      ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
-    ]]);
+    expect(camera.mock.calls).toEqual([
+      [{ x: 2, y: 1 }, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS],
+      [initialTarget, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS],
+    ]);
     expect(animation).toHaveBeenCalled();
     expect(useGameStore.getState().units.second.resonanceActive).toBe(true);
   });
