@@ -92,8 +92,10 @@ beforeEach(() => {
     cleaveVfxList: [],
     tileVfx: [],
   });
+  useShockwaveStore.setState({ shockwaves: [] });
+});
 
-  describe('Brandmarked sacrifice targets', () => {
+describe('Brandmarked sacrifice targets', () => {
     it.each([SpellId.EXPLODE, SpellId.BLOOD_RUSH])('%s excludes Brandmarked units and rejects their sacrifice', (spellId) => {
       const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
       const marked = makeUnit('marked', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.BRANDMARKED]);
@@ -122,8 +124,6 @@ beforeEach(() => {
       expect(explainInvalidSpellTarget(state, caster.id, SpellId.BLOOD_RUSH, marked.position)?.key)
         .toBe('reason.spell.sacrificeBrandmarked');
     });
-  });
-  useShockwaveStore.setState({ shockwaves: [] });
 });
 
 describe('getRemainingActions', () => {
@@ -272,7 +272,6 @@ describe('Blood Rush', () => {
     const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
     const sacrifice = makeUnit('sacrifice', UnitType.GUARD, { x: 5, y: 5 }, [
       UnitTag.LEAVES_GRAVESTONE,
-      UnitTag.BRANDMARKED,
     ]);
     const state = makeState([caster, sacrifice]);
     state.grid[5][5].terrainType = TileType.PLAINS;
