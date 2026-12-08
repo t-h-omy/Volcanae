@@ -376,7 +376,7 @@
   "tech.CRYSTAL_CAVE.name": "Kristallhöhle",
   "tech.CRYSTAL_CAVE.desc": "Schaltet den Zauber Kristallhöhle und die Einheit Kristalldrache frei.",
   "tech.CRYSTAL_KHYRON.name": "Kristall-Khyron",
-  "tech.CRYSTAL_KHYRON.desc": "Schaltet den Kristall-Khyron frei, einen Kristall-Mech, den du für {crystalCost, plural, one {# Arkankristall} other {# Arkankristalle}} in einer resonierenden Kristallkammer rekrutierst. Er resoniert mit deinen Kristallkammern und steigt auf, wenn er während der Resonanz Gegner besiegt.",
+  "tech.CRYSTAL_KHYRON.desc": "Schaltet den Kristall-Khyron frei, einen Kristall-Mech, den du für {ironCost} Eisen und {crystalCost, plural, one {# Arkankristall} other {# Arkankristalle}} in einer resonierenden Kristallkammer rekrutierst. Er resoniert mit deinen Kristallkammern und steigt auf, wenn er während der Resonanz Gegner besiegt.",
   "tech.CRYSTAL_LIGHTNING.name": "Kristallblitz",
   "tech.CRYSTAL_LIGHTNING.desc": "Schaltet den Zauber Kristallblitz frei.",
   "tech.RAISE_SKELETON.name": "Skelett erwecken",

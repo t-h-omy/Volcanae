@@ -139,6 +139,19 @@ describe('buildCaveSpecialistExclusionSet', () => {
       await vi.runAllTimersAsync();
     });
 
+    it('targets the live unit position for heal camera and tile effects', async () => {
+      useGameStore.setState({ units: { target: { position: secondPosition } } } as unknown as Partial<GameState>);
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      replay([{ type: 'UNIT_HEAL', unitId: 'target', position: firstPosition, amount: 1 }]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(camera).toHaveBeenCalledWith(secondPosition);
+      expect(vfx).toHaveBeenCalledWith(expect.objectContaining({
+        variant: 'HEAL', x: secondPosition.x, y: secondPosition.y,
+      }));
+      await vi.runAllTimersAsync();
+    });
+
     it('does not wait for a hold when the next event has the same coordinates', async () => {
       const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
       replay([stun(), stun({ ...firstPosition })]);

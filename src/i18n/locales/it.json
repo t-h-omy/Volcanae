@@ -376,7 +376,7 @@
   "tech.CRYSTAL_CAVE.name": "Grotta di cristallo",
   "tech.CRYSTAL_CAVE.desc": "Sblocca l'incantesimo Grotta di cristallo e l'unità Drago di cristallo.",
   "tech.CRYSTAL_KHYRON.name": "Khyron di cristallo",
-  "tech.CRYSTAL_KHYRON.desc": "Sblocca il Khyron di cristallo, un Meccanico che recluti da una Camera di cristallo in risonanza per {crystalCost, plural, one {# cristallo arcano} other {# cristalli arcani}}. Risuona con le tue Camere e sale di livello uccidendo nemici durante la risonanza.",
+  "tech.CRYSTAL_KHYRON.desc": "Sblocca il Khyron di cristallo, un Meccanico che recluti da una Camera di cristallo in risonanza per {ironCost} Ferro e {crystalCost, plural, one {# cristallo arcano} other {# cristalli arcani}}. Risuona con le tue Camere e sale di livello uccidendo nemici durante la risonanza.",
   "tech.CRYSTAL_LIGHTNING.name": "Fulmine di cristallo",
   "tech.CRYSTAL_LIGHTNING.desc": "Sblocca l’incantesimo Fulmine di cristallo.",
   "tech.RAISE_SKELETON.name": "Evocare uno scheletro",

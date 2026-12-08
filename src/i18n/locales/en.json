@@ -372,7 +372,7 @@
   "tech.CRYSTAL_CAVE.name": "Crystal Cave",
   "tech.CRYSTAL_CAVE.desc": "Unlocks the Crystal Cave spell and the Crystal Drake unit.",
   "tech.CRYSTAL_KHYRON.name": "Crystal Khyron",
-  "tech.CRYSTAL_KHYRON.desc": "Unlocks the Crystal Khyron, a Mech you recruit from a resonating Crystal Chamber for {crystalCost, plural, one {# Arcane Crystal} other {# Arcane Crystals}}. It resonates with your Chambers and levels up when killing while resonating.",
+  "tech.CRYSTAL_KHYRON.desc": "Unlocks the Crystal Khyron, a Mech you recruit from a resonating Crystal Chamber for {ironCost} Iron and {crystalCost, plural, one {# Arcane Crystal} other {# Arcane Crystals}}. It resonates with your Chambers and levels up when killing while resonating.",
   "tech.CRYSTAL_LIGHTNING.name": "Crystal Lightning",
   "tech.CRYSTAL_LIGHTNING.desc": "Unlocks the Crystal Lightning spell.",
   "tech.TAUNT.name": "Taunt",

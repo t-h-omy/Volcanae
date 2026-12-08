@@ -376,7 +376,7 @@
   "tech.CRYSTAL_CAVE.name": "Cueva de cristal",
   "tech.CRYSTAL_CAVE.desc": "Desbloquea el hechizo Cueva de cristal y la unidad Draco de cristal.",
   "tech.CRYSTAL_KHYRON.name": "Khyron de cristal",
-  "tech.CRYSTAL_KHYRON.desc": "Desbloquea el Khyron de cristal, un Mecánico que reclutas en una Cámara de cristal en resonancia por {crystalCost, plural, one {# cristal arcano} other {# cristales arcanos}}. Resuena con tus Cámaras y sube de nivel al eliminar enemigos durante la resonancia.",
+  "tech.CRYSTAL_KHYRON.desc": "Desbloquea el Khyron de cristal, un Mecánico que reclutas en una Cámara de cristal en resonancia por {ironCost} Hierro y {crystalCost, plural, one {# cristal arcano} other {# cristales arcanos}}. Resuena con tus Cámaras y sube de nivel al eliminar enemigos durante la resonancia.",
   "tech.CRYSTAL_LIGHTNING.name": "Relámpago de cristal",
   "tech.CRYSTAL_LIGHTNING.desc": "Desbloquea el hechizo Relámpago de cristal.",
   "tech.RAISE_SKELETON.name": "Alzar esqueleto",

@@ -1,4 +1,7 @@
 {
+  "tech.CRYSTAL_KHYRON.desc": {
+    "note": "The recruitment cost includes both iron and Arcane Crystals."
+  },
   "floater.attackGain": {
     "sameAsSource": ["de"]
   },

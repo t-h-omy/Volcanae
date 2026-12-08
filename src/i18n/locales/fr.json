@@ -376,7 +376,7 @@
   "tech.CRYSTAL_CAVE.name": "Grotte de cristal",
   "tech.CRYSTAL_CAVE.desc": "Débloque le sort Grotte de cristal et l'unité Drake de cristal.",
   "tech.CRYSTAL_KHYRON.name": "Khyron de cristal",
-  "tech.CRYSTAL_KHYRON.desc": "Débloque le Khyron de cristal, un Méca que vous recrutez dans une Chambre de cristal en résonance pour {crystalCost, plural, one {# cristal arcanique} other {# cristaux arcaniques}}. Il résonne avec vos Chambres et gagne des niveaux en éliminant des ennemis pendant la résonance.",
+  "tech.CRYSTAL_KHYRON.desc": "Débloque le Khyron de cristal, un Méca que vous recrutez dans une Chambre de cristal en résonance pour {ironCost} Fer et {crystalCost, plural, one {# cristal arcanique} other {# cristaux arcaniques}}. Il résonne avec vos Chambres et gagne des niveaux en éliminant des ennemis pendant la résonance.",
   "tech.CRYSTAL_LIGHTNING.name": "Éclair de cristal",
   "tech.CRYSTAL_LIGHTNING.desc": "Débloque le sort Éclair de cristal.",
   "tech.RAISE_SKELETON.name": "Lever un squelette",

@@ -376,7 +376,7 @@
   "tech.CRYSTAL_CAVE.name": "Caverna de cristal",
   "tech.CRYSTAL_CAVE.desc": "Desbloqueia o feitiço Caverna de cristal e a unidade Draco de cristal.",
   "tech.CRYSTAL_KHYRON.name": "Khyron de cristal",
-  "tech.CRYSTAL_KHYRON.desc": "Desbloqueia o Khyron de cristal, um Mecânico que você recruta em uma Câmara de cristal em ressonância por {crystalCost, plural, one {# cristal arcano} other {# cristais arcanos}}. Ele ressoa com suas Câmaras e sobe de nível ao abater inimigos durante a ressonância.",
+  "tech.CRYSTAL_KHYRON.desc": "Desbloqueia o Khyron de cristal, um Mecânico que você recruta em uma Câmara de cristal em ressonância por {ironCost} Ferro e {crystalCost, plural, one {# cristal arcano} other {# cristais arcanos}}. Ele ressoa com suas Câmaras e sobe de nível ao abater inimigos durante a ressonância.",
   "tech.CRYSTAL_LIGHTNING.name": "Relâmpago de cristal",
   "tech.CRYSTAL_LIGHTNING.desc": "Desbloqueia o feitiço Relâmpago de cristal.",
   "tech.RAISE_SKELETON.name": "Erguer esqueleto",

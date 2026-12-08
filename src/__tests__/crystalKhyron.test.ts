@@ -23,6 +23,8 @@ import {
   canBuildingEverRecruit,
   collectResources,
   computePopulationUsage,
+  getEffectiveRecruitCost,
+  getUnitRecruitCost,
 } from '../resourceSystem';
 import { resolveAttack, resolveAttackOnBuilding, shouldLeaveGravestone } from '../combatSystem';
 import { grantXp, canGrantXp, applyLevelUps, computeLevelFromXp, getUnitTargetLevel } from '../levelSystem';
@@ -244,7 +246,8 @@ describe('Crystal Khyron unit definition', () => {
       expect(description).not.toContain('\u2014');
     }
     const crystalCost = def.cost.crystals!;
-    expect(t('tech.CRYSTAL_KHYRON.desc', { crystalCost })).toContain(`${crystalCost} Arcane Crystals`);
+    const ironCost = def.cost.iron;
+    expect(t('tech.CRYSTAL_KHYRON.desc', { ironCost, crystalCost })).toContain(`${ironCost} Iron and ${crystalCost} Arcane Crystals`);
   });
 });
 
@@ -261,17 +264,20 @@ describe('Crystal Khyron recruitment', () => {
     expect(canBuildingEverRecruit({ unlockedUnits: [UnitType.CRYSTAL_KHYRON] }, c)).toBe(true);
   });
 
-  it('recruits during resonance, deducting configured crystals and no iron/wood', () => {
+  it('recruits during resonance, deducting effective iron and configured crystals', () => {
     const c = chamber(2, 2);
     const state = makeState([], [c]);
-    state.resources = { iron: 7, wood: 9 };
+    const cost = getUnitRecruitCost(state, UnitType.CRYSTAL_KHYRON)!;
+    expect(cost.iron).toBe(getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron);
+    state.resources = { iron: cost.iron + 2, wood: cost.wood + 2 };
+    const initialResources = { ...state.resources };
     const initialCrystals = state.arcaneCrystals;
     recruitUnit(state, c.id, UnitType.CRYSTAL_KHYRON);
     const units = Object.values(state.units);
     expect(units).toHaveLength(1);
     expect(units[0].type).toBe(UnitType.CRYSTAL_KHYRON);
     expect(state.arcaneCrystals).toBe(initialCrystals - UNIT_DEFINITIONS[UnitType.CRYSTAL_KHYRON].cost.crystals!);
-    expect(state.resources).toEqual({ iron: 7, wood: 9 });
+    expect(state.resources).toEqual({ iron: initialResources.iron - cost.iron, wood: initialResources.wood - cost.wood });
     expect(units[0].level).toBe(1);
     expect(units[0].xp).toBe(0);
     expect(units[0].tags).toContain(UnitTag.MECH);
@@ -297,10 +303,23 @@ describe('Crystal Khyron recruitment', () => {
     const c = chamber(2, 2);
     const state = makeState([], [c]);
     const insufficientCrystals = UNIT_DEFINITIONS[UnitType.CRYSTAL_KHYRON].cost.crystals! - 1;
+    state.resources.iron = getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron;
     state.arcaneCrystals = insufficientCrystals;
     recruitUnit(state, c.id, UnitType.CRYSTAL_KHYRON);
     expect(Object.values(state.units)).toHaveLength(0);
     expect(state.arcaneCrystals).toBe(insufficientCrystals);
+  });
+
+  it('requires enough effective iron even when crystals are sufficient', () => {
+    const c = chamber(2, 2);
+    const state = makeState([], [c]);
+    const cost = getUnitRecruitCost(state, UnitType.CRYSTAL_KHYRON)!;
+    state.resources = { iron: cost.iron - 1, wood: cost.wood };
+    state.arcaneCrystals = cost.crystals;
+    recruitUnit(state, c.id, UnitType.CRYSTAL_KHYRON);
+    expect(Object.values(state.units)).toHaveLength(0);
+    expect(state.resources.iron).toBe(cost.iron - 1);
+    expect(state.arcaneCrystals).toBe(cost.crystals);
   });
 
   it('is rejected from a Crystal Cave', () => {
@@ -314,6 +333,7 @@ describe('Crystal Khyron recruitment', () => {
     for (const mageType of [UnitType.CRYSTAL_MAGE, UnitType.NECROMANCER, UnitType.EMBER_CULTIST]) {
       const c = chamber(2, 2);
       const state = makeState([makeUnit(mageType, { x: 0, y: 0 })], [c]);
+      state.resources.iron = getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron;
       expect(Object.values(state.units)).toHaveLength(1);
       recruitUnit(state, c.id, UnitType.CRYSTAL_KHYRON);
       expect(Object.values(state.units)).toHaveLength(1);
@@ -329,6 +349,7 @@ describe('Crystal Khyron recruitment', () => {
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 0, y: 0 });
     const k = khyron(1, 0, []);
     const state = makeState([mage, k], [c]);
+    state.resources.iron = getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron;
     expect(computeRecruitmentBuildingUsage(state, BuildingType.CRYSTAL_CHAMBER)).toEqual({
       current: 2,
       limit: CRYSTAL_CHAMBER_CONFIG.CHAMBER_UNIT_LIMIT,
@@ -342,6 +363,7 @@ describe('Crystal Khyron recruitment', () => {
     const c1 = chamber(2, 2);
     const c2 = chamber(8, 2);
     const state = makeState([makeUnit(UnitType.CRYSTAL_MAGE, { x: 0, y: 0 })], [c1, c2]);
+    state.resources.iron = getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron * 2;
     recruitUnit(state, c1.id, UnitType.CRYSTAL_KHYRON);
     expect(Object.values(state.units)).toHaveLength(2);
     c1.lastRecruitmentTurn = 0;
@@ -356,6 +378,7 @@ describe('Crystal Khyron recruitment', () => {
     const c = chamber(2, 2);
     c.lastRecruitmentTurn = 5;
     const state = makeState([], [c]);
+    state.resources.iron = getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON)!.iron;
     recruitUnit(state, c.id, UnitType.CRYSTAL_KHYRON);
     expect(Object.values(state.units)).toHaveLength(0);
   });
@@ -363,15 +386,35 @@ describe('Crystal Khyron recruitment', () => {
   it('Crystal Drake still pays its configured crystals and binds to its cave', () => {
     const cave = makeBuilding(BuildingType.CRYSTAL_CAVE, { x: 2, y: 2 }, { resonanceTurnsRemaining: 3 });
     const state = makeState([], [cave]);
+    const initialResources = { ...state.resources };
+    const initialCrystals = state.arcaneCrystals;
     recruitUnit(state, cave.id, UnitType.CRYSTAL_DRAKE);
     const drake = Object.values(state.units)[0];
     expect(drake.type).toBe(UnitType.CRYSTAL_DRAKE);
     expect(drake.roostBuildingId).toBe(cave.id);
-    expect(state.arcaneCrystals).toBe(10 - (UNIT_DEFINITIONS[UnitType.CRYSTAL_DRAKE].cost.crystals ?? 0));
+    expect(state.arcaneCrystals).toBe(initialCrystals - (UNIT_DEFINITIONS[UnitType.CRYSTAL_DRAKE].cost.crystals ?? 0));
+    expect(state.resources).toEqual(initialResources);
   });
 });
 
 describe('Crystal Khyron MECH behavior', () => {
+  it('places a heal floater at the unit position when the event position is stale', () => {
+    const original = useGameStore.getState();
+    const unit = khyron();
+    unit.stats.currentHp -= 2;
+    const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater').mockImplementation(() => {});
+    try {
+      useGameStore.setState({ units: { [unit.id]: unit } });
+      useGameStore.getState().applyEvent({ type: 'UNIT_HEAL', unitId: unit.id, position: { x: 0, y: 0 }, amount: 1 });
+      expect(floater).toHaveBeenCalledWith(expect.objectContaining({
+        x: unit.position.x, y: unit.position.y, floaterType: 'heal',
+      }));
+      expect(useGameStore.getState().units[unit.id].stats.currentHp).toBe(unit.stats.currentHp + 1);
+    } finally {
+      floater.mockRestore();
+      useGameStore.setState(original);
+    }
+  });
   it('cannot receive regular healing or leave a gravestone before or after confirmation', () => {
     const k = khyron();
     const healer = makeUnit(UnitType.SPEARMAN, { x: 3, y: 4 }, Faction.PLAYER, [UnitTag.PATCHUP]);

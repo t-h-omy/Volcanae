@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.3 - Ghoul heals in place and Khyron cost
+
+Heal effects and floaters now follow the healed unit during playback. Crystal Khyrons now require both iron and Arcane Crystals, with the full cost shown when recruiting and in the tech tree.
+
 ### v0.136.2 - Basalt Wall artwork
 
 Basic graphics now show the Basalt Wall sprite in place of the pink placeholders.
