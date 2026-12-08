@@ -19,6 +19,7 @@ import {
   computeRecruitmentBuildingUsage,
   getEffectiveHousingPopulationCap,
   getEffectiveRecruitCost,
+  getUnitRecruitCost,
   getStrongholdEffectiveCapWithDoctrines,
   growHousePopulations,
   recruitUnit,
@@ -351,6 +352,31 @@ describe('SP-23 POP_DOUBLING_DOCTRINE — recruit cost ×0.5 ceil', () => {
 
     expect(state.resources.iron).toBe(ironBefore - expectedIron);
     expect(state.resources.wood).toBe(woodBefore - expectedWood);
+  });
+
+  it('keeps the Spearman iron and wood cost with no crystal charge', () => {
+    const barracks = makeBuilding('barracks', BuildingType.BARRACKS, 4, 4);
+    const state = makeBaseState(false, { [barracks.id]: barracks });
+    state.grid[4][4].buildingId = barracks.id;
+    state.buildings.stronghold.populationCount = UNIT_DEFINITIONS[UnitType.SPEARMAN].populationCost!.farmers;
+    state.buildings.stronghold.strongholdNobles = UNIT_DEFINITIONS[UnitType.SPEARMAN].populationCost!.nobles;
+    const cost = getUnitRecruitCost(state, UnitType.SPEARMAN)!;
+    expect(cost).toEqual({ ...getEffectiveRecruitCost(state, UnitType.SPEARMAN), crystals: 0 });
+    const before = { ...state.resources, crystals: state.arcaneCrystals };
+    recruitUnit(state as Draft<GameState>, barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(state.units).some((unit) => unit.type === UnitType.SPEARMAN)).toBe(true);
+    expect(state.resources).toEqual({ iron: before.iron - cost.iron, wood: before.wood - cost.wood });
+    expect(state.arcaneCrystals).toBe(before.crystals);
+  });
+
+  it('applies doctrine to Khyron iron without reducing its crystal cost', () => {
+    const state = makeBaseState(true);
+    const cost = getUnitRecruitCost(state, UnitType.CRYSTAL_KHYRON)!;
+    expect(cost).toEqual({
+      ...getEffectiveRecruitCost(state, UnitType.CRYSTAL_KHYRON),
+      crystals: UNIT_DEFINITIONS[UnitType.CRYSTAL_KHYRON].cost.crystals,
+    });
+    expect(cost.iron).toBe(Math.ceil(UNIT_DEFINITIONS[UnitType.CRYSTAL_KHYRON].cost.iron * 0.5));
   });
 });
 
