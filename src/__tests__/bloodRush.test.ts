@@ -3,7 +3,7 @@ import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { canUnitCast, castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
-import { getRemainingActions } from '../unitActions';
+import { canUnitCapture, getRemainingActions } from '../unitActions';
 import { generateInitialGameState } from '../mapGenerator';
 import { useGameStore } from '../gameStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
@@ -127,6 +127,18 @@ describe('Brandmarked sacrifice targets', () => {
 });
 
 describe('getRemainingActions', () => {
+  it('does not restore capture eligibility after arriving this turn', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const sacrifice = makeUnit('sacrifice', UnitType.GUARD, { x: 5, y: 4 });
+    const recipient = makeUnit('recipient', UnitType.GUARD, { x: 4, y: 5 }, [UnitTag.BUILDANDCAPTURE]);
+    const state = makeState([caster, sacrifice, recipient]);
+    recipient.hasMovedThisTurn = true;
+    recipient.lastMovedTurn = state.turn;
+    const after = cast(state, sacrifice, [recipient.position]);
+    expect(after.units[recipient.id].hasMovedThisTurn).toBe(false);
+    expect(canUnitCapture(after.units[recipient.id], after.turn)).toBe(false);
+    expect(canUnitCapture(after.units[recipient.id], after.turn + 1)).toBe(true);
+  });
   it('reports the five remaining action types from their action flags and capabilities', () => {
     const mage = makeUnit('mage', UnitType.CRYSTAL_MAGE, { x: 2, y: 2 });
     const built = makeUnit('built', UnitType.GUARD, { x: 3, y: 2 }, [UnitTag.BUILDANDCAPTURE]);

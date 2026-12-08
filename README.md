@@ -78,6 +78,8 @@ Scouts granted **Set Trap** by the Trapsmith specialist may move and then place 
 
 Bridgebuilders can build across a canyon tile from or to an existing bridge when its orientation matches the new span. Other adjacent bridges still block placement. Bridges remain neutral and cannot be captured by any faction, just like Markets.
 
+A unit that has stood on a Market since the start of its turn can trade or restock its offers. Either action ends its turn. Crystal sell offers exchange 3 crystals for 10 wood or iron, or 5 crystals for 20 wood or iron.
+
 ## Tech Trees
 
 The tech overlay has separate **Secular** and **Arcane** trees. **Conscription** roots the Secular tree; **Arcane Awakening** roots the Arcane tree and provides the Crystal Chamber, which can be built from the start. The Arcane tree has four entry paths: **Crystal Mage**, **Necromancer**, and **Ember Cultist** each unlock their own Mage, Transpose, and Frostcraft; **Arcane Studies** opens research that improves every Mage, including **Concentration** and **Chamber Healing**. A Mage that takes no action for a turn stores one charge, which pays for an additional spell cast before its normal cast budget. Resonating Crystal Chambers heal nearby allied units. Arcane base research costs depend on depth below Arcane Awakening: 2 crystals at depth one, 4 at depth two, 7 at depth three, and 10 at depth four. Ember is added to these base costs.
@@ -104,7 +106,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 
 | Spell | Effect |
 |-------|--------|
-| 🔄 Transpose | Swap two units of the same faction within range of the Mage |
+| 🔄 Transpose | Swap two units of the same faction within range of the Mage. Swapped units cannot capture or trade until their next turn. |
 | 📡 Amplification | Bind an own unit to relay the Mage's spell range |
 | 🔥 Emberbind | Destroy a nearby Ember Nest, summoning a leashed Ember Demon |
 | 🐗 Corrupted Qork | Summon a ready ranged, leashed creature on an empty corrupted tile; it loses HP off corruption and explodes on death |

@@ -25,6 +25,10 @@ import {
 import { canUnitOccupyTerrain, getReachableTiles } from '../movementSystem';
 import { useGameStore } from '../gameStore';
 import { t } from '../i18n/i18n';
+import { canCapture } from '../captureSystem';
+import { canUnitCapture, canUnitTrade, getCaptureTarget } from '../unitActions';
+import { hasArrivedThisTurn } from '../unitTraits';
+import { useMarketPanelStore } from '../marketPanelStore';
 
 let nextIdValue = 0;
 
@@ -290,6 +294,55 @@ function expectAccepted({ state, mage, first, second }: Scenario): void {
 }
 
 describe('Transpose terrain legality', () => {
+  it.each([Faction.PLAYER, Faction.ENEMY])('blocks %s capture after Transpose until the next turn', (faction) => {
+    const building = makeBuilding(BuildingType.FARM, { x: 5, y: 6 });
+    building.faction = faction === Faction.PLAYER ? Faction.ENEMY : Faction.PLAYER;
+    const { state, mage, first, second } = makeScenario({
+      faction, secondTerrain: TileType.PLAINS, buildings: [building],
+    });
+    first.tags.push(UnitTag.BUILDANDCAPTURE);
+    expect(hasArrivedThisTurn(first, state.turn)).toBe(false);
+    const after = produce(state, (draft) => {
+      expect(castSpell(draft, mage.id, SpellId.TRANSPOSE, second.position)).toBe(true);
+    });
+    const arrived = after.units[first.id];
+    expect(arrived.hasMovedThisTurn).toBe(false);
+    expect(hasArrivedThisTurn(arrived, after.turn)).toBe(true);
+    expect(canUnitCapture(arrived, after.turn)).toBe(false);
+    expect(canCapture(after, first.id, building.id)).toBe(false);
+    expect(getCaptureTarget(arrived, after)).toBeNull();
+    const next = { ...after, turn: after.turn + 1 };
+    expect(hasArrivedThisTurn(arrived, next.turn)).toBe(false);
+    expect(canUnitCapture(arrived, next.turn)).toBe(true);
+    expect(canCapture(next, first.id, building.id)).toBe(true);
+    expect(getCaptureTarget(arrived, next)?.id).toBe(building.id);
+  });
+
+  it('blocks market opening and transactions after Transpose', () => {
+    const market = makeBuilding(BuildingType.MARKET, { x: 5, y: 6 });
+    market.marketOffersInitialized = true;
+    market.marketResourceSlots = [{ give: { currency: 'WOOD', amount: 1 }, gain: { currency: 'IRON', amount: 1 } }];
+    const { state, mage, first, second } = makeScenario({ secondTerrain: TileType.PLAINS, buildings: [market] });
+    state.resources = { iron: 10, wood: 10 };
+    const after = produce(state, (draft) => {
+      expect(castSpell(draft, mage.id, SpellId.TRANSPOSE, second.position)).toBe(true);
+    });
+    useMarketPanelStore.getState().closePanel();
+    useGameStore.setState(after);
+    expect(canUnitTrade(after.units[first.id], after.turn)).toBe(false);
+    useGameStore.getState().openMarket(first.id, market.id);
+    expect(useMarketPanelStore.getState().open).toBe(false);
+    useMarketPanelStore.getState().openPanel(market.id, first.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
+    useGameStore.getState().restockMarket(market.id);
+    useGameStore.getState().freeRestockMarket(market.id);
+    expect(useGameStore.getState().resources).toEqual(after.resources);
+    expect(useGameStore.getState().buildings[market.id]).toEqual(after.buildings[market.id]);
+    expect(useGameStore.getState().units[first.id].hasTradedThisTurn).toBe(false);
+    expect(canUnitTrade(after.units[first.id], after.turn + 1)).toBe(true);
+    useMarketPanelStore.getState().closePanel();
+  });
+
   it('rejects a non-flying unit swapping onto ordinary water held by a flyer', () => {
     expectRejected(makeScenario({ secondTerrain: TileType.WATER }));
   });

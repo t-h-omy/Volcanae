@@ -175,7 +175,7 @@ describe('Market specialist replacement', () => {
   function prepareSwap(outgoingId: string, incomingId = 'spec_02') {
     const state = makeState();
     state.buildings.market = {
-      id: 'market', type: BuildingType.MARKET, marketSpecialistSlots: [incomingId],
+      id: 'market', type: BuildingType.MARKET, position: { x: 0, y: 0 }, marketSpecialistSlots: [incomingId],
     } as Building;
     state.buildings.tower = {
       id: 'tower', type: BuildingType.WATCHTOWER, faction: Faction.PLAYER,

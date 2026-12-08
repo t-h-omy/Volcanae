@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.5 - Arrival rule and market restocks
+
+Units must remain on a building or market since the start of their turn to capture or trade. Market restocks now require a trader and end its turn, with refreshed offers and new crystal sell trades.
+
 ### v0.136.4 - Brandmarked units cannot be sacrificed
 
 Explode and Blood Rush no longer sacrifice Brandmarked units, and show a reason when one is selected.
