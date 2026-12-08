@@ -3,16 +3,17 @@ import HUD from '../components/HUD.tsx?raw';
 import CSS from '../components/HUD.css?raw';
 
 const modal = HUD.slice(HUD.indexOf('function CaveMonsterKillModal()'), HUD.indexOf('// TURN ANNOUNCEMENT POPUP'));
+const swap = HUD.slice(HUD.indexOf('export function SpecialistSwapPopup('), HUD.indexOf('function MarketPanel()'));
 
 describe('cave reward modal layout and choices', () => {
   it('keeps reward decisions outside the scrollable body in hire and swap modes', () => {
     expect(modal).not.toContain('Send Away');
     expect(modal).toContain('resolveReward({ type: \'hire\' })');
-    expect(modal).toContain('resolveReward({ type: \'swap\', outgoingId: specId })');
+    expect(modal).toContain('resolveReward({ type: \'swap\', outgoingId: id })');
     expect(modal.match(/resolveReward\(\{ type: 'rob' \}\)/g)).toHaveLength(2);
     expect(modal.match(/t\('hud\.caveKill\.rob', \{ crystals: CAVE_SPECIALIST_ROB_REWARD_CRYSTALS \}\)/g)).toHaveLength(2);
     expect(modal).toContain('onClick={closeExhausted}');
-    expect(modal.indexOf('cave-kill-swap-current-row')).toBeLessThan(modal.lastIndexOf('cave-kill-actions'));
+    expect(swap.indexOf('cave-kill-swap-current-row')).toBeLessThan(swap.indexOf('cave-kill-actions'));
   });
 
   it('bounds the shell to the dynamic viewport and scrolls the body, not the footer', () => {

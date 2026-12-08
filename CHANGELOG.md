@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.136.6 - Specialist replacement popup
+
+Market specialist replacements now use the same popup as Cave Monster rewards, showing specialist details, upkeep and the crystal price.
+
 ### v0.136.5 - Arrival rule and market restocks
 
 Units must remain on a building or market since the start of their turn to capture or trade. Market restocks now require a trader and end its turn, with refreshed offers and new crystal sell trades.

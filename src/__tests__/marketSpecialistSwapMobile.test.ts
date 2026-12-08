@@ -1,12 +1,12 @@
 /**
- * UI regression coverage for the Market "Replace a Specialist" popup on a
- * portrait mobile browser viewport (v0.113.6).
+ * UI regression coverage for the shared specialist swap popup on a
+ * portrait mobile browser viewport.
  *
  * The test suite has no DOM/layout engine available, so the layout contract is
  * asserted against the component markup and its stylesheet:
  *   1. The swap card is a bounded flex column sized with dynamic viewport units,
  *      so the panel height stays inside a portrait mobile viewport.
- *   2. The specialist list is the only scroll container.
+ *   2. The popup body is the only scroll container.
  *   3. Cancel lives in a non-scrolling footer outside that scroll container and
  *      is always rendered, even with three owned specialists.
  */
@@ -32,9 +32,9 @@ function declarations(body: string, property: string): string[] {
 
 /** The swap sub-view markup: from the swap card element to its closing overlay. */
 function swapMarkup(): string {
-  const start = HUD_TSX.indexOf('market-panel-card market-panel-card--swap');
+  const start = HUD_TSX.indexOf('export function SpecialistSwapPopup(');
   expect(start, 'swap card markup not found').toBeGreaterThan(-1);
-  const end = HUD_TSX.indexOf('{/* Resource slots */}', start);
+  const end = HUD_TSX.indexOf('function MarketPanel()', start);
   expect(end).toBeGreaterThan(start);
   return HUD_TSX.slice(start, end);
 }
@@ -44,7 +44,7 @@ const PORTRAIT_VIEWPORT = { width: 390, height: 664 };
 
 describe('Market specialist swap popup on a portrait mobile viewport', () => {
   it('bounds the panel height by the dynamic viewport', () => {
-    const body = ruleBody('.market-panel-card--swap');
+    const body = ruleBody('.cave-kill-card');
     const maxHeights = declarations(body, 'max-height');
 
     expect(maxHeights.length).toBeGreaterThanOrEqual(1);
@@ -74,56 +74,51 @@ describe('Market specialist swap popup on a portrait mobile viewport', () => {
   });
 
   it('makes the specialist list the scroll container', () => {
-    const list = ruleBody('.market-panel-swap-list');
+    const list = ruleBody('.cave-kill-body');
     expect(declarations(list, 'overflow-y')).toContain('auto');
     expect(declarations(list, 'min-height')).toContain('0');
-    expect(declarations(list, 'flex').join(' ')).toContain('1');
 
-    // Header and footer never absorb the overflow.
-    const footer = ruleBody('.market-panel-swap-footer');
+    // The footer never absorbs the overflow.
+    const footer = ruleBody('.cave-kill-actions');
     expect(declarations(footer, 'overflow-y')).toHaveLength(0);
     expect(declarations(footer, 'flex').join(' ')).toContain('0 0 auto');
-    expect(declarations(footer, 'position')).toContain('sticky');
   });
 
   it('keeps Cancel outside the scroll container and always rendered', () => {
     const markup = swapMarkup();
 
-    const listStart = markup.indexOf('market-panel-swap-list');
-    const footerStart = markup.indexOf('market-panel-swap-footer');
-    const cancelStart = markup.indexOf('market-panel-btn--close');
+    const listStart = markup.indexOf('cave-kill-swap-current-row');
+    const footerStart = markup.indexOf('cave-kill-actions');
 
     expect(listStart).toBeGreaterThan(-1);
     expect(footerStart).toBeGreaterThan(listStart);
-    expect(cancelStart).toBeGreaterThan(footerStart);
 
     // The list only contains the per-specialist rows, which are rendered by the
     // map over globalSpecialistStorage (three owned specialists included).
     const listRegion = markup.slice(listStart, footerStart);
     expect(listRegion).toContain('globalSpecialistStorage.map');
-    expect(listRegion).not.toContain('market-panel-btn--close');
+    expect(listRegion).not.toContain('{footer}');
 
-    // Cancel is unconditional (no surrounding conditional render) and labelled.
+    // The footer is unconditional and the market supplies a labelled Cancel button.
     const footerRegion = markup.slice(footerStart);
-    expect(footerRegion).toContain("t('common.cancel')");
-    expect(footerRegion).toContain('onClick={cancelSpecialistSwap}');
-    expect(footerRegion).not.toContain('&&');
+    expect(footerRegion).toContain('{footer}');
+    const market = HUD_TSX.slice(HUD_TSX.indexOf('function MarketPanel()'), HUD_TSX.indexOf('function CaveMonsterKillModal()'));
+    expect(market).toContain("onClick={cancelSpecialistSwap}>{t('common.cancel')}");
   });
 
-  it('offers a header close control that also cancels the swap', () => {
-    const markup = swapMarkup();
-    const header = markup.slice(0, markup.indexOf('market-panel-swap-list'));
-    expect(header).toContain('market-panel-close');
-    expect(header).toContain('onClick={cancelSpecialistSwap}');
-    expect(header).toContain("aria-label={t('hud.market.cancelSpecialistReplacement')}");
-    // Title and incoming specialist summary remain in the non-scrolling head.
-    expect(header).toContain("t('hud.market.replaceSpecialist')");
-    expect(header).toContain('market-panel-specialist-incoming');
+  it('keeps back dismissal and the incoming summary', () => {
+    const market = HUD_TSX.slice(HUD_TSX.indexOf('function MarketPanel()'), HUD_TSX.indexOf('function CaveMonsterKillModal()'));
+    expect(market).toContain('pendingSpecialistSlot !== null ? cancelSpecialistSwap : closeMarket');
+    expect(market).toContain("t('hud.market.replaceSpecialist')");
+    expect(swapMarkup()).toContain('cave-kill-specialist-card--incoming');
+    const marketZ = Number(declarations(ruleBody('.market-panel-overlay'), 'z-index')[0]);
+    const swapZ = Number(declarations(ruleBody('.cave-kill-overlay--above-market'), 'z-index')[0]);
+    expect(swapZ).toBeGreaterThan(marketZ);
   });
 
   it('leaves replacement pricing untouched', () => {
-    const markup = swapMarkup();
+    const markup = HUD_TSX.slice(HUD_TSX.indexOf('function MarketPanel()'), HUD_TSX.indexOf('function CaveMonsterKillModal()'));
     expect(markup).toContain('MARKET.SPECIALIST_PRICE_CRYSTAL');
-    expect(markup).toContain('buyMarketSpecialist(marketId, pendingSpecialistSlot, specId)');
+    expect(markup).toContain('buyMarketSpecialist(marketId, pendingSpecialistSlot, id)');
   });
 });
