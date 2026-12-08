@@ -232,6 +232,7 @@ const SPELL_TARGET_REASONS: Record<string, TextRef> = {
   BLOOD_RUSH_MECH: { key: 'reason.spell.bloodRushMech' },
   BLOOD_RUSH_NO_ACTION: { key: 'reason.spell.bloodRushNoAction' },
   EXPLODE_MAGE: { key: 'reason.spell.explodeMage' },
+  SACRIFICE_BRANDMARKED: { key: 'reason.spell.sacrificeBrandmarked' },
   FROSTCRAFT_TERRAIN: { key: 'reason.spell.frostcraftTerrain' },
   OCCUPIED: { key: 'reason.spell.occupied' },
   PORTAL_BLOCKED: { key: 'reason.spell.portalBlocked' },
@@ -646,6 +647,7 @@ export function getValidSpellTargets(
         if (unit.faction !== Faction.PLAYER) continue;
         if (unit.id === mageId) continue;
         if (isMageUnit(unit)) continue;
+        if (unit.tags.includes(UnitTag.BRANDMARKED)) continue;
         if (!isTileInSpellRange(state, mage, unit.position, range)) continue;
         targets.push({ ...unit.position });
       }
@@ -657,6 +659,7 @@ export function getValidSpellTargets(
       for (const unit of Object.values(state.units)) {
         if (unit.faction !== Faction.PLAYER) continue;
         if (unit.id === mageId || cannotBeHealed(unit)) continue;
+        if (unit.tags.includes(UnitTag.BRANDMARKED)) continue;
         if (!isTileInSpellRange(state, mage, unit.position, range)) continue;
         if (!Object.values(getRemainingActions(state, unit)).some(Boolean)) continue;
         targets.push({ ...unit.position });
@@ -873,6 +876,7 @@ export function explainInvalidSpellTarget(
       if (isMageUnit(tappedUnit)) {
         return SPELL_TARGET_REASONS.EXPLODE_MAGE;
       }
+      if (tappedUnit.tags.includes(UnitTag.BRANDMARKED)) return SPELL_TARGET_REASONS.SACRIFICE_BRANDMARKED;
       return null;
     }
 
@@ -884,6 +888,7 @@ export function explainInvalidSpellTarget(
       if (tappedUnit.id === mageId) return SPELL_TARGET_REASONS.BLOOD_RUSH_SELF;
       if (tappedUnit.tags.includes(UnitTag.SUMMONED)) return SPELL_TARGET_REASONS.BLOOD_RUSH_SUMMONED;
       if (isMech(tappedUnit)) return SPELL_TARGET_REASONS.BLOOD_RUSH_MECH;
+      if (tappedUnit.tags.includes(UnitTag.BRANDMARKED)) return SPELL_TARGET_REASONS.SACRIFICE_BRANDMARKED;
       if (!Object.values(getRemainingActions(state, tappedUnit)).some(Boolean)) {
         return SPELL_TARGET_REASONS.BLOOD_RUSH_NO_ACTION;
       }
@@ -1200,6 +1205,7 @@ function handleBloodFrenzy(
   if (target.faction !== Faction.PLAYER) return false;
   if (target.id === mage.id) return false;
   if (isMageUnit(target)) return false;
+  if (target.tags.includes(UnitTag.BRANDMARKED)) return false;
   if (target.tags.includes(UnitTag.BERSERK)) return false;
 
   const oldMaxHp = target.stats.maxHp;
@@ -1735,8 +1741,8 @@ function handleExplode(
 
   // Tile flash (same duration as emberling explosion VFX)
   const flashKey = `${targetPosition.x},${targetPosition.y}`;
-  useCombatAnimationStore.getState().addTileFlash(targetPosition.x, targetPosition.y, 600);
-  setTimeout(() => useCombatAnimationStore.getState().removeTileFlash(flashKey), 600);
+  useCombatAnimationStore.getState().addTileFlash(targetPosition.x, targetPosition.y, ANIMATION.EXPLOSION_TILE_FLASH_MS);
+  setTimeout(() => useCombatAnimationStore.getState().removeTileFlash(flashKey), ANIMATION.EXPLOSION_TILE_FLASH_MS);
 
   return true;
 }
@@ -1752,6 +1758,7 @@ function handleBloodRush(
   const target = state.units[tile.unitId];
   if (!target || target.faction !== Faction.PLAYER || target.id === mageId) return false;
   if (cannotBeHealed(target)) return false;
+  if (target.tags.includes(UnitTag.BRANDMARKED)) return false;
   const remaining = getRemainingActions(state, target);
   if (!Object.values(remaining).some(Boolean)) return false;
 
