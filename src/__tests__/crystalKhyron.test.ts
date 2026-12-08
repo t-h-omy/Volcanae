@@ -424,7 +424,7 @@ describe('Crystal Khyron MECH behavior', () => {
       expect(canUnitHeal(k)).toBe(false);
       expect(getHealTargets(state, healer.id)).not.toContain(k.id);
       expect(explainInvalidHealTarget(state, healer.id, k.position)?.key).toBe('reason.heal.mech');
-      expect(canUnitTrade(k)).toBe(false);
+      expect(canUnitTrade(k, k.lastMovedTurn + 1)).toBe(false);
       expect(shouldLeaveGravestone(k, { defaultOn: true })).toBe(false);
       k.earnedAssimilationTags = [];
       applyLevelUps(state, k.id, targetLevel, true);

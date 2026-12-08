@@ -117,7 +117,7 @@ describe('Khyron ancillary resonance and capture presentation', () => {
     const capturer = unit('capturer', type, { tags: [UnitTag.BUILDANDCAPTURE] });
     const target = building('target', BuildingType.WATCHTOWER, capturer.position, { faction: Faction.ENEMY });
     const live = state([capturer], [target]);
-    expect(canUnitCapture(capturer) && canCapture(live, capturer.id, target.id)).toBe(true);
+    expect(canUnitCapture(capturer, live.turn) && canCapture(live, capturer.id, target.id)).toBe(true);
     useGameStore.setState(live);
     expect(renderToStaticMarkup(createElement(GridRenderer))).toContain('class="capture-indicator"');
   });

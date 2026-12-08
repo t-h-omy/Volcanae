@@ -6,6 +6,11 @@ import { CORRUPTED_SUPPRESSED_TAGS, CRYSTALLINE_SUPPRESSED_TAGS } from './gameCo
 
 type TaggedUnit = Pick<Unit, 'tags'>;
 
+/** True when the unit arrived this turn by movement, Transpose, advance, or an Ember Demon spawn. */
+export function hasArrivedThisTurn(unit: Pick<Unit, 'lastMovedTurn'>, turn: number): boolean {
+  return unit.lastMovedTurn === turn;
+}
+
 export function isMageUnit(unit: { type: UnitType }): boolean {
   return MAGE_UNIT_TYPES.includes(unit.type);
 }

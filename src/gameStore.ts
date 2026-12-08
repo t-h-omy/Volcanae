@@ -44,7 +44,7 @@ import { playGravestoneRise, playUnitRise, resolveUnitPresentationPosition } fro
 import { useCaveScreamsStore } from './caveScreamsStore';
 import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
-import type { Building, GameState, Position, TechId, SpellId } from './types';
+import type { Building, GameState, Position, TechId, SpellId, Unit } from './types';
 import type { GameEvent } from './gameEvents';
 import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS } from './gameConfig';
 import { RENDER } from '../config/render';
@@ -350,6 +350,16 @@ type GameStore = GameState & GameActions;
 // ============================================================================
 
 const createInitialState = (): GameState => generateInitialGameState();
+
+function getMarketTrader(state: Draft<GameState>, marketId: string): Draft<Unit> | null {
+  const panel = useMarketPanelStore.getState();
+  if (!panel.open || panel.marketId !== marketId || !panel.unitId) return null;
+  const unit = state.units[panel.unitId];
+  const market = state.buildings[marketId];
+  if (!unit || !market || market.type !== BuildingType.MARKET) return null;
+  if (unit.position.x !== market.position.x || unit.position.y !== market.position.y) return null;
+  return canUnitTrade(unit, state.turn) ? unit : null;
+}
 
 function isStrongholdLike(type: BuildingType): boolean {
   return type === BuildingType.STRONGHOLD || type === BuildingType.INFERNALSANCTUM;
@@ -4435,7 +4445,7 @@ export const useGameStore = create<GameStore>()(
       const state = useGameStore.getState();
       const unit = state.units[unitId];
       if (!unit) return;
-      if (!canUnitTrade(unit)) return;
+      if (!canUnitTrade(unit, state.turn)) return;
       const market = state.buildings[marketId];
       if (!market || market.type !== BuildingType.MARKET) return;
       // Verify unit is on the market tile
@@ -4449,11 +4459,8 @@ export const useGameStore = create<GameStore>()(
 
     buyMarketOffer: (marketId: string, slotIndex: number) => {
       set((state) => {
-        const { unitId } = useMarketPanelStore.getState();
-        if (!unitId) return;
-        const unit = state.units[unitId];
+        const unit = getMarketTrader(state, marketId);
         if (!unit) return;
-        if (unit.hasTradedThisTurn) return;
 
         const market = state.buildings[marketId];
         if (!market || market.type !== BuildingType.MARKET) return;
@@ -4496,11 +4503,8 @@ export const useGameStore = create<GameStore>()(
 
     buyMarketSpecialist: (marketId: string, slotIndex: number, outgoingSpecialistId?: string) => {
       set((state) => {
-        const { unitId } = useMarketPanelStore.getState();
-        if (!unitId) return;
-        const unit = state.units[unitId];
+        const unit = getMarketTrader(state, marketId);
         if (!unit) return;
-        if (unit.hasTradedThisTurn) return;
 
         const market = state.buildings[marketId];
         if (!market || market.type !== BuildingType.MARKET) return;
@@ -4571,9 +4575,12 @@ export const useGameStore = create<GameStore>()(
     },
 
     restockMarket: (marketId: string) => {
+      let position: Position | null = null;
       set((state) => {
+        const unit = getMarketTrader(state, marketId);
+        if (!unit) return;
         const market = state.buildings[marketId];
-        if (!market || market.type !== BuildingType.MARKET) return;
+        if (!market || market.type !== BuildingType.MARKET || !market.marketOffersInitialized) return;
 
         // Check affordability
         if (state.resources.wood < MARKET.RESTOCK_COST.wood) return;
@@ -4585,23 +4592,38 @@ export const useGameStore = create<GameStore>()(
         state.resources.iron -= MARKET.RESTOCK_COST.iron;
         state.arcaneCrystals -= MARKET.RESTOCK_COST.crystal;
 
-        // Re-roll all slots (does NOT set hasTradedThisTurn per F-5)
+        // Re-roll all slots and end the trader's turn.
         restockAllSlots(state, market);
+        unit.hasTradedThisTurn = true;
+        position = { ...unit.position };
       });
+      if (position) {
+        useMarketPanelStore.getState().markRestocked();
+        useFloaterStore.getState().addFloater({ value: 0, label: `🔄 ${t('floater.restocked')}`, ...(position as Position), isEnemy: false, floaterType: 'revive' });
+      }
     },
     freeRestockMarket: (marketId: string) => {
+      let position: Position | null = null;
       set((state) => {
+        const unit = getMarketTrader(state, marketId);
+        if (!unit) return;
         const market = state.buildings[marketId];
-        if (!market || market.type !== BuildingType.MARKET) return;
+        if (!market || market.type !== BuildingType.MARKET || !market.marketOffersInitialized) return;
 
         // Check cooldown: available if never used or interval has elapsed
         const lastTurn = market.lastFreeRestockTurn;
         if (lastTurn !== undefined && state.turn - lastTurn < MARKET.FREE_RESTOCK_INTERVAL_TURNS) return;
 
-        // Re-roll all slots (does NOT set hasTradedThisTurn — parity with paid restock)
+        // Re-roll all slots and end the trader's turn.
         restockAllSlots(state, market);
         market.lastFreeRestockTurn = state.turn;
+        unit.hasTradedThisTurn = true;
+        position = { ...unit.position };
       });
+      if (position) {
+        useMarketPanelStore.getState().markRestocked();
+        useFloaterStore.getState().addFloater({ value: 0, label: `🔄 ${t('floater.restocked')}`, ...(position as Position), isEnemy: false, floaterType: 'revive' });
+      }
     },
   });
   })

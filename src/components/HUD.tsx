@@ -30,7 +30,7 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
-import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
+import { getInactiveTagReason, getMagePath, hasArrivedThisTurn, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
   hasSpawnSpaceAt,
@@ -2342,7 +2342,7 @@ function SelectedUnitPanel({
   const hpPct = (unit.stats.currentHp / unit.stats.maxHp) * 100;
   const canMove = canUnitMove(unit, gameState);
   const canAttack = canUnitAttack(unit, gameState);
-  const canCapture = canUnitCapture(unit);
+  const canCapture = canUnitCapture(unit, gameState.turn);
   const canHeal = isPlayer && canUnitHeal(unit);
   const canFieldwork = isPlayer && canUnitFieldwork(unit);
   const canBuildBridge = isPlayer && canUnitBuildBridge(unit, gameState);
@@ -2422,7 +2422,7 @@ function SelectedUnitPanel({
   }, [unit.id, isPlayer, unit.position.x, unit.position.y, unit.tags.length]);
 
   // Trade (Market)
-  const canTrade = isPlayer && canUnitTrade(unit);
+  const canTrade = isPlayer && canUnitTrade(unit, gameState.turn);
   const tradeMarket = isPlayer ? getTradeMarket(unit, gameState) : null;
 
   // Spell casting (Mage only)
@@ -2789,8 +2789,8 @@ function SelectedUnitPanel({
               disabled={!canTrade}
               onClick={() => openMarket(unit.id, tradeMarket.id)}
             >
-              {unit.hasMovedThisTurn
-                ? `🪙 ${t('hud.unitPanel.tradeMoveFirst')}`
+              {unit.hasMovedThisTurn || hasArrivedThisTurn(unit, gameState.turn)
+                ? `🪙 ${t('hud.unitPanel.tradeNextTurn')}`
                 : unit.hasTradedThisTurn
                   ? `🪙 ${t('hud.unitPanel.tradeAlreadyUsed')}`
                   : `🪙 ${t('hud.unitPanel.trade')}`}
@@ -4270,6 +4270,7 @@ function MarketPanel() {
   const open = useMarketPanelStore((s) => s.open);
   const marketId = useMarketPanelStore((s) => s.marketId);
   const unitId = useMarketPanelStore((s) => s.unitId);
+  const restockCount = useMarketPanelStore((s) => s.restockCount);
   const pendingSpecialistSlot = useMarketPanelStore((s) => s.pendingSpecialistSlot);
   const beginSpecialistSwap = useMarketPanelStore((s) => s.beginSpecialistSwap);
   const cancelSpecialistSwap = useMarketPanelStore((s) => s.cancelSpecialistSwap);
@@ -4392,11 +4393,12 @@ function MarketPanel() {
           <button className="market-panel-close" onClick={closeMarket} aria-label={t('hud.market.closeMarket')}>✕</button>
         </div>
 
+        <div key={restockCount} className={`market-panel-offers${restockCount > 0 ? ' market-panel-offers--reroll' : ''}`}>
         {/* Resource slots */}
         <div className="market-panel-section-label">{t('hud.market.resourceTrades')}</div>
         {resourceSlots.map((slot, i) =>
           slot ? (
-            <div key={i} className="market-panel-offer-row">
+            <div key={i} className="market-panel-offer-row" style={{ '--market-row-index': i } as CSSProperties}>
               <span className="market-panel-offer-trade">
                 {currencyLabel(slot.give.currency, slot.give.amount)} → {currencyLabel(slot.gain.currency, slot.gain.amount)}
               </span>
@@ -4409,7 +4411,7 @@ function MarketPanel() {
               </button>
             </div>
           ) : (
-            <div key={i} className="market-panel-offer-row market-panel-offer-empty">
+            <div key={i} className="market-panel-offer-row market-panel-offer-empty" style={{ '--market-row-index': i } as CSSProperties}>
               <span className="market-panel-offer-trade">{t('hud.market.empty')}</span>
             </div>
           )
@@ -4420,7 +4422,7 @@ function MarketPanel() {
         {specialistSlots.map((specId, i) => {
           const specDef = specId ? (specialists[specId] ?? SPECIALIST_DEFINITIONS[specId] ?? null) : null;
           return specDef ? (
-            <div key={i} className="market-panel-offer-row">
+            <div key={i} className="market-panel-offer-row" style={{ '--market-row-index': resourceSlots.length + i } as CSSProperties}>
               <div className="market-panel-specialist-info">
                 <span className="market-panel-specialist-name">🧙 {specialistName(specDef.id)}</span>
                 <p className="market-panel-specialist-desc">{specialistDesc(specDef.id)}</p>
@@ -4440,11 +4442,12 @@ function MarketPanel() {
               </button>
             </div>
           ) : (
-            <div key={i} className="market-panel-offer-row market-panel-offer-empty">
+            <div key={i} className="market-panel-offer-row market-panel-offer-empty" style={{ '--market-row-index': resourceSlots.length + i } as CSSProperties}>
               <span className="market-panel-offer-trade">{t('hud.market.noneAvailable')}</span>
             </div>
           );
         })}
+        </div>
 
         {/* Restock button */}
         <div className="market-panel-restock-row">

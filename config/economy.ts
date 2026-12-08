@@ -85,7 +85,7 @@ export const MARKET = {
   /** Resource slots draw distinct offers when the pool allows (else duplicates permitted). */
   DISTINCT_RESOURCE_OFFERS: true,
 
-  // ── Restock: player-paid, rerolls ALL slots (incl. full), repeatable ──────
+  // ── Restock: player-paid, rerolls ALL slots (incl. full) ─────────────────
   RESTOCK_COST: { wood: 0, iron: 0, crystal: 1 } as { wood: number; iron: number; crystal: number },
   /** One free restock is available per market every N player turns (balancable). */
   FREE_RESTOCK_INTERVAL_TURNS: 3,
@@ -108,12 +108,12 @@ export const MARKET = {
     { give: { currency: 'IRON'    as MarketCurrency, amount: 20 }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 15 } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 1  }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 5  } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 1  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 5  } },
-    { give: { currency: 'WOOD'    as MarketCurrency, amount: 10 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 3  } },
-    { give: { currency: 'IRON'    as MarketCurrency, amount: 10 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 3  } },
+    { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 3  }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 10 } },
+    { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 3  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 10 } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 2  }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 12 } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 2  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 12 } },
-    { give: { currency: 'WOOD'    as MarketCurrency, amount: 20 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 8  } },
-    { give: { currency: 'IRON'    as MarketCurrency, amount: 20 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 8  } },
+    { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 5  }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 20 } },
+    { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 5  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 20 } },
   ] as MarketOfferPoolEntry[],
 } as const;
 

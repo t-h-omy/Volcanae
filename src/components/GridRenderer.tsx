@@ -2227,6 +2227,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
 function CaptureIndicatorLayer({ tileSize }: { tileSize: number }) {
   const units = useGameStore((s) => s.units);
   const buildings = useGameStore((s) => s.buildings);
+  const turn = useGameStore((s) => s.turn);
 
   const captureReadyPositions = useMemo(() => {
     const state = useGameStore.getState();
@@ -2239,14 +2240,14 @@ function CaptureIndicatorLayer({ tileSize }: { tileSize: number }) {
           building.position.y === unit.position.y &&
           building.faction !== Faction.PLAYER
         ) {
-          if (canUnitCapture(unit) && canCapture(state, unit.id, building.id)) {
+          if (canUnitCapture(unit, state.turn) && canCapture(state, unit.id, building.id)) {
             result.push({ key: building.id, x: unit.position.x, y: unit.position.y });
           }
         }
       }
     }
     return result;
-  }, [units, buildings]);
+  }, [units, buildings, turn]);
 
   if (captureReadyPositions.length === 0) return null;
 
