@@ -48,8 +48,8 @@ import {
   getMineKilnBonusCount,
   getEffectiveHousingPopulationCap,
   getStrongholdEffectiveCapWithDoctrines,
-  getEffectiveRecruitCost,
-  isCrystalCostUnit,
+  getUnitRecruitCost,
+  canAffordUnitRecruitCost,
 } from '../resourceSystem';
 import {
   getConstructionMenuOptionsForTile,
@@ -59,7 +59,7 @@ import {
 import { getUnitTargetLevel } from '../levelSystem';
 import { computeUnitAiScores, computeRecruitmentScores, type ScoredAction } from '../enemySystem';
 import { getAvailableTechs as getAvailableTechsLogic } from '../techSystem';
-import { buildRecruitBlockMessages } from '../recruitMessages';
+import { buildRecruitBlockMessages, formatUnitRecruitCost } from '../recruitMessages';
 import {
   Faction,
   GamePhase,
@@ -3680,19 +3680,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
           ) : (
             <div className="hud-recruit-options">
               {recruitableTypes.map((unitType) => {
-                // Units with a configured crystal cost are paid in arcane crystals, not iron/wood.
-                const isCrystalCost = isCrystalCostUnit(unitType);
-                const baseCost = UNIT_DEFINITIONS[unitType]?.cost;
+                const recruitCost = getUnitRecruitCost(gameState, unitType);
                 const upkeep = UNIT_DEFINITIONS[unitType];
-                const cost = isCrystalCost
-                  ? undefined
-                  : getEffectiveRecruitCost(gameState, unitType);
-                const crystalCost = isCrystalCost ? (baseCost?.crystals ?? 0) : 0;
-                const canAffordUnit = isCrystalCost
-                  ? arcaneCrystals >= crystalCost
-                  : cost
-                    ? resources.iron >= cost.iron && resources.wood >= cost.wood
-                    : false;
+                const canAffordUnit = !!recruitCost && canAffordUnitRecruitCost(gameState, recruitCost);
                 const popCost = UNIT_DEFINITIONS[unitType]?.populationCost as UnitPopulationCost | undefined;
                 const hasPopulation = canAffordPopulation(useGameStore.getState(), unitType);
                 const canRecruitThisUnit = !isDisabled && hasSpawnSpace && canAffordUnit && hasPopulation && !atUnitLimit && !alreadyRecruitedThisTurn;
@@ -3718,9 +3708,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                   const usage = computePopulationUsage(state);
                   const capacity = computePopulationCapacity(state);
                   return buildRecruitBlockMessages(
-                    isCrystalCost,
-                    cost ?? undefined,
-                    crystalCost,
+                    (recruitCost?.crystals ?? 0) > 0,
+                    recruitCost && (recruitCost.iron > 0 || recruitCost.wood > 0 || recruitCost.crystals === 0) ? recruitCost : undefined,
+                    recruitCost?.crystals ?? 0,
                     resources,
                     arcaneCrystals,
                     canAffordUnit,
@@ -3748,8 +3738,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                           {unitName(unitType)}
                           <span className="info-badge info-badge--small">i</span>
                         </div>
-                        {isCrystalCost && <div className="info-row-cost">💎{crystalCost}</div>}
-                        {cost && <div className="info-row-cost">⛓️{cost.iron} 🪵{cost.wood}</div>}
+                        {recruitCost && <div className="info-row-cost">{formatUnitRecruitCost(recruitCost)}</div>}
                         {((upkeep?.upkeepIron ?? 0) > 0 || (upkeep?.upkeepWood ?? 0) > 0) && (
                           <div className="info-row-cost">
                             {t('hud.buildingInfo.upkeep', { iron: upkeep?.upkeepIron ?? 0, wood: upkeep?.upkeepWood ?? 0 })}
@@ -3784,14 +3773,8 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
         </div>
       )}
       {confirmRecruitUnit && (() => {
-        const isCrystalCost = isCrystalCostUnit(confirmRecruitUnit);
-        const baseCost = UNIT_DEFINITIONS[confirmRecruitUnit]?.cost;
-        const cost = isCrystalCost
-          ? undefined
-          : getEffectiveRecruitCost(gameState, confirmRecruitUnit);
-        const costLabel = isCrystalCost
-          ? `💎${baseCost?.crystals ?? 0}`
-          : cost ? `⛓️${cost.iron} 🪵${cost.wood}` : undefined;
+        const cost = getUnitRecruitCost(gameState, confirmRecruitUnit);
+        const costLabel = cost ? formatUnitRecruitCost(cost) : undefined;
         return (
           <UnitInfoPopup
             unitType={confirmRecruitUnit}
@@ -5188,11 +5171,8 @@ function TechTreeOverlay({
           onClose={() => setInfoUnitType(null)}
           isReadOnly
           costLabel={(() => {
-            const baseCost = UNIT_DEFINITIONS[infoUnitType]?.cost;
-            if (!baseCost) return undefined;
-            const cost = getEffectiveRecruitCost(useGameStore.getState(), infoUnitType);
-            if (!cost) return baseCost.crystals !== undefined ? `💎${baseCost.crystals}` : undefined;
-            return `⛓️${cost.iron} 🪵${cost.wood}`;
+            const cost = getUnitRecruitCost(useGameStore.getState(), infoUnitType);
+            return cost ? formatUnitRecruitCost(cost) : undefined;
           })()}
         />
       )}

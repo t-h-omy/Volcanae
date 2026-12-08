@@ -27,6 +27,7 @@ import { useEmberDisplayStore } from './emberDisplayStore';
 import { canKhyronResonate } from './khyronSystem';
 import { edgeCircleDistance } from './rangeUtils';
 import { isReducedMotion } from './graphicsOptionsStore';
+import { resolveUnitPresentationPosition } from './unitPresentation';
 import { useTerrainTransitionStore } from './terrain/terrainTransitionStore';
 import {
   collectLavaVictims,
@@ -148,7 +149,7 @@ function eventPosition(event: GameEvent): Position {
     case 'TILE_DAMAGE':
       return event.position;
     case 'UNIT_HEAL':
-      return event.position;
+      return resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
     case 'CHAMBER_HEALING':
       return getChamberHealingFocus(
         event,
@@ -2075,10 +2076,11 @@ export function useAnimationEngine(): void {
         if (event.type === 'UNIT_HEAL') {
           if (visible) {
             holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
+            const position = resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
-              x: event.position.x,
-              y: event.position.y,
+              x: position.x,
+              y: position.y,
               variant: 'HEAL',
               durationMs: ANIMATION.HEAL_VFX_MS,
             });

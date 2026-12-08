@@ -40,7 +40,7 @@ import { checkGameConditions } from './gameConditions';
 import { useFloaterStore } from './floaterStore';
 import { useAnimationStore } from './animationStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
-import { playGravestoneRise, playUnitRise } from './unitPresentation';
+import { playGravestoneRise, playUnitRise, resolveUnitPresentationPosition } from './unitPresentation';
 import { useCaveScreamsStore } from './caveScreamsStore';
 import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
@@ -3762,6 +3762,7 @@ export const useGameStore = create<GameStore>()(
 
           case 'UNIT_HEAL': {
             const healedUnit = state.units[event.unitId];
+            const position = resolveUnitPresentationPosition(state.units, event.unitId, event.position);
             if (healedUnit) {
               healedUnit.stats.currentHp = Math.min(
                 healedUnit.stats.maxHp,
@@ -3770,8 +3771,8 @@ export const useGameStore = create<GameStore>()(
             }
             useFloaterStore.getState().addFloater({
               value: event.amount,
-              x: event.position.x,
-              y: event.position.y,
+              x: position.x,
+              y: position.y,
               isEnemy: false,
               floaterType: 'heal',
             });

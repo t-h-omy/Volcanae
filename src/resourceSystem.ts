@@ -193,8 +193,7 @@ function isRecruitmentBuilding(building: Building): boolean {
 }
 
 /**
- * True when the unit is paid for in Arcane Crystals (configured cost.crystals > 0)
- * instead of iron/wood.
+ * True when the unit's cost includes Arcane Crystals.
  */
 export function isCrystalCostUnit(unitType: UnitType): boolean {
   return (UNIT_DEFINITIONS[unitType]?.cost.crystals ?? 0) > 0;
@@ -338,6 +337,32 @@ export function getEffectiveRecruitCost(
     wood = Math.ceil(wood * 0.5);
   }
   return { iron, wood };
+}
+
+export interface UnitRecruitCost {
+  iron: number;
+  wood: number;
+  crystals: number;
+}
+
+export function getUnitRecruitCost(
+  state: GameState | Draft<GameState>,
+  unitType: UnitType,
+): UnitRecruitCost | null {
+  const definition = UNIT_DEFINITIONS[unitType];
+  if (!definition) return null;
+  const cost = getEffectiveRecruitCost(state, unitType);
+  return {
+    iron: cost?.iron ?? 0,
+    wood: cost?.wood ?? 0,
+    crystals: definition.cost.crystals ?? 0,
+  };
+}
+
+export function canAffordUnitRecruitCost(state: GameState | Draft<GameState>, cost: UnitRecruitCost): boolean {
+  return state.resources.iron >= cost.iron
+    && state.resources.wood >= cost.wood
+    && state.arcaneCrystals >= cost.crystals;
 }
 
 // ============================================================================
@@ -1404,30 +1429,11 @@ export function recruitUnit(
   }
 
   // ── Cost validation ────────────────────────────────────────────────────────
-  // Crystal-cost units (Crystal Drake, Crystal Khyron) cost arcane crystals rather
-  // than iron/wood, and recruiting it does NOT consume a resonance tick (the
-  // resonance window decays on its own end-of-turn schedule). All other units
-  // use the standard iron/wood cost path.
+  // Recruiting crystal-cost units does NOT consume a resonance tick (the
+  // resonance window decays on its own end-of-turn schedule).
   const isCrystalDrake = unitType === UnitType.CRYSTAL_DRAKE;
-  const isCrystalCost = isCrystalCostUnit(unitType);
-  let cost = { iron: 0, wood: 0 };
-  if (isCrystalCost) {
-    const crystalCost = UNIT_DEFINITIONS[unitType].cost.crystals ?? 0;
-    if (state.arcaneCrystals < crystalCost) {
-      return;
-    }
-  } else {
-    const effectiveCost = getEffectiveRecruitCost(state, unitType);
-    if (!effectiveCost) {
-      return;
-    }
-    cost = effectiveCost;
-
-    // Validate player can afford the unit
-    if (!canAfford(state, cost)) {
-      return;
-    }
-  }
+  const cost = getUnitRecruitCost(state, unitType);
+  if (!cost || !canAffordUnitRecruitCost(state, cost)) return;
 
   // Validate player has enough population capacity
   if (!canAffordPopulation(state, unitType)) {
@@ -1457,12 +1463,9 @@ export function recruitUnit(
   }
 
   // Deduct resources
-  if (isCrystalCost) {
-    state.arcaneCrystals -= UNIT_DEFINITIONS[unitType].cost.crystals ?? 0;
-  } else {
-    state.resources.iron -= cost.iron;
-    state.resources.wood -= cost.wood;
-  }
+  state.resources.iron -= cost.iron;
+  state.resources.wood -= cost.wood;
+  state.arcaneCrystals -= cost.crystals;
 
   // Spawn the unit immediately, but flag it as having used all actions this turn
   const unitId = generateUnitId();

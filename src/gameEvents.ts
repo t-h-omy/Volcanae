@@ -239,7 +239,7 @@ export type GameEvent =
       type: 'UNIT_HEAL';
       /** ID of the unit that was healed */
       unitId: string;
-      /** Position where the heal visuals should appear */
+      /** Position at heal time, used for playback visuals only if the unit is gone. Otherwise visuals use its live position. */
       position: Position;
       /** Amount of HP restored */
       amount: number;
