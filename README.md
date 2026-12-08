@@ -78,6 +78,8 @@ Scouts granted **Set Trap** by the Trapsmith specialist may move and then place 
 
 Bridgebuilders can build across a canyon tile from or to an existing bridge when its orientation matches the new span. Other adjacent bridges still block placement. Bridges remain neutral and cannot be captured by any faction, just like Markets.
 
+A unit that has stood on a Market since the start of its turn can trade or restock its offers. Either action ends its turn. Crystal sell offers exchange 3 crystals for 10 wood or iron, or 5 crystals for 20 wood or iron.
+
 ## Tech Trees
 
 The tech overlay has separate **Secular** and **Arcane** trees. **Conscription** roots the Secular tree; **Arcane Awakening** roots the Arcane tree and provides the Crystal Chamber, which can be built from the start. The Arcane tree has four entry paths: **Crystal Mage**, **Necromancer**, and **Ember Cultist** each unlock their own Mage, Transpose, and Frostcraft; **Arcane Studies** opens research that improves every Mage, including **Concentration** and **Chamber Healing**. A Mage that takes no action for a turn stores one charge, which pays for an additional spell cast before its normal cast budget. Resonating Crystal Chambers heal nearby allied units. Arcane base research costs depend on depth below Arcane Awakening: 2 crystals at depth one, 4 at depth two, 7 at depth three, and 10 at depth four. Ember is added to these base costs.
@@ -104,13 +106,13 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 
 | Spell | Effect |
 |-------|--------|
-| 🔄 Transpose | Swap two units of the same faction within range of the Mage |
+| 🔄 Transpose | Swap two units of the same faction within range of the Mage. Swapped units cannot capture or trade until their next turn. |
 | 📡 Amplification | Bind an own unit to relay the Mage's spell range |
 | 🔥 Emberbind | Destroy a nearby Ember Nest, summoning a leashed Ember Demon |
 | 🐗 Corrupted Qork | Summon a ready ranged, leashed creature on an empty corrupted tile; it loses HP off corruption and explodes on death |
 | 🩸 Brandmark | Fully heal a friendly unit; the healed unit gains the BRANDMARKED tag, cannot be healed by Patch Up, and loses HP each turn, spawning a hostile Ember Demon on death |
 | 💢 Blood Frenzy | Permanently halve an allied non-Mage unit's maximum HP and grant it permanent Berserk |
-| 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors |
+| 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors. Brandmarked units cannot be sacrificed. |
 | 💀 Raise Skeleton | Animate a Gravestone as a Skeleton that acts at once and takes no counter-damage when attacking. |
 | 🪦 Grave Mark | Mark enemies around a target tile to leave player Gravestones when they die on valid tiles |
 | ⏳ Death's Door | Protect an own unit from lethal damage and grant 50% of its base ATK until the end of the next player turn, then it dies and leaves a Gravestone |
@@ -121,8 +123,8 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 🦠 Lava Mold | Infect an enemy unit; Infested units take damage at faction-turn end and spread infection when they die |
 | ❄️ Frostcraft | Freeze a Plains, Forest, Mountain or Water tile. Units that end movement on Frozen slide one more tile; sliding into water, a canyon or lava is fatal. Frozen Water carries your units, enemies cannot enter it, and the ice lasts until lava or another tile status replaces it. |
 | 🔷 Crystallize | Create a permanent Crystalline tile and its four orthogonal neighbors on allowed terrain. Enemy units standing there lose their combat tags. |
-| ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. |
-| 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. |
+| ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. It bursts and stuns every affected enemy at once. Alert units show their immunity. |
+| 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. Brandmarked units cannot be sacrificed. |
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
 
@@ -133,9 +135,9 @@ Ember Rot and Grave Blessing cover their Gravestone and nearby tiles until the G
 | 🪨 Stone Skin | Grant a friendly non-Mech unit a separate 50 HP pool that absorbs damage before normal HP and prevents voluntary movement while it remains |
 | ⚡ Crystal Lightning | Fire a 20-power lightning volley from a Crystal Chamber; resonating Chambers chain the spell to nearby active Chambers |
 
-Resonance is a spatial wave from a Crystal Chamber consumed by lava, or from a unit's death tile under The Martyr. It reaches player-owned Crystal Chambers and Crystal Caves over connected links of up to 3 tiles per hop, and each reached structure can relay the wave onward. Isolated structures stay dormant and keep their existing timer. A Crystal Cave can recruit a Crystal Drake only while that same Cave resonates. The wave's visual pulses follow the resolved links and hop order. The camera temporarily zooms out to show every column while following the wave, then restores your previous zoom. Autocam holds each location until its visible results have played out. Player-started unit and building attacks do not move the camera.
+Resonance is a spatial wave from a Crystal Chamber consumed by lava, or from a unit's death tile under The Martyr. It reaches player-owned Crystal Chambers and Crystal Caves over connected links of up to 3 tiles per hop, and each reached structure can relay the wave onward. Isolated structures stay dormant and keep their existing timer. A Crystal Cave can recruit a Crystal Drake only while that same Cave resonates. The wave's visual pulses follow the resolved links and hop order. The camera temporarily zooms out to show every column while following the wave, and lava advances do the same. Afterwards the camera zooms back to where it was before. Autocam holds each location until its visible results have played out. Player-started unit and building attacks do not move the camera.
 
-The **Crystal Khyron** tech (child of Crystal Mage) unlocks a population-free Mech recruitable from a resonating Crystal Chamber for 3 Arcane Crystals, sharing the Chamber's recruitment limit with Mages. During active **Resonance**, its first eligible enemy kill, destroyed enemy building, or neutralized enemy Watchtower banks one persistent level, and each later Resonance can bank one more up to level 3. Capturing buildings does not count. Earned levels survive resonance expiration, later turns, and saves. One **Level Up** confirmation applies every banked level, the standard maximum-HP bonuses, a full HP restore, and the union of the defeated sources' transferable tags: Cleave, Pierce, Rage, Alert, Ironblood, Block, Puncture, Burn, Build & Capture, and Ranged. Inheriting Ranged also raises attack range to the defeated unit or building's range when higher. Khyrons never gain XP, cannot be healed or traded at a Market, and leave no Gravestone; their explicit Resonance self-heal remains available and triggers camera feedback when HP is restored. The unit panel shows remaining Resonance turns while active.
+The **Crystal Khyron** tech (child of Crystal Mage) unlocks a population-free Mech recruitable from a resonating Crystal Chamber for 5 iron and 3 Arcane Crystals, sharing the Chamber's recruitment limit with Mages. During active **Resonance**, its first eligible enemy kill, destroyed enemy building, or neutralized enemy Watchtower banks one persistent level, and each later Resonance can bank one more up to level 3. Capturing buildings does not count. Earned levels survive resonance expiration, later turns, and saves. One **Level Up** confirmation applies every banked level, the standard maximum-HP bonuses, a full HP restore, and the union of the defeated sources' transferable tags: Cleave, Pierce, Rage, Alert, Ironblood, Block, Puncture, Burn, Build & Capture, and Ranged. Inheriting Ranged also raises attack range to the defeated unit or building's range when higher. Khyrons never gain XP, cannot be healed or traded at a Market, and leave no Gravestone; their explicit Resonance self-heal remains available and triggers camera feedback when HP is restored. The unit panel shows remaining Resonance turns while active.
 
 The **Summon Ghoul** tech unlocks a Ghoul spell after Raise Skeleton. A Ghoul has 30 base attack and can consume a Gravestone after moving. Each level adds one movement range, up to level 3, and each kill heals it for 50% of the defeated unit's remaining HP and leaves a player Gravestone on a valid tile. It never gains XP.
 

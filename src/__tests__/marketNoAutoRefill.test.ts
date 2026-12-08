@@ -12,6 +12,8 @@ import { createInitialSpecialists } from '../specialistSystem';
 import { useAnimationStore } from '../animationStore';
 import { useGameStore } from '../gameStore';
 import { useMarketPanelStore } from '../marketPanelStore';
+import { useFloaterStore } from '../floaterStore';
+import { t } from '../i18n/i18n';
 import { createMarket, setMarketRandomSource } from '../marketSystem';
 import { updateDiscovery } from '../discoverySystem';
 import {
@@ -248,6 +250,7 @@ beforeEach(() => {
   setMarketRandomSource(lcg(7));
   useAnimationStore.getState().clear();
   useMarketPanelStore.getState().closePanel();
+  useFloaterStore.setState({ floaters: [] });
 });
 
 afterEach(() => {
@@ -260,15 +263,67 @@ afterEach(() => {
 // ============================================================================
 
 describe('Market — no automatic refill', () => {
+  it.each(['restockMarket', 'freeRestockMarket'] as const)('%s rejects stale or ineligible traders without side effects', (action) => {
+    const trader = makeUnit('trader', MARKET_POS);
+    const initial = makeState(makeMarket(), [trader]);
+    useGameStore.setState(initial);
+    const attempt = () => {
+      useGameStore.getState()[action](MARKET_ID);
+      useGameStore.getState().buyMarketOffer(MARKET_ID, 0);
+      useGameStore.getState().buyMarketSpecialist(MARKET_ID, 0);
+      expect(useGameStore.getState().buildings[MARKET_ID]).toEqual(initial.buildings[MARKET_ID]);
+      expect(useGameStore.getState().resources).toEqual(initial.resources);
+      expect(useGameStore.getState().arcaneCrystals).toBe(initial.arcaneCrystals);
+      expect(useMarketPanelStore.getState().restockCount).toBe(0);
+      expect(useFloaterStore.getState().floaters).toHaveLength(0);
+    };
+    attempt();
+    useMarketPanelStore.getState().openPanel('other', trader.id);
+    attempt();
+    useMarketPanelStore.getState().openPanel(MARKET_ID, 'missing');
+    attempt();
+    useMarketPanelStore.getState().openPanel(MARKET_ID, trader.id);
+    useGameStore.setState({ units: { [trader.id]: { ...trader, position: { x: 0, y: 0 } } } });
+    attempt();
+    useGameStore.setState({ units: { [trader.id]: { ...trader, lastMovedTurn: initial.turn } } });
+    attempt();
+    useGameStore.setState({ units: { [trader.id]: { ...trader, hasTradedThisTurn: true } } });
+    attempt();
+    useGameStore.setState({
+      units: { [trader.id]: trader },
+      buildings: { ...initial.buildings, [MARKET_ID]: { ...initial.buildings[MARKET_ID], marketOffersInitialized: false } },
+    });
+    useGameStore.getState()[action](MARKET_ID);
+    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(false);
+    expect(useGameStore.getState().arcaneCrystals).toBe(initial.arcaneCrystals);
+    expect(useMarketPanelStore.getState().restockCount).toBe(0);
+  });
+
+  it.each(['restockMarket', 'freeRestockMarket'] as const)('%s emits feedback once and resets the panel counter', (action) => {
+    const trader = makeUnit('trader', MARKET_POS);
+    useGameStore.setState(makeState(makeMarket(), [trader]));
+    useMarketPanelStore.getState().openPanel(MARKET_ID, trader.id);
+    useGameStore.getState()[action](MARKET_ID);
+    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(true);
+    expect(useMarketPanelStore.getState().restockCount).toBe(1);
+    expect(useFloaterStore.getState().floaters).toMatchObject([
+      { x: MARKET_POS.x, y: MARKET_POS.y, label: `🔄 ${t('floater.restocked')}` },
+    ]);
+    useGameStore.getState()[action](MARKET_ID);
+    expect(useMarketPanelStore.getState().restockCount).toBe(1);
+    expect(useFloaterStore.getState().floaters).toHaveLength(1);
+    useMarketPanelStore.getState().closePanel();
+    expect(useMarketPanelStore.getState().restockCount).toBe(0);
+  });
   it('bought resource and specialist slots stay empty across turns; unbought offers are unchanged', () => {
     const trader1 = makeUnit('trader1', MARKET_POS);
-    const trader2 = makeUnit('trader2', { x: MARKET_POS.x + 1, y: MARKET_POS.y });
-    useGameStore.setState(makeState(makeMarket(), [trader1, trader2]));
+    useGameStore.setState(makeState(makeMarket(), [trader1]));
     const startTurn = useGameStore.getState().turn;
 
     useMarketPanelStore.getState().openPanel(MARKET_ID, trader1.id);
     useGameStore.getState().buyMarketOffer(MARKET_ID, 0);
-    useMarketPanelStore.getState().openPanel(MARKET_ID, trader2.id);
+    endTurn();
+    useMarketPanelStore.getState().openPanel(MARKET_ID, trader1.id);
     useGameStore.getState().buyMarketSpecialist(MARKET_ID, 0);
     useMarketPanelStore.getState().closePanel();
 
@@ -282,7 +337,7 @@ describe('Market — no automatic refill', () => {
       expect(m.marketResourceSlots).toEqual([null, OFFER_B, OFFER_C]);
       expect(m.marketSpecialistSlots).toEqual([null, SPEC_IDS[1]]);
     }
-    expect(useGameStore.getState().turn).toBe(startTurn + TURNS_TO_WAIT);
+    expect(useGameStore.getState().turn).toBe(startTurn + TURNS_TO_WAIT + 1);
   });
 
   it('a swapped specialist slot stays empty across turns', () => {
@@ -304,7 +359,7 @@ describe('Market — no automatic refill', () => {
     }
   });
 
-  it('paid restock rerolls all slots without consuming the trade action', () => {
+  it('paid restock rerolls all slots and ends the trader’s turn', () => {
     const trader = makeUnit('trader', MARKET_POS);
     useGameStore.setState(
       makeState(makeMarket({ marketResourceSlots: [null, null, null], marketSpecialistSlots: [null, null] }), [trader]),
@@ -323,7 +378,9 @@ describe('Market — no automatic refill', () => {
     expect(m.marketSpecialistSlots).toHaveLength(2);
     expect(m.marketSpecialistSlots?.every((s) => s !== null)).toBe(true);
     expect(useGameStore.getState().arcaneCrystals).toBe(crystalsBefore - MARKET.RESTOCK_COST.crystal);
-    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(false);
+    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(true);
+    useGameStore.getState().restockMarket(MARKET_ID);
+    expect(useGameStore.getState().arcaneCrystals).toBe(crystalsBefore - MARKET.RESTOCK_COST.crystal);
   });
 
   it('free restock rerolls all slots only once its cooldown is ready', () => {
@@ -337,6 +394,7 @@ describe('Market — no automatic refill', () => {
 
     // On cooldown: refused, and slots stay empty through the whole cooldown.
     for (let i = 0; i < MARKET.FREE_RESTOCK_INTERVAL_TURNS; i++) {
+      useMarketPanelStore.getState().openPanel(MARKET_ID, trader.id);
       useGameStore.getState().freeRestockMarket(MARKET_ID);
       expect(getMarket().lastFreeRestockTurn).toBe(1);
       expect(getMarket().marketResourceSlots).toEqual([null, null, null]);
@@ -347,13 +405,16 @@ describe('Market — no automatic refill', () => {
     // Cooldown ready — slots are still empty until the player acts.
     expect(getMarket().marketResourceSlots).toEqual([null, null, null]);
     const readyTurn = useGameStore.getState().turn;
+    useMarketPanelStore.getState().openPanel(MARKET_ID, trader.id);
     useGameStore.getState().freeRestockMarket(MARKET_ID);
 
     const m = getMarket();
     expect(m.lastFreeRestockTurn).toBe(readyTurn);
     expect(m.marketResourceSlots?.every((s) => s !== null)).toBe(true);
     expect(m.marketSpecialistSlots?.every((s) => s !== null)).toBe(true);
-    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(false);
+    expect(useGameStore.getState().units[trader.id].hasTradedThisTurn).toBe(true);
+    useGameStore.getState().freeRestockMarket(MARKET_ID);
+    expect(getMarket().lastFreeRestockTurn).toBe(readyTurn);
   });
 
   it('initial discovery fills the market exactly once', () => {

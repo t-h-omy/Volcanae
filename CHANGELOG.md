@@ -1,5 +1,29 @@
 # Changelog
 
+### v0.136.8 - Lava overview camera
+
+Lava advances and resonance waves share the same overview timing, returning the camera to its previous position before the next event.
+
+### v0.136.7 - Grave Trap burst and Alert immunity
+
+Grave Traps burst in a single wave that stuns affected enemies together. Alert now shows immunity feedback whenever it blocks a stun.
+
+### v0.136.6 - Specialist replacement popup
+
+Market specialist replacements now use the same popup as Cave Monster rewards, showing specialist details, upkeep and the crystal price.
+
+### v0.136.5 - Arrival rule and market restocks
+
+Units must remain on a building or market since the start of their turn to capture or trade. Market restocks now require a trader and end its turn, with refreshed offers and new crystal sell trades.
+
+### v0.136.4 - Brandmarked units cannot be sacrificed
+
+Explode and Blood Rush no longer sacrifice Brandmarked units, and show a reason when one is selected.
+
+### v0.136.3 - Ghoul heals in place and Khyron cost
+
+Heal effects and floaters now follow the healed unit during playback. Crystal Khyrons now require both iron and Arcane Crystals, with the full cost shown when recruiting and in the tech tree.
+
 ### v0.136.2 - Basalt Wall artwork
 
 Basic graphics now show the Basalt Wall sprite in place of the pink placeholders.

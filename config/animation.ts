@@ -164,6 +164,10 @@ export const ANIMATION = {
   ZONE_CLEARED_SETTLE_MS: 200,
   /** Duration of the expanding shockwave ring for an Emberling explosion (ms) */
   EXPLOSION_SHOCKWAVE_MS: 500,
+  SHOCKWAVE_RING_SPREAD_PX: 3,
+  AREA_SHOCKWAVE_RADIUS_TILES: 1.5,
+  GRAVE_TRAP_SHOCKWAVE_MS: 500,
+  GRAVE_TRAP_STUN_DELAY_MS: 200,
   /** Duration of the tile flash burst at the Emberling explosion center (ms) */
   EXPLOSION_TILE_FLASH_MS: 600,
   /** Duration of the lava-flash VFX played when a leashed unit defects to the enemy (ms) */

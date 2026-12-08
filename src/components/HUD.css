@@ -3170,6 +3170,10 @@
   pointer-events: auto;
 }
 
+.cave-kill-overlay--above-market {
+  z-index: 301;
+}
+
 .cave-kill-card {
   box-sizing: border-box;
   display: flex;
@@ -3396,11 +3400,20 @@
   color: #ff9070;
 }
 
-.cave-kill-btn--replace:hover,
-.cave-kill-btn--replace:focus {
+.cave-kill-btn--replace:not(:disabled):hover,
+.cave-kill-btn--replace:not(:disabled):focus {
   background: rgba(255, 80, 60, 0.28);
   border-color: rgba(255, 120, 90, 0.85);
   outline: none;
+}
+
+.cave-kill-btn--replace:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cave-kill-swap-current-info:disabled {
+  cursor: default;
 }
 
 /* ── Specialist info popup (used inside swap modal) ── */
@@ -3751,6 +3764,9 @@
 }
 
 .market-panel-card {
+  --market-reroll-duration: 240ms;
+  --market-reroll-stagger: 60ms;
+  --market-reroll-offset: 6px;
   background: rgba(20, 18, 28, 0.97);
   border: 1px solid rgba(200, 170, 80, 0.5);
   border-radius: 8px;
@@ -3807,6 +3823,20 @@
   border-bottom: 1px solid rgba(255,255,255,0.08);
 }
 
+.market-panel-offers--reroll .market-panel-offer-row {
+  animation: market-offer-reveal var(--market-reroll-duration) ease both;
+  animation-delay: calc(var(--market-reroll-stagger) * var(--market-row-index));
+}
+
+@keyframes market-offer-reveal {
+  from { opacity: 0; transform: translateY(var(--market-reroll-offset)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+:root.reduce-motion .market-panel-offers--reroll .market-panel-offer-row {
+  --market-reroll-offset: 0px;
+}
+
 .market-panel-offer-empty {
   color: #666;
   font-style: italic;
@@ -3837,38 +3867,6 @@
   color: #c0b060;
   margin-top: 4px;
   display: block;
-}
-
-.market-panel-specialist-incoming {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 4px;
-  padding: 8px;
-  margin-bottom: 10px;
-}
-
-.market-panel-swap-divider {
-  font-size: 12px;
-  color: #aaa;
-  margin: 8px 0 4px;
-}
-
-.market-panel-swap-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 10px;
-  overflow-y: auto;
-  min-height: 0;
-  flex: 1 1 auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.market-panel-swap-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 0;
 }
 
 .market-panel-btn {
@@ -3911,43 +3909,6 @@
   background: rgba(80, 80, 80, 0.5);
   color: #888;
   cursor: not-allowed;
-}
-
-.market-panel-btn--close {
-  background: rgba(120, 60, 60, 0.85);
-  color: #fff;
-  margin-top: 8px;
-  width: 100%;
-}
-
-/* Bounded flex-column layout so Cancel stays visible on mobile browsers. */
-.market-panel-card--swap {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  max-height: calc(80vh - 24px);
-  max-height: calc(100dvh - 24px);
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-}
-
-.market-panel-card--swap .market-panel-swap-head {
-  flex: 0 0 auto;
-}
-
-.market-panel-swap-footer {
-  flex: 0 0 auto;
-  position: sticky;
-  bottom: 0;
-  background: rgba(20, 18, 28, 0.97);
-  padding-top: 4px;
-}
-
-.market-panel-swap-footer .market-panel-btn--close {
-  margin-top: 0;
-}
-
-.market-panel-btn--close:hover {
-  background: rgba(160, 80, 80, 0.9);
 }
 
 .market-panel-restock-row {

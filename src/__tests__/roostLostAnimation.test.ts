@@ -89,7 +89,7 @@ function replay(events: GameEvent[]) {
 }
 
 const arrival = ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS;
-const lavaArrival = ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS;
+const lavaArrival = ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS;
 const dying = ANIMATION.DIE_FLASH_DURATION_MS + ANIMATION.DIE_FADE_DURATION_MS;
 const hold = Math.max(dying, ANIMATION.ROOST_LOST_FLOATER_HOLD_MS);
 
@@ -199,7 +199,7 @@ describe('lost-roost death presentation', () => {
     expect(newState.buildings.cave).toBeUndefined();
     expect(newState.units.drake).toBeUndefined();
     const { floater, animation, camera } = replay(events);
-    await vi.advanceTimersByTimeAsync(lavaArrival + Math.max(
+    await vi.advanceTimersByTimeAsync(lavaArrival + ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS + Math.max(
       getLavaAdvanceHoldMs({ reducedMotion: false, hasVictims: true }),
       ANIMATION.LAVA_FLOW_MS + ANIMATION.LAVA_ENGULF_MS + ANIMATION.LAVA_BURNOUT_MS,
     ));

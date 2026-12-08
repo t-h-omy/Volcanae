@@ -240,7 +240,7 @@ describe('getMovableTiles — hasTradedThisTurn', () => {
 describe('canUnitCapture — hasTradedThisTurn', () => {
   it('returns false after trading even with BUILDANDCAPTURE tag', () => {
     const unit = makeUnit({ hasTradedThisTurn: true, tags: [UnitTag.BUILDANDCAPTURE] });
-    expect(canUnitCapture(unit)).toBe(false);
+    expect(canUnitCapture(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 });
 

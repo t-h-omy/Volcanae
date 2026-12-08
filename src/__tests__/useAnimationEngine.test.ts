@@ -5,6 +5,7 @@ import { ANIMATION } from '../../config/animation';
 import { useAnimationStore } from '../animationStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useGameStore } from '../gameStore';
+import { useTerrainTransitionStore } from '../terrain/terrainTransitionStore';
 import { buildCaveSpecialistExclusionSet, useAnimationEngine } from '../useAnimationEngine';
 import { BuildingType, Faction } from '../types';
 import type { Building, GameState, Position } from '../types';
@@ -92,6 +93,78 @@ describe('buildCaveSpecialistExclusionSet', () => {
       useCombatAnimationStore.setState(useCombatAnimationStore.getInitialState(), true);
     });
 
+    const lava: GameEvent = {
+      type: 'LAVA_ADVANCE', newLavaRow: 2, destroyedUnitIds: [], destroyedBuildingIds: [],
+    };
+    const resonance: GameEvent = {
+      type: 'RESONANCE_TRIGGERED',
+      sources: [{ sourceId: 'source', position: firstPosition }],
+      reachedNodes: [], resonanceDuration: 0,
+    };
+    const overviewDuration = ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS;
+    const resonanceDuration = overviewDuration
+      + Math.max(overviewDuration, ANIMATION.RESONANCE_ORIGIN_CHARGE_MS)
+      + ANIMATION.RESONANCE_NODE_IMPACT_MS;
+
+    function stubLavaFlow() {
+      const terrain = useTerrainTransitionStore.getState();
+      const start = vi.spyOn(terrain, 'startLavaFlow').mockImplementation(() => {});
+      vi.spyOn(terrain, 'setLavaPhase').mockImplementation(() => {});
+      vi.spyOn(terrain, 'endLavaFlow').mockImplementation(() => {});
+      return start;
+    }
+
+    it('starts lava on resonance timing and waits for the return before the next pan', async () => {
+      const initial = { x: 0, y: 0 };
+      useAnimationStore.setState({ cameraTarget: initial });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const start = stubLavaFlow();
+      replay([lava, stun(secondPosition)]);
+      await vi.advanceTimersByTimeAsync(overviewDuration - 1);
+      expect(start).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(start).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(ANIMATION.LAVA_FLOW_MS);
+      expect(useAnimationStore.getState().resonanceOverview).toBe(false);
+      expect(camera).toHaveBeenLastCalledWith(initial, overviewDuration);
+      await vi.advanceTimersByTimeAsync(overviewDuration - 1);
+      expect(camera).toHaveBeenLastCalledWith(initial, overviewDuration);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      await vi.runAllTimersAsync();
+    });
+
+    it('keeps the lava return target through a following visible resonance', async () => {
+      const initial = { x: 0, y: 0 };
+      useAnimationStore.setState({ cameraTarget: initial });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const overview = vi.spyOn(useAnimationStore.getState(), 'setResonanceOverview');
+      stubLavaFlow();
+      replay([lava, resonance]);
+      await vi.advanceTimersByTimeAsync(overviewDuration + ANIMATION.LAVA_FLOW_MS);
+      expect(useAnimationStore.getState().resonanceOverview).toBe(true);
+      expect(overview.mock.calls).not.toContainEqual([false]);
+      await vi.advanceTimersByTimeAsync(resonanceDuration);
+      expect(overview.mock.calls).toEqual([[true], [true], [false]]);
+      expect(camera).toHaveBeenLastCalledWith(initial, overviewDuration);
+      await vi.runAllTimersAsync();
+    });
+
+    it('returns after a resonance and waits before the next event pans', async () => {
+      const initial = { x: 0, y: 0 };
+      useAnimationStore.setState({ cameraTarget: initial });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([resonance, stun(secondPosition)]);
+      await vi.advanceTimersByTimeAsync(resonanceDuration);
+      expect(useAnimationStore.getState().resonanceOverview).toBe(false);
+      expect(camera).toHaveBeenLastCalledWith(initial, overviewDuration);
+      await vi.advanceTimersByTimeAsync(overviewDuration - 1);
+      expect(camera).toHaveBeenLastCalledWith(initial, overviewDuration);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      await vi.runAllTimersAsync();
+    });
+
     it('presents a player building attack without moving the camera or waiting for camera travel', async () => {
       const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
       const projectiles = vi.spyOn(useCombatAnimationStore.getState(), 'addProjectile');
@@ -136,6 +209,19 @@ describe('buildCaveSpecialistExclusionSet', () => {
       expect(camera).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      await vi.runAllTimersAsync();
+    });
+
+    it('targets the live unit position for heal camera and tile effects', async () => {
+      useGameStore.setState({ units: { target: { position: secondPosition } } } as unknown as Partial<GameState>);
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      replay([{ type: 'UNIT_HEAL', unitId: 'target', position: firstPosition, amount: 1 }]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(camera).toHaveBeenCalledWith(secondPosition);
+      expect(vfx).toHaveBeenCalledWith(expect.objectContaining({
+        variant: 'HEAL', x: secondPosition.x, y: secondPosition.y,
+      }));
       await vi.runAllTimersAsync();
     });
 

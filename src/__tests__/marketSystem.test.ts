@@ -307,27 +307,27 @@ describe('markets — capture and movement rules', () => {
 describe('canUnitTrade', () => {
   it('allows trade when stationary player unit not yet traded', () => {
     const unit = makeUnit({ hasMovedThisTurn: false, hasTradedThisTurn: false });
-    expect(canUnitTrade(unit)).toBe(true);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(true);
   });
 
   it('blocks after move', () => {
     const unit = makeUnit({ hasMovedThisTurn: true, hasTradedThisTurn: false });
-    expect(canUnitTrade(unit)).toBe(false);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 
   it('blocks after a purchase (hasTradedThisTurn)', () => {
     const unit = makeUnit({ hasMovedThisTurn: false, hasTradedThisTurn: true });
-    expect(canUnitTrade(unit)).toBe(false);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 
   it('blocks SUMMONED units', () => {
     const unit = makeUnit({ tags: [UnitTag.SUMMONED], hasMovedThisTurn: false, hasTradedThisTurn: false });
-    expect(canUnitTrade(unit)).toBe(false);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 
   it('blocks enemy faction', () => {
     const unit = makeUnit({ faction: Faction.ENEMY });
-    expect(canUnitTrade(unit)).toBe(false);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 });
 
@@ -473,17 +473,17 @@ describe('trade commit point (F-5)', () => {
     const unit = makeUnit({ hasMovedThisTurn: false, hasTradedThisTurn: false });
     // Simulate "open panel, close panel without buying"
     // hasTradedThisTurn is NOT set by openMarket/closeMarket — only by a completed purchase.
-    expect(canUnitTrade(unit)).toBe(true);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(true);
     // No mutation occurred
     expect(unit.hasTradedThisTurn).toBe(false);
   });
 
   it('a completed purchase (simulated) sets hasTradedThisTurn and a second canUnitTrade returns false', () => {
     const unit = makeUnit({ hasMovedThisTurn: false, hasTradedThisTurn: false });
-    expect(canUnitTrade(unit)).toBe(true);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(true);
     // Simulate completed purchase
     unit.hasTradedThisTurn = true;
-    expect(canUnitTrade(unit)).toBe(false);
+    expect(canUnitTrade(unit, unit.lastMovedTurn + 1)).toBe(false);
   });
 });
 

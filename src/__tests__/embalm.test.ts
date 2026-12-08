@@ -169,10 +169,10 @@ describe('Embalm', () => {
       UnitTag.SUMMONED,
     ]);
     expect(hasBuildAndCapture(target)).toBe(false);
-    expect(canUnitCapture(target)).toBe(false);
+    expect(canUnitCapture(target, target.lastMovedTurn + 1)).toBe(false);
     expect(canUnitConstruct(target)).toBe(false);
     expect(canUnitHeal(target)).toBe(false);
-    expect(canUnitTrade(target)).toBe(false);
+    expect(canUnitTrade(target, target.lastMovedTurn + 1)).toBe(false);
     expect(shouldLeaveGravestone(target, { defaultOn: true })).toBe(false);
 
     target.tags.push(UnitTag.BUILDANDCAPTURE);

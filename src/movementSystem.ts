@@ -266,7 +266,7 @@ export function triggerOccupiedGraveTraps(state: Draft<GameState>, events: GameE
  * around the trap, then destroys the trap.
  *
  * When `events` is provided (enemy turn path), presentation is emitted as
- * STUN_APPLIED / TRAP_TRIGGERED events instead of direct floaters.
+ * a grouped GRAVE_TRAP_TRIGGERED event instead of direct floaters.
  */
 export function checkGraveTrapTrigger(
   state: Draft<GameState>,
@@ -286,12 +286,14 @@ export function checkGraveTrapTrigger(
   const trapPos = { x: unit.position.x, y: unit.position.y };
   const trapBuildingId = tile.buildingId;
   const stunTurns = building.trapStunTurns ?? 1;
+  const stunned: Extract<GameEvent, { type: 'GRAVE_TRAP_TRIGGERED' }>['stunned'] = [];
+  const immune: Extract<GameEvent, { type: 'GRAVE_TRAP_TRIGGERED' }>['immune'] = [];
 
   // Stun the triggering unit (ALERT-tagged units are immune).
   if (!unit.tags.includes(UnitTag.ALERT) || isUnitTagSuppressed(state, unit, UnitTag.ALERT)) {
     unit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId, position: { ...trapPos }, pinnedUntilTurn: unit.pinnedUntilTurn });
+      stunned.push({ unitId, position: { ...trapPos }, pinnedUntilTurn: unit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,
@@ -302,6 +304,8 @@ export function checkGraveTrapTrigger(
         floaterType: 'revive',
       });
     }
+  } else if (events) {
+    immune.push({ unitId, position: { ...trapPos } });
   }
 
   // AOE: stun all enemy (non-player) units in the 8 adjacent tiles.
@@ -314,10 +318,13 @@ export function checkGraveTrapTrigger(
     const adjUnit = state.units[adjTile.unitId];
     if (!adjUnit || adjUnit.faction === Faction.PLAYER) continue;
     // ALERT-tagged units are immune to stun.
-    if (adjUnit.tags.includes(UnitTag.ALERT) && !isUnitTagSuppressed(state, adjUnit, UnitTag.ALERT)) continue;
+    if (adjUnit.tags.includes(UnitTag.ALERT) && !isUnitTagSuppressed(state, adjUnit, UnitTag.ALERT)) {
+      if (events) immune.push({ unitId: adjTile.unitId, position: { x: nx, y: ny } });
+      continue;
+    }
     adjUnit.pinnedUntilTurn = state.turn + stunTurns - 1;
     if (events) {
-      events.push({ type: 'STUN_APPLIED', unitId: adjTile.unitId, position: { x: nx, y: ny }, pinnedUntilTurn: adjUnit.pinnedUntilTurn });
+      stunned.push({ unitId: adjTile.unitId, position: { x: nx, y: ny }, pinnedUntilTurn: adjUnit.pinnedUntilTurn });
     } else {
       useFloaterStore.getState().addFloater({
         value: 0,
@@ -335,7 +342,7 @@ export function checkGraveTrapTrigger(
   tile.buildingId = null;
 
   if (events) {
-    events.push({ type: 'TRAP_TRIGGERED', buildingId: trapBuildingId, position: { ...trapPos } });
+    events.push({ type: 'GRAVE_TRAP_TRIGGERED', buildingId: trapBuildingId, position: { ...trapPos }, triggerUnitId: unitId, stunned, immune });
   }
 }
 
@@ -346,7 +353,7 @@ export function checkGraveTrapTrigger(
  * it. Single-target only (no AOE, unlike GRAVE_TRAP).
  *
  * When `events` is provided (enemy turn path), presentation is emitted as
- * TILE_DAMAGE / STUN_APPLIED / TRAP_TRIGGERED events instead of direct floaters.
+ * TILE_DAMAGE / STUN_APPLIED or STUN_BLOCKED / TRAP_TRIGGERED events instead of direct floaters.
  */
 export function checkScoutTrapTrigger(
   state: Draft<GameState>,
@@ -424,6 +431,8 @@ export function checkScoutTrapTrigger(
         floaterType: 'revive',
       });
     }
+  } else if (events) {
+    events.push({ type: 'STUN_BLOCKED', unitId, position: { ...trapPos }, source: 'SCOUT_TRAP', reason: 'ALERT' });
   }
 
   cleanupRoostedUnits(state, trapBuildingId);

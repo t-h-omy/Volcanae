@@ -1,6 +1,6 @@
 # Copilot instructions for Volcanae
 
-1. **Anchor discipline.** Verify every file, symbol and line referenced in a prompt against the current source before editing. Line numbers are hints from v0.114.8; symbol names are authoritative. If a symbol is missing or behaves differently than described, stop that task and report it in the PR description instead of guessing.
+1. **Anchor discipline.** Verify every file, symbol and line referenced in a prompt against the current source before editing. Line numbers are hints from the version a prompt names; symbol names are authoritative. If a symbol is missing or behaves differently than described, stop that task and report it in the PR description instead of guessing.
 2. **No raw numeric literals for tunables.** Every gameplay tunable lives as a named constant in the matching `config/` module. Gameplay modules are consumed through `src/gameConfig.ts`; presentation modules (`ui.ts`, `render.ts`, `animation.ts`, `input.ts`, `hints.ts`, `i18n.ts`, `terrain.ts`) are imported directly from `config/`.
 3. **No em dashes (U+2014) or semicolons** in newly written player-facing text, comments and docs. Code syntax is not affected, and existing text is not rewritten.
 4. **Grid orientation** per `src/GRID_ORIENTATION.md`: row 0 = north = enemy side, high y = south = player side, lava advances north.
@@ -19,6 +19,7 @@
 10. **Presentation:**
     - Juice items are acceptance criteria, not optional polish.
     - Reuse before build: use an existing effect or system, or replace it for every case where it occurs.
+    - Effects that follow a unit read its position from the display state at playback time, because the unit may move during the same queue.
     - Autocam pans to every visible queued event through `eventPosition` and `isEventVisible`. Player-started attacks do not pan (`followCamera: false`). New result effects register a view hold before the camera leaves. Recurring passive effects on many units use one grouped event.
     - Readability: unit statuses use `TAG_INFO[tag].icon`, one background effect at a time through `UNIT_BACKGROUND_EFFECT_PRIORITY`, and one sprite treatment at a time. Cycles last at least 2 seconds and change only opacity and color, with background opacity at most 0.4 and no `filter` on the unit container.
     - JS timings live in `config/animation.ts`, CSS-only timings and sizes use component custom properties, colors use tokens, input stays enabled, VFX appear only on revealed tiles, and reduced motion is honored.

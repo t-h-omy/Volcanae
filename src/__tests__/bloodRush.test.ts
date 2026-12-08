@@ -3,7 +3,7 @@ import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { canUnitCast, castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
-import { getRemainingActions } from '../unitActions';
+import { canUnitCapture, getRemainingActions } from '../unitActions';
 import { generateInitialGameState } from '../mapGenerator';
 import { useGameStore } from '../gameStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
@@ -95,7 +95,50 @@ beforeEach(() => {
   useShockwaveStore.setState({ shockwaves: [] });
 });
 
+describe('Brandmarked sacrifice targets', () => {
+    it.each([SpellId.EXPLODE, SpellId.BLOOD_RUSH])('%s excludes Brandmarked units and rejects their sacrifice', (spellId) => {
+      const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+      const marked = makeUnit('marked', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.BRANDMARKED]);
+      const normal = makeUnit('normal', UnitType.GUARD, { x: 4, y: 5 });
+      const state = makeState([caster, marked, normal]);
+      state.unlockedSpells = [spellId];
+
+      expect(getValidSpellTargets(state, caster.id, spellId)).toContainEqual(normal.position);
+      expect(getValidSpellTargets(state, caster.id, spellId)).not.toContainEqual(marked.position);
+      expect(explainInvalidSpellTarget(state, caster.id, spellId, marked.position)?.key)
+        .toBe('reason.spell.sacrificeBrandmarked');
+
+      const after = produce(state, (draft) => {
+        expect(castSpell(draft, caster.id, spellId, marked.position)).toBe(false);
+      });
+      expect(after).toEqual(state);
+      expect(after.arcaneCrystals).toBe(state.arcaneCrystals);
+    });
+
+    it('explains Brandmarked Blood Rush targets before checking remaining actions', () => {
+      const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+      const marked = makeUnit('marked', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.BRANDMARKED]);
+      marked.hasMovedThisTurn = true;
+      marked.hasAttackedThisTurn = true;
+      const state = makeState([caster, marked]);
+      expect(explainInvalidSpellTarget(state, caster.id, SpellId.BLOOD_RUSH, marked.position)?.key)
+        .toBe('reason.spell.sacrificeBrandmarked');
+    });
+});
+
 describe('getRemainingActions', () => {
+  it('does not restore capture eligibility after arriving this turn', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const sacrifice = makeUnit('sacrifice', UnitType.GUARD, { x: 5, y: 4 });
+    const recipient = makeUnit('recipient', UnitType.GUARD, { x: 4, y: 5 }, [UnitTag.BUILDANDCAPTURE]);
+    const state = makeState([caster, sacrifice, recipient]);
+    recipient.hasMovedThisTurn = true;
+    recipient.lastMovedTurn = state.turn;
+    const after = cast(state, sacrifice, [recipient.position]);
+    expect(after.units[recipient.id].hasMovedThisTurn).toBe(false);
+    expect(canUnitCapture(after.units[recipient.id], after.turn)).toBe(false);
+    expect(canUnitCapture(after.units[recipient.id], after.turn + 1)).toBe(true);
+  });
   it('reports the five remaining action types from their action flags and capabilities', () => {
     const mage = makeUnit('mage', UnitType.CRYSTAL_MAGE, { x: 2, y: 2 });
     const built = makeUnit('built', UnitType.GUARD, { x: 3, y: 2 }, [UnitTag.BUILDANDCAPTURE]);
@@ -241,7 +284,6 @@ describe('Blood Rush', () => {
     const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
     const sacrifice = makeUnit('sacrifice', UnitType.GUARD, { x: 5, y: 5 }, [
       UnitTag.LEAVES_GRAVESTONE,
-      UnitTag.BRANDMARKED,
     ]);
     const state = makeState([caster, sacrifice]);
     state.grid[5][5].terrainType = TileType.PLAINS;

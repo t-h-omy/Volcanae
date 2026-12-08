@@ -43,7 +43,7 @@ import { getUnitConstructionUnlockTechId } from './techSystem';
 import { canCapture } from './captureSystem';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { MAP, MAGE, ABILITIES } from './gameConfig';
-import { cannotBeHealed, cannotTrade, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
+import { cannotBeHealed, cannotTrade, hasArrivedThisTurn, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
 import { canUnitCast, getMageCastBudget } from './spellSystem';
 import { isUnitOnCorruptedTile } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
@@ -458,6 +458,7 @@ export function getAttackTargets(
  * Blocking rules:
  *   - hasCapturedThisTurn: already captured
  *   - hasMovedThisTurn: move blocks capture
+ *   - arrival on the current tile this turn blocks capture
  *   - any other non-move action flag: unit is spent
  *
  * Tag rules:
@@ -465,10 +466,11 @@ export function getAttackTargets(
  *
  * To add a tag that restricts capture, add it here and only here.
  */
-export function canUnitCapture(unit: Unit): boolean {
+export function canUnitCapture(unit: Unit, turn: number): boolean {
   if (unit.pinnedUntilTurn > 0) return false;
   if (unit.hasCapturedThisTurn) return false;
   if (unit.hasMovedThisTurn) return false;
+  if (hasArrivedThisTurn(unit, turn)) return false;
   if (unit.hasAttackedThisTurn) return false;
   if (unit.hasConstructedThisTurn) return false;
   if (unit.hasDestroyedThisTurn) return false;
@@ -487,7 +489,7 @@ export function getCaptureTarget(
   unit: Unit,
   state: GameState | Draft<GameState>,
 ): Building | null {
-  if (!canUnitCapture(unit)) return null;
+  if (!canUnitCapture(unit, state.turn)) return null;
   const tile = state.grid[unit.position.y]?.[unit.position.x];
   if (!tile?.buildingId) return null;
   const building = state.buildings[tile.buildingId];
@@ -505,15 +507,17 @@ export function getCaptureTarget(
  *   - ENEMY faction: only player units may trade
  *   - SUMMONED and MECH tags: these units may not trade
  *   - hasMovedThisTurn: must not have moved this turn
+ *   - arrival on the current tile this turn blocks trade
  *   - hasTradedThisTurn: already completed a trade this turn
  *
  * Does NOT check whether the unit is standing on a Market tile.
  * Use getTradeMarket for that.
  */
-export function canUnitTrade(unit: Unit): boolean {
+export function canUnitTrade(unit: Unit, turn: number): boolean {
   if (unit.faction !== Faction.PLAYER) return false;
   if (cannotTrade(unit)) return false;
   if (unit.hasMovedThisTurn) return false;
+  if (hasArrivedThisTurn(unit, turn)) return false;
   if (unit.hasTradedThisTurn) return false;
   if (unit.hasConsumedGravestoneThisTurn) return false;
   return true;

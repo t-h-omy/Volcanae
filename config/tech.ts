@@ -456,7 +456,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
     effects: [
       { type: 'UNLOCK_UNIT', unitType: UnitType.CRYSTAL_KHYRON },
     ],
-    textParams: { crystalCost: UNIT_DEFINITIONS.CRYSTAL_KHYRON.cost.crystals ?? 0 },
+    textParams: { ironCost: UNIT_DEFINITIONS.CRYSTAL_KHYRON.cost.iron, crystalCost: UNIT_DEFINITIONS.CRYSTAL_KHYRON.cost.crystals ?? 0 },
   },
   {
     id: 'CONCENTRATION',

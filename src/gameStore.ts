@@ -40,11 +40,11 @@ import { checkGameConditions } from './gameConditions';
 import { useFloaterStore } from './floaterStore';
 import { useAnimationStore } from './animationStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
-import { playGravestoneRise, playUnitRise } from './unitPresentation';
+import { playGravestoneRise, playUnitRise, resolveUnitPresentationPosition } from './unitPresentation';
 import { useCaveScreamsStore } from './caveScreamsStore';
 import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
-import type { Building, GameState, Position, TechId, SpellId } from './types';
+import type { Building, GameState, Position, TechId, SpellId, Unit } from './types';
 import type { GameEvent } from './gameEvents';
 import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS } from './gameConfig';
 import { RENDER } from '../config/render';
@@ -61,7 +61,7 @@ import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } fr
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
 import { getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
-import { useShockwaveStore } from './shockwaveStore';
+import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { processPendingPortalTeleports } from './portalSystem';
 import { cleanupRoostedUnits, removeGravestone } from './buildingRemoval';
 import { rollNextWaveTheme, applyThemeToFoggedUnits } from './waveThemeSystem';
@@ -350,6 +350,16 @@ type GameStore = GameState & GameActions;
 // ============================================================================
 
 const createInitialState = (): GameState => generateInitialGameState();
+
+function getMarketTrader(state: Draft<GameState>, marketId: string): Draft<Unit> | null {
+  const panel = useMarketPanelStore.getState();
+  if (!panel.open || panel.marketId !== marketId || !panel.unitId) return null;
+  const unit = state.units[panel.unitId];
+  const market = state.buildings[marketId];
+  if (!unit || !market || market.type !== BuildingType.MARKET) return null;
+  if (unit.position.x !== market.position.x || unit.position.y !== market.position.y) return null;
+  return canUnitTrade(unit, state.turn) ? unit : null;
+}
 
 function isStrongholdLike(type: BuildingType): boolean {
   return type === BuildingType.STRONGHOLD || type === BuildingType.INFERNALSANCTUM;
@@ -2170,7 +2180,7 @@ export const useGameStore = create<GameStore>()(
           const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
             ? RENDER.TILE_SIZE_MOBILE
             : RENDER.TILE_SIZE_DESKTOP;
-          const explosionFinalScale = Math.round((1.5 * tileSize) / 3);
+          const explosionFinalScale = getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize);
           useShockwaveStore.getState().addShockwave({
             id: crypto.randomUUID(),
             cx: targetPosition.x * tileSize + tileSize / 2,
@@ -2183,7 +2193,7 @@ export const useGameStore = create<GameStore>()(
           const tileSize = typeof window !== 'undefined' && window.innerWidth <= RENDER.MOBILE_BREAKPOINT
             ? RENDER.TILE_SIZE_MOBILE
             : RENDER.TILE_SIZE_DESKTOP;
-          const explosionFinalScale = Math.round((1.5 * tileSize) / 3);
+          const explosionFinalScale = getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize);
           useShockwaveStore.getState().addShockwave({
             id: crypto.randomUUID(),
             cx: targetPosition.x * tileSize + tileSize / 2,
@@ -2957,6 +2967,7 @@ export const useGameStore = create<GameStore>()(
       }
       let emberLevelUpFired = false;
       const directQorkDeathPositions: Position[] = [];
+      const stunFeedback: { position: Position; immune: boolean; isEnemy: boolean }[] = [];
       let createdGravestoneId: string | null = null;
       let soulWisp: { from: Position; to: Position } | null = null;
       set((state) => {
@@ -3762,6 +3773,7 @@ export const useGameStore = create<GameStore>()(
 
           case 'UNIT_HEAL': {
             const healedUnit = state.units[event.unitId];
+            const position = resolveUnitPresentationPosition(state.units, event.unitId, event.position);
             if (healedUnit) {
               healedUnit.stats.currentHp = Math.min(
                 healedUnit.stats.maxHp,
@@ -3770,8 +3782,8 @@ export const useGameStore = create<GameStore>()(
             }
             useFloaterStore.getState().addFloater({
               value: event.amount,
-              x: event.position.x,
-              y: event.position.y,
+              x: position.x,
+              y: position.y,
               isEnemy: false,
               floaterType: 'heal',
             });
@@ -4072,6 +4084,10 @@ export const useGameStore = create<GameStore>()(
           }
 
           case 'STUN_BLOCKED':
+            if (!options.silent && state.grid[event.position.y]?.[event.position.x]?.isRevealed) {
+              stunFeedback.push({ position: { ...event.position }, immune: true, isEnemy: state.units[event.unitId]?.faction === Faction.ENEMY });
+            }
+            break;
           case 'DEFENSE_BONUS_IGNORED':
           case 'CORRUPTION_FIZZLE':
             // Presentation-only: no state mutation required.
@@ -4096,6 +4112,24 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'GRAVE_TRAP_TRIGGERED': {
+            for (const entry of event.stunned) {
+              if (state.units[entry.unitId]) state.units[entry.unitId].pinnedUntilTurn = entry.pinnedUntilTurn;
+              if (!options.silent && state.grid[entry.position.y]?.[entry.position.x]?.isRevealed) {
+                stunFeedback.push({ position: { ...entry.position }, immune: false, isEnemy: true });
+              }
+            }
+            for (const entry of event.immune) {
+              if (!options.silent && state.grid[entry.position.y]?.[entry.position.x]?.isRevealed) {
+                stunFeedback.push({ position: { ...entry.position }, immune: true, isEnemy: true });
+              }
+            }
+            const trapTile = state.grid[event.position.y]?.[event.position.x];
+            if (trapTile?.buildingId === event.buildingId) trapTile.buildingId = null;
+            delete state.buildings[event.buildingId];
+            break;
+          }
+
           case 'TRAP_TRIGGERED': {
             // Remove the consumed trap building from the live display state so it
             // disappears at the correct moment in the animation sequence.
@@ -4111,6 +4145,16 @@ export const useGameStore = create<GameStore>()(
             assertNever(event);
         }
       });
+      for (const { position, immune, isEnemy } of stunFeedback) {
+        useFloaterStore.getState().addFloater({
+          value: 0,
+          label: immune ? `🛡️ ${t('floater.immune')}` : `💫 ${t('floater.stunned')}`,
+          x: position.x,
+          y: position.y,
+          isEnemy,
+          floaterType: 'revive',
+        });
+      }
       if (soulWisp) {
         const wisp = soulWisp as { from: Position; to: Position };
         addGraveSoulWisp(wisp.from, wisp.to);
@@ -4434,7 +4478,7 @@ export const useGameStore = create<GameStore>()(
       const state = useGameStore.getState();
       const unit = state.units[unitId];
       if (!unit) return;
-      if (!canUnitTrade(unit)) return;
+      if (!canUnitTrade(unit, state.turn)) return;
       const market = state.buildings[marketId];
       if (!market || market.type !== BuildingType.MARKET) return;
       // Verify unit is on the market tile
@@ -4448,11 +4492,8 @@ export const useGameStore = create<GameStore>()(
 
     buyMarketOffer: (marketId: string, slotIndex: number) => {
       set((state) => {
-        const { unitId } = useMarketPanelStore.getState();
-        if (!unitId) return;
-        const unit = state.units[unitId];
+        const unit = getMarketTrader(state, marketId);
         if (!unit) return;
-        if (unit.hasTradedThisTurn) return;
 
         const market = state.buildings[marketId];
         if (!market || market.type !== BuildingType.MARKET) return;
@@ -4495,11 +4536,8 @@ export const useGameStore = create<GameStore>()(
 
     buyMarketSpecialist: (marketId: string, slotIndex: number, outgoingSpecialistId?: string) => {
       set((state) => {
-        const { unitId } = useMarketPanelStore.getState();
-        if (!unitId) return;
-        const unit = state.units[unitId];
+        const unit = getMarketTrader(state, marketId);
         if (!unit) return;
-        if (unit.hasTradedThisTurn) return;
 
         const market = state.buildings[marketId];
         if (!market || market.type !== BuildingType.MARKET) return;
@@ -4570,9 +4608,12 @@ export const useGameStore = create<GameStore>()(
     },
 
     restockMarket: (marketId: string) => {
+      let position: Position | null = null;
       set((state) => {
+        const unit = getMarketTrader(state, marketId);
+        if (!unit) return;
         const market = state.buildings[marketId];
-        if (!market || market.type !== BuildingType.MARKET) return;
+        if (!market || market.type !== BuildingType.MARKET || !market.marketOffersInitialized) return;
 
         // Check affordability
         if (state.resources.wood < MARKET.RESTOCK_COST.wood) return;
@@ -4584,23 +4625,38 @@ export const useGameStore = create<GameStore>()(
         state.resources.iron -= MARKET.RESTOCK_COST.iron;
         state.arcaneCrystals -= MARKET.RESTOCK_COST.crystal;
 
-        // Re-roll all slots (does NOT set hasTradedThisTurn per F-5)
+        // Re-roll all slots and end the trader's turn.
         restockAllSlots(state, market);
+        unit.hasTradedThisTurn = true;
+        position = { ...unit.position };
       });
+      if (position) {
+        useMarketPanelStore.getState().markRestocked();
+        useFloaterStore.getState().addFloater({ value: 0, label: `🔄 ${t('floater.restocked')}`, ...(position as Position), isEnemy: false, floaterType: 'revive' });
+      }
     },
     freeRestockMarket: (marketId: string) => {
+      let position: Position | null = null;
       set((state) => {
+        const unit = getMarketTrader(state, marketId);
+        if (!unit) return;
         const market = state.buildings[marketId];
-        if (!market || market.type !== BuildingType.MARKET) return;
+        if (!market || market.type !== BuildingType.MARKET || !market.marketOffersInitialized) return;
 
         // Check cooldown: available if never used or interval has elapsed
         const lastTurn = market.lastFreeRestockTurn;
         if (lastTurn !== undefined && state.turn - lastTurn < MARKET.FREE_RESTOCK_INTERVAL_TURNS) return;
 
-        // Re-roll all slots (does NOT set hasTradedThisTurn — parity with paid restock)
+        // Re-roll all slots and end the trader's turn.
         restockAllSlots(state, market);
         market.lastFreeRestockTurn = state.turn;
+        unit.hasTradedThisTurn = true;
+        position = { ...unit.position };
       });
+      if (position) {
+        useMarketPanelStore.getState().markRestocked();
+        useFloaterStore.getState().addFloater({ value: 0, label: `🔄 ${t('floater.restocked')}`, ...(position as Position), isEnemy: false, floaterType: 'revive' });
+      }
     },
   });
   })

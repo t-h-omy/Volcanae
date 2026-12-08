@@ -30,7 +30,7 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
-import { getInactiveTagReason, getMagePath, isMageUnit } from '../unitTraits';
+import { getInactiveTagReason, getMagePath, hasArrivedThisTurn, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
   hasSpawnSpaceAt,
@@ -48,8 +48,8 @@ import {
   getMineKilnBonusCount,
   getEffectiveHousingPopulationCap,
   getStrongholdEffectiveCapWithDoctrines,
-  getEffectiveRecruitCost,
-  isCrystalCostUnit,
+  getUnitRecruitCost,
+  canAffordUnitRecruitCost,
 } from '../resourceSystem';
 import {
   getConstructionMenuOptionsForTile,
@@ -59,7 +59,7 @@ import {
 import { getUnitTargetLevel } from '../levelSystem';
 import { computeUnitAiScores, computeRecruitmentScores, type ScoredAction } from '../enemySystem';
 import { getAvailableTechs as getAvailableTechsLogic } from '../techSystem';
-import { buildRecruitBlockMessages } from '../recruitMessages';
+import { buildRecruitBlockMessages, formatUnitRecruitCost } from '../recruitMessages';
 import {
   Faction,
   GamePhase,
@@ -2342,7 +2342,7 @@ function SelectedUnitPanel({
   const hpPct = (unit.stats.currentHp / unit.stats.maxHp) * 100;
   const canMove = canUnitMove(unit, gameState);
   const canAttack = canUnitAttack(unit, gameState);
-  const canCapture = canUnitCapture(unit);
+  const canCapture = canUnitCapture(unit, gameState.turn);
   const canHeal = isPlayer && canUnitHeal(unit);
   const canFieldwork = isPlayer && canUnitFieldwork(unit);
   const canBuildBridge = isPlayer && canUnitBuildBridge(unit, gameState);
@@ -2422,7 +2422,7 @@ function SelectedUnitPanel({
   }, [unit.id, isPlayer, unit.position.x, unit.position.y, unit.tags.length]);
 
   // Trade (Market)
-  const canTrade = isPlayer && canUnitTrade(unit);
+  const canTrade = isPlayer && canUnitTrade(unit, gameState.turn);
   const tradeMarket = isPlayer ? getTradeMarket(unit, gameState) : null;
 
   // Spell casting (Mage only)
@@ -2789,8 +2789,8 @@ function SelectedUnitPanel({
               disabled={!canTrade}
               onClick={() => openMarket(unit.id, tradeMarket.id)}
             >
-              {unit.hasMovedThisTurn
-                ? `🪙 ${t('hud.unitPanel.tradeMoveFirst')}`
+              {unit.hasMovedThisTurn || hasArrivedThisTurn(unit, gameState.turn)
+                ? `🪙 ${t('hud.unitPanel.tradeNextTurn')}`
                 : unit.hasTradedThisTurn
                   ? `🪙 ${t('hud.unitPanel.tradeAlreadyUsed')}`
                   : `🪙 ${t('hud.unitPanel.trade')}`}
@@ -3680,19 +3680,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
           ) : (
             <div className="hud-recruit-options">
               {recruitableTypes.map((unitType) => {
-                // Units with a configured crystal cost are paid in arcane crystals, not iron/wood.
-                const isCrystalCost = isCrystalCostUnit(unitType);
-                const baseCost = UNIT_DEFINITIONS[unitType]?.cost;
+                const recruitCost = getUnitRecruitCost(gameState, unitType);
                 const upkeep = UNIT_DEFINITIONS[unitType];
-                const cost = isCrystalCost
-                  ? undefined
-                  : getEffectiveRecruitCost(gameState, unitType);
-                const crystalCost = isCrystalCost ? (baseCost?.crystals ?? 0) : 0;
-                const canAffordUnit = isCrystalCost
-                  ? arcaneCrystals >= crystalCost
-                  : cost
-                    ? resources.iron >= cost.iron && resources.wood >= cost.wood
-                    : false;
+                const canAffordUnit = !!recruitCost && canAffordUnitRecruitCost(gameState, recruitCost);
                 const popCost = UNIT_DEFINITIONS[unitType]?.populationCost as UnitPopulationCost | undefined;
                 const hasPopulation = canAffordPopulation(useGameStore.getState(), unitType);
                 const canRecruitThisUnit = !isDisabled && hasSpawnSpace && canAffordUnit && hasPopulation && !atUnitLimit && !alreadyRecruitedThisTurn;
@@ -3718,9 +3708,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                   const usage = computePopulationUsage(state);
                   const capacity = computePopulationCapacity(state);
                   return buildRecruitBlockMessages(
-                    isCrystalCost,
-                    cost ?? undefined,
-                    crystalCost,
+                    (recruitCost?.crystals ?? 0) > 0,
+                    recruitCost && (recruitCost.iron > 0 || recruitCost.wood > 0 || recruitCost.crystals === 0) ? recruitCost : undefined,
+                    recruitCost?.crystals ?? 0,
                     resources,
                     arcaneCrystals,
                     canAffordUnit,
@@ -3748,8 +3738,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
                           {unitName(unitType)}
                           <span className="info-badge info-badge--small">i</span>
                         </div>
-                        {isCrystalCost && <div className="info-row-cost">💎{crystalCost}</div>}
-                        {cost && <div className="info-row-cost">⛓️{cost.iron} 🪵{cost.wood}</div>}
+                        {recruitCost && <div className="info-row-cost">{formatUnitRecruitCost(recruitCost)}</div>}
                         {((upkeep?.upkeepIron ?? 0) > 0 || (upkeep?.upkeepWood ?? 0) > 0) && (
                           <div className="info-row-cost">
                             {t('hud.buildingInfo.upkeep', { iron: upkeep?.upkeepIron ?? 0, wood: upkeep?.upkeepWood ?? 0 })}
@@ -3784,14 +3773,8 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
         </div>
       )}
       {confirmRecruitUnit && (() => {
-        const isCrystalCost = isCrystalCostUnit(confirmRecruitUnit);
-        const baseCost = UNIT_DEFINITIONS[confirmRecruitUnit]?.cost;
-        const cost = isCrystalCost
-          ? undefined
-          : getEffectiveRecruitCost(gameState, confirmRecruitUnit);
-        const costLabel = isCrystalCost
-          ? `💎${baseCost?.crystals ?? 0}`
-          : cost ? `⛓️${cost.iron} 🪵${cost.wood}` : undefined;
+        const cost = getUnitRecruitCost(gameState, confirmRecruitUnit);
+        const costLabel = cost ? formatUnitRecruitCost(cost) : undefined;
         return (
           <UnitInfoPopup
             unitType={confirmRecruitUnit}
@@ -4282,11 +4265,84 @@ function SpecialistInfoPopup({ specialist, onClose, onDismiss }: { specialist: S
   );
 }
 
+export function SpecialistSwapPopup({
+  incomingSpecialistId, incomingLabel, costLabel, replaceLabel, replaceDisabled,
+  onReplace, footer, overlayClassName,
+}: {
+  incomingSpecialistId: string;
+  incomingLabel: string;
+  costLabel?: string;
+  replaceLabel: string;
+  replaceDisabled?: boolean;
+  onReplace: (outgoingId: string) => void;
+  footer: React.ReactNode;
+  overlayClassName?: string;
+}) {
+  const { specialistName, specialistDesc, t } = useText();
+  const specialists = useGameStore((s) => s.specialists);
+  const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
+  const [infoSpecId, setInfoSpecId] = useState<string | null>(null);
+  const incoming = specialists[incomingSpecialistId] ?? SPECIALIST_DEFINITIONS[incomingSpecialistId];
+  const infoSpec = infoSpecId ? specialists[infoSpecId] : null;
+  if (!incoming) return null;
+
+  return (
+    <>
+      {infoSpec && <SpecialistInfoPopup specialist={infoSpec} onClose={() => setInfoSpecId(null)} />}
+      <div className={`cave-kill-overlay${overlayClassName ? ` ${overlayClassName}` : ''}`}>
+        <div className="cave-kill-card cave-kill-card--swap">
+          <div className="cave-kill-body">
+            <div className="cave-kill-swap-incoming-label">{incomingLabel}</div>
+            <div className="cave-kill-specialist-card cave-kill-specialist-card--incoming">
+              <span className="cave-kill-specialist-name">🧙 {specialistName(incomingSpecialistId)}</span>
+              <p className="cave-kill-specialist-desc">{specialistDesc(incomingSpecialistId)}</p>
+              <SpecialistUpkeepLine iron={incoming.upkeepIron ?? 0} wood={incoming.upkeepWood ?? 0} />
+              {costLabel && <span className="market-panel-specialist-cost">{costLabel}</span>}
+            </div>
+            <div className="cave-kill-swap-divider">
+              <span className="cave-kill-swap-divider-label">{t('hud.market.replaceOneSpecialist')}</span>
+            </div>
+            <div className="cave-kill-swap-current-row">
+              {globalSpecialistStorage.map((specId) => {
+                const spec = specialists[specId] ?? SPECIALIST_DEFINITIONS[specId];
+                if (!spec) return null;
+                return (
+                  <div key={specId} className="cave-kill-swap-current-card">
+                    <button
+                      className="cave-kill-swap-current-info"
+                      onClick={() => setInfoSpecId(specId)}
+                      title={t('hud.specialistInfo.viewDetails')}
+                      disabled={!specialists[specId]}
+                    >
+                      <span className="cave-kill-specialist-name">🧙 {specialistName(specId)}</span>
+                      <p className="cave-kill-specialist-desc">{specialistDesc(specId)}</p>
+                      {specialists[specId] && <span className="cave-kill-swap-info-hint">ℹ {t('hud.specialistInfo.details')}</span>}
+                    </button>
+                    <button
+                      className="cave-kill-btn cave-kill-btn--replace"
+                      disabled={replaceDisabled}
+                      onClick={() => { setInfoSpecId(null); onReplace(specId); }}
+                    >
+                      {replaceLabel}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="cave-kill-actions">{footer}</div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function MarketPanel() {
   const { specialistName, specialistDesc, t } = useText();
   const open = useMarketPanelStore((s) => s.open);
   const marketId = useMarketPanelStore((s) => s.marketId);
   const unitId = useMarketPanelStore((s) => s.unitId);
+  const restockCount = useMarketPanelStore((s) => s.restockCount);
   const pendingSpecialistSlot = useMarketPanelStore((s) => s.pendingSpecialistSlot);
   const beginSpecialistSwap = useMarketPanelStore((s) => s.beginSpecialistSwap);
   const cancelSpecialistSwap = useMarketPanelStore((s) => s.cancelSpecialistSwap);
@@ -4350,57 +4406,6 @@ function MarketPanel() {
     return arcaneCrystals >= give.amount;
   };
 
-  // Specialist swap sub-view
-  if (pendingSpecialistSlot !== null) {
-    const incomingSpecId = specialistSlots[pendingSpecialistSlot];
-    const incomingSpec = incomingSpecId ? (specialists[incomingSpecId] ?? SPECIALIST_DEFINITIONS[incomingSpecId] ?? null) : null;
-    return (
-      <div className="market-panel-overlay">
-        <div className="market-panel-card market-panel-card--swap">
-          <div className="market-panel-swap-head">
-            <div className="market-panel-header">
-              <span className="market-panel-title">🔄 {t('hud.market.replaceSpecialist')}</span>
-              <button className="market-panel-close" onClick={cancelSpecialistSwap} aria-label={t('hud.market.cancelSpecialistReplacement')}>✕</button>
-            </div>
-            {incomingSpec && (
-              <div className="market-panel-specialist-incoming">
-                <span className="market-panel-specialist-name">🧙 {specialistName(incomingSpec.id)}</span>
-                <p className="market-panel-specialist-desc">{specialistDesc(incomingSpec.id)}</p>
-                <span className="market-panel-specialist-cost">{t('hud.market.specialistCost', { cost: MARKET.SPECIALIST_PRICE_CRYSTAL })}</span>
-              </div>
-            )}
-            <div className="market-panel-swap-divider">{t('hud.market.replaceOneSpecialist')}</div>
-          </div>
-          <div className="market-panel-swap-list">
-            {globalSpecialistStorage.map((specId) => {
-              const spec = specialists[specId] ?? SPECIALIST_DEFINITIONS[specId];
-              if (!spec) return null;
-              return (
-                <div key={specId} className="market-panel-swap-row">
-                  <span className="market-panel-specialist-name">🧙 {specialistName(spec.id)}</span>
-                  <button
-                    className="market-panel-btn market-panel-btn--buy"
-                    disabled={arcaneCrystals < MARKET.SPECIALIST_PRICE_CRYSTAL}
-                    onClick={() => {
-                      buyMarketSpecialist(marketId, pendingSpecialistSlot, specId);
-                    }}
-                  >
-                    <FitText text={t('hud.market.replaceForCrystals', { cost: MARKET.SPECIALIST_PRICE_CRYSTAL })} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          <div className="market-panel-swap-footer">
-            <button className="market-panel-btn market-panel-btn--close" onClick={cancelSpecialistSwap}>
-              <FitText text={t('common.cancel')} />
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="market-panel-overlay">
       <div className="market-panel-card">
@@ -4409,11 +4414,12 @@ function MarketPanel() {
           <button className="market-panel-close" onClick={closeMarket} aria-label={t('hud.market.closeMarket')}>✕</button>
         </div>
 
+        <div key={restockCount} className={`market-panel-offers${restockCount > 0 ? ' market-panel-offers--reroll' : ''}`}>
         {/* Resource slots */}
         <div className="market-panel-section-label">{t('hud.market.resourceTrades')}</div>
         {resourceSlots.map((slot, i) =>
           slot ? (
-            <div key={i} className="market-panel-offer-row">
+            <div key={i} className="market-panel-offer-row" style={{ '--market-row-index': i } as CSSProperties}>
               <span className="market-panel-offer-trade">
                 {currencyLabel(slot.give.currency, slot.give.amount)} → {currencyLabel(slot.gain.currency, slot.gain.amount)}
               </span>
@@ -4426,7 +4432,7 @@ function MarketPanel() {
               </button>
             </div>
           ) : (
-            <div key={i} className="market-panel-offer-row market-panel-offer-empty">
+            <div key={i} className="market-panel-offer-row market-panel-offer-empty" style={{ '--market-row-index': i } as CSSProperties}>
               <span className="market-panel-offer-trade">{t('hud.market.empty')}</span>
             </div>
           )
@@ -4437,10 +4443,10 @@ function MarketPanel() {
         {specialistSlots.map((specId, i) => {
           const specDef = specId ? (specialists[specId] ?? SPECIALIST_DEFINITIONS[specId] ?? null) : null;
           return specDef ? (
-            <div key={i} className="market-panel-offer-row">
+            <div key={i} className="market-panel-offer-row" style={{ '--market-row-index': resourceSlots.length + i } as CSSProperties}>
               <div className="market-panel-specialist-info">
-                <span className="market-panel-specialist-name">🧙 {specialistName(specDef.id)}</span>
-                <p className="market-panel-specialist-desc">{specialistDesc(specDef.id)}</p>
+                <span className="market-panel-specialist-name">🧙 {specialistName(specId!)}</span>
+                <p className="market-panel-specialist-desc">{specialistDesc(specId!)}</p>
               </div>
               <button
                 className="market-panel-btn market-panel-btn--buy"
@@ -4457,11 +4463,12 @@ function MarketPanel() {
               </button>
             </div>
           ) : (
-            <div key={i} className="market-panel-offer-row market-panel-offer-empty">
+            <div key={i} className="market-panel-offer-row market-panel-offer-empty" style={{ '--market-row-index': resourceSlots.length + i } as CSSProperties}>
               <span className="market-panel-offer-trade">{t('hud.market.noneAvailable')}</span>
             </div>
           );
         })}
+        </div>
 
         {/* Restock button */}
         <div className="market-panel-restock-row">
@@ -4488,6 +4495,18 @@ function MarketPanel() {
           </button>
         </div>
       </div>
+      {pendingSpecialistSlot !== null && specialistSlots[pendingSpecialistSlot] && (
+        <SpecialistSwapPopup
+          incomingSpecialistId={specialistSlots[pendingSpecialistSlot]!}
+          incomingLabel={t('hud.market.replaceSpecialist')}
+          costLabel={t('hud.market.specialistCost', { cost: MARKET.SPECIALIST_PRICE_CRYSTAL })}
+          replaceLabel={t('hud.market.replaceForCrystals', { cost: MARKET.SPECIALIST_PRICE_CRYSTAL })}
+          replaceDisabled={arcaneCrystals < MARKET.SPECIALIST_PRICE_CRYSTAL}
+          onReplace={(id) => buyMarketSpecialist(marketId, pendingSpecialistSlot, id)}
+          footer={<button className="cave-kill-btn cave-kill-btn--close" onClick={cancelSpecialistSwap}>{t('common.cancel')}</button>}
+          overlayClassName="cave-kill-overlay--above-market"
+        />
+      )}
     </div>
   );
 }
@@ -4499,16 +4518,12 @@ function CaveMonsterKillModal() {
   const resolveReward = useSpecialistHireStore((s) => s.resolveReward);
   const closeExhausted = useSpecialistHireStore((s) => s.closeExhausted);
   const specialists = useGameStore((s) => s.specialists);
-  const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
 
   useBackDismiss(
     mode === 'exhausted' ? closeExhausted : null,
     BACK_PRIORITY.CAVE_MONSTER_MODAL,
     mode !== null,
   );
-
-  // ID of the current specialist whose info popup is open (swap view only)
-  const [infoSpecId, setInfoSpecId] = useState<string | null>(null);
 
   if (!mode) return null;
 
@@ -4533,10 +4548,11 @@ function CaveMonsterKillModal() {
     );
   }
 
-  const incomingSpecialist = specialistId ? specialists[specialistId] : null;
-  if (!incomingSpecialist) return null;
+  if (!specialistId) return null;
 
   if (mode === 'hire') {
+    const incomingSpecialist = specialists[specialistId];
+    if (!incomingSpecialist) return null;
     return (
       <div className="cave-kill-overlay">
         <div className="cave-kill-card">
@@ -4565,63 +4581,18 @@ function CaveMonsterKillModal() {
     );
   }
 
-  // mode === 'swap'
-  const infoSpec = infoSpecId ? specialists[infoSpecId] : null;
-
   return (
-    <>
-      {infoSpec && (
-        <SpecialistInfoPopup
-          specialist={infoSpec}
-          onClose={() => setInfoSpecId(null)}
-        />
+    <SpecialistSwapPopup
+      incomingSpecialistId={specialistId}
+      incomingLabel={t('hud.caveKill.incomingSurvivor')}
+      replaceLabel={t('hud.caveKill.replace')}
+      onReplace={(id) => resolveReward({ type: 'swap', outgoingId: id })}
+      footer={(
+        <button className="cave-kill-btn cave-kill-btn--rob" onClick={() => resolveReward({ type: 'rob' })}>
+          {t('hud.caveKill.rob', { crystals: CAVE_SPECIALIST_ROB_REWARD_CRYSTALS })}
+        </button>
       )}
-      <div className="cave-kill-overlay">
-        <div className="cave-kill-card cave-kill-card--swap">
-          <div className="cave-kill-body">
-            <div className="cave-kill-swap-incoming-label">{t('hud.caveKill.incomingSurvivor')}</div>
-            <div className="cave-kill-specialist-card cave-kill-specialist-card--incoming">
-              <span className="cave-kill-specialist-name">🧙 {specialistName(incomingSpecialist.id)}</span>
-              <p className="cave-kill-specialist-desc">{specialistDesc(incomingSpecialist.id)}</p>
-              <SpecialistUpkeepLine iron={incomingSpecialist.upkeepIron ?? 0} wood={incomingSpecialist.upkeepWood ?? 0} />
-            </div>
-            <div className="cave-kill-swap-divider">
-              <span className="cave-kill-swap-divider-label">{t('hud.market.replaceOneSpecialist')}</span>
-            </div>
-            <div className="cave-kill-swap-current-row">
-            {globalSpecialistStorage.map((specId) => {
-              const spec = specialists[specId];
-              if (!spec) return null;
-              return (
-                <div key={specId} className="cave-kill-swap-current-card">
-                  <button
-                    className="cave-kill-swap-current-info"
-                    onClick={() => setInfoSpecId(specId)}
-                    title={t('hud.specialistInfo.viewDetails')}
-                  >
-                    <span className="cave-kill-specialist-name">🧙 {specialistName(spec.id)}</span>
-                    <p className="cave-kill-specialist-desc">{specialistDesc(spec.id)}</p>
-                    <span className="cave-kill-swap-info-hint">ℹ {t('hud.specialistInfo.details')}</span>
-                  </button>
-                  <button
-                    className="cave-kill-btn cave-kill-btn--replace"
-                    onClick={() => { setInfoSpecId(null); resolveReward({ type: 'swap', outgoingId: specId }); }}
-                  >
-                    {t('hud.caveKill.replace')}
-                  </button>
-                </div>
-              );
-            })}
-            </div>
-          </div>
-          <div className="cave-kill-actions">
-            <button className="cave-kill-btn cave-kill-btn--rob" onClick={() => { setInfoSpecId(null); resolveReward({ type: 'rob' }); }}>
-              {t('hud.caveKill.rob', { crystals: CAVE_SPECIALIST_ROB_REWARD_CRYSTALS })}
-            </button>
-          </div>
-        </div>
-      </div>
-    </>
+    />
   );
 }
 
@@ -5188,11 +5159,8 @@ function TechTreeOverlay({
           onClose={() => setInfoUnitType(null)}
           isReadOnly
           costLabel={(() => {
-            const baseCost = UNIT_DEFINITIONS[infoUnitType]?.cost;
-            if (!baseCost) return undefined;
-            const cost = getEffectiveRecruitCost(useGameStore.getState(), infoUnitType);
-            if (!cost) return baseCost.crystals !== undefined ? `💎${baseCost.crystals}` : undefined;
-            return `⛓️${cost.iron} 🪵${cost.wood}`;
+            const cost = getUnitRecruitCost(useGameStore.getState(), infoUnitType);
+            return cost ? formatUnitRecruitCost(cost) : undefined;
           })()}
         />
       )}

@@ -2,7 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { ANIMATION } from '../config/animation';
 import { UNIT_BACKGROUND_EFFECT_PRIORITY } from '../config/render';
 import { useCombatAnimationStore } from './combatAnimationStore';
-import type { Position } from './types';
+import type { Position, Unit } from './types';
+
+export function resolveUnitPresentationPosition(
+  units: Record<string, Pick<Unit, 'position'>>,
+  unitId: string,
+  fallback: Position,
+): Position {
+  const unit = units[unitId];
+  return unit ? { ...unit.position } : fallback;
+}
 
 export function playUnitRise(unitId: string, position: Position, revealed: boolean): void {
   if (!revealed) return;

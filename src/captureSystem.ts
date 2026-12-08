@@ -13,7 +13,7 @@ import { grantXp } from './levelSystem';
 import { grantArcaneCrystals } from './techSystem';
 import { cleanupRoostedUnits } from './buildingRemoval';
 import { resolveInfestedDeath } from './infestedSystem';
-import { hasBuildAndCapture } from './unitTraits';
+import { hasArrivedThisTurn, hasBuildAndCapture } from './unitTraits';
 import { isSpecialistEffectActive, revealStrongholdZone } from './specialistSystem';
 
 // ============================================================================
@@ -148,6 +148,8 @@ export function canCapture(
     return false;
   }
 
+  if (hasArrivedThisTurn(unit, state.turn)) return false;
+
   // Unit does not have BUILDANDCAPTURE tag
   if (!hasBuildAndCapture(unit)) {
     return false;
@@ -175,8 +177,7 @@ export function canCapture(
  * - STRONGHOLD or WATCHTOWER captured by the PLAYER: ownership is transferred to the player.
  * - All other combinations: the building is DESTROYED and the tile becomes a ruin.
  *
- * A unit must not have moved this turn to capture (i.e. must have been
- * standing on the building at the start of the turn).
+ * A unit must have stood on the building since the start of its turn.
  * On success:
  * - For transferred buildings: faction is changed to PLAYER; building remains on the tile.
  * - For destroyed buildings: building is removed and tile becomes a ruin.

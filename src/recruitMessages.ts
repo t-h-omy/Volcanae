@@ -9,6 +9,16 @@
 import { BuildingType, type UnitPopulationCost } from './types';
 import { buildingNameRef } from './i18n/entityText';
 import type { TextRef } from './i18n/i18n';
+import type { UnitRecruitCost } from './resourceSystem';
+
+export function formatUnitRecruitCost(cost: UnitRecruitCost): string {
+  const parts: string[] = [];
+  if (cost.iron > 0 || cost.wood > 0 || cost.crystals === 0) {
+    parts.push(`⛓️${cost.iron} 🪵${cost.wood}`);
+  }
+  if (cost.crystals > 0) parts.push(`💎${cost.crystals}`);
+  return parts.join(' ');
+}
 
 export interface RecruitCost {
   iron: number;
@@ -46,8 +56,8 @@ export interface RecruitBlockMessages {
  * callers decide which to display based on the ordered priority
  * (resources → population → cap).
  *
- * @param isCrystalCost     True for Crystal-Drake-style arcane-crystal cost.
- * @param cost              Iron/wood cost (undefined when isCrystalCost).
+ * @param isCrystalCost     True when the cost has a crystal part.
+ * @param cost              Iron and wood part, undefined when the unit has none.
  * @param crystalCost       Arcane-crystal cost (0 when not isCrystalCost).
  * @param resources         Current player iron/wood.
  * @param arcaneCrystals    Current player arcane crystals.
@@ -82,7 +92,7 @@ export function buildRecruitBlockMessages(
   // --- Resource warning ---
   let resourceWarningMsg: TextRef | null = null;
   if (!canAffordUnit) {
-    if (isCrystalCost) {
+    if (isCrystalCost && arcaneCrystals < crystalCost) {
       const missing = crystalCost - arcaneCrystals;
       resourceWarningMsg = { key: 'recruit.notEnoughCrystals', params: { need: crystalCost, have: arcaneCrystals, missing } };
     } else if (cost) {

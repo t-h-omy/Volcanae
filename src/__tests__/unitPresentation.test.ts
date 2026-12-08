@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { resolveLayerFx, resolveUnitBackgroundEffect } from '../unitPresentation';
+import { resolveLayerFx, resolveUnitBackgroundEffect, resolveUnitPresentationPosition } from '../unitPresentation';
+
+describe('resolveUnitPresentationPosition', () => {
+  it('copies the live position and falls back when the unit is missing', () => {
+    const position = { x: 2, y: 3 };
+    const fallback = { x: 1, y: 1 };
+    const units = { unit: { position } };
+    expect(resolveUnitPresentationPosition(units, 'unit', fallback)).toEqual(position);
+    expect(resolveUnitPresentationPosition(units, 'unit', fallback)).not.toBe(position);
+    expect(resolveUnitPresentationPosition(units, 'missing', fallback)).toBe(fallback);
+  });
+});
 
 describe('resolveLayerFx', () => {
   it('reports a pool rise as recharge', () => {

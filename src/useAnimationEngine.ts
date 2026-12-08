@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { useAnimationStore } from './animationStore';
 import { hasQueuedQorkBurst, useGameStore } from './gameStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
-import { useShockwaveStore } from './shockwaveStore';
+import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { useZoneClearedStore } from './zoneClearedStore';
 import { useSpecialistHireStore } from './specialistHireStore';
 import type { CaveSpecialistRewardOutcome } from './specialistHireStore';
@@ -27,6 +27,7 @@ import { useEmberDisplayStore } from './emberDisplayStore';
 import { canKhyronResonate } from './khyronSystem';
 import { edgeCircleDistance } from './rangeUtils';
 import { isReducedMotion } from './graphicsOptionsStore';
+import { resolveUnitPresentationPosition } from './unitPresentation';
 import { useTerrainTransitionStore } from './terrain/terrainTransitionStore';
 import {
   collectLavaVictims,
@@ -148,7 +149,7 @@ function eventPosition(event: GameEvent): Position {
     case 'TILE_DAMAGE':
       return event.position;
     case 'UNIT_HEAL':
-      return event.position;
+      return resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
     case 'CHAMBER_HEALING':
       return getChamberHealingFocus(
         event,
@@ -208,6 +209,7 @@ function eventPosition(event: GameEvent): Position {
       return event.demonPos;
     case 'UNIT_KNOCKBACK':
       return event.toPosition;
+    case 'GRAVE_TRAP_TRIGGERED':
     case 'TRAP_TRIGGERED':
       return event.position;
     case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY':
@@ -354,6 +356,10 @@ function isEventVisible(event: GameEvent): boolean {
       return isTileRevealed(event.demonPos) || isTileRevealed(event.magePos);
     case 'UNIT_KNOCKBACK':
       return isTileRevealed(event.fromPosition) || isTileRevealed(event.toPosition);
+    case 'GRAVE_TRAP_TRIGGERED':
+      return isTileRevealed(event.position)
+        || event.stunned.some(({ position }) => isTileRevealed(position))
+        || event.immune.some(({ position }) => isTileRevealed(position));
     case 'TRAP_TRIGGERED':
       return isTileRevealed(event.position);
     case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY':
@@ -946,6 +952,29 @@ export function useAnimationEngine(): void {
           useAnimationStore.getState().setCameraTarget(position, durationMs);
         }
       };
+      let overviewReturnTarget: Position | null = null;
+      const enterOverview = async (focus: Position | null) => {
+        if (followsCamera) {
+          if (holdUntil > Date.now()) await releaseView();
+          const animationStore = useAnimationStore.getState();
+          if (!animationStore.resonanceOverview) overviewReturnTarget = animationStore.cameraTarget;
+          animationStore.setResonanceOverview(true);
+        }
+        if (focus) await moveView(focus, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+        await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+      };
+      const exitOverview = async () => {
+        if (followsCamera) {
+          await releaseView();
+          const animationStore = useAnimationStore.getState();
+          animationStore.setResonanceOverview(false);
+          if (overviewReturnTarget) {
+            animationStore.setCameraTarget(overviewReturnTarget, ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+          }
+          overviewReturnTarget = null;
+        }
+        await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+      };
       // Cave rewards chosen during the queue, reapplied in finishQueueResolution.
       const caveRewards: CaveRewardRecord[] = [];
       // Resolve Scout Trap effects as one arrival sequence without extra camera pauses.
@@ -1069,23 +1098,13 @@ export function useAnimationEngine(): void {
           );
 
           if (visible) {
-            if (followsCamera) {
-              if (holdUntil > Date.now()) await releaseView();
-              useAnimationStore.getState().setResonanceOverview(true);
-            }
             const source = event.sources.find((entry) => isTileRevealed(entry.position));
             const focusPosition = source?.position ??
               event.reachedNodes.find((node) => isTileRevealed(node.position))?.position ??
               (event.survivingKhyronIds ?? [])
                 .map((id) => useGameStore.getState().units[id])
                 .find((unit) => unit !== undefined && isTileRevealed(unit.position))?.position;
-            if (focusPosition) {
-              await moveView(
-                focusPosition,
-                ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
-              );
-            }
-            await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
+            await enterOverview(focusPosition ?? null);
             if (!alive) return;
             for (const source of event.sources) {
               if (!isTileRevealed(source.position)) continue;
@@ -1240,10 +1259,7 @@ export function useAnimationEngine(): void {
             }
             if (attemptedKhyronHint) tryTriggerHint('H21_KHYRON_RESONANCE');
           }
-          if (visible) {
-            useAnimationStore.getState().setResonanceOverview(false);
-            await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS);
-          }
+          if (visible) await exitOverview();
           continue;
         }
 
@@ -1254,15 +1270,7 @@ export function useAnimationEngine(): void {
             (event.destroyedChamberPosition ? [event.destroyedChamberPosition] : []);
           const focusPos = destroyedChamberPositions[0]
             ?? { x: Math.floor(MAP.GRID_WIDTH / 2), y: event.newLavaRow };
-          if (followsCamera) {
-            if (holdUntil > Date.now()) await releaseView();
-            useAnimationStore.getState().setResonanceOverview(true);
-          }
-          await moveView(
-            focusPos,
-            ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS,
-          );
-          await wait(ANIMATION.RESONANCE_CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+          await enterOverview(focusPos);
           tryTriggerHint('H06_LAVA_ADVANCE');
 
           const victims = collectLavaVictims(useGameStore.getState(), event);
@@ -1334,8 +1342,7 @@ export function useAnimationEngine(): void {
             useAnimationStore.getState().eventQueue,
             isEventVisible,
           )) {
-            await releaseView();
-            useAnimationStore.getState().setResonanceOverview(false);
+            await exitOverview();
           }
 
           continue;
@@ -1996,6 +2003,7 @@ export function useAnimationEngine(): void {
         // ── Special handling for STUN_BLOCKED ──
         if (event.type === 'STUN_BLOCKED') {
           if (visible) {
+            holdView(ANIMATION.STUN_BLOCKED_SHIELD_MS);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
               x: event.position.x,
@@ -2003,10 +2011,9 @@ export function useAnimationEngine(): void {
               variant: 'STUN_BLOCKED_SHIELD',
               durationMs: ANIMATION.STUN_BLOCKED_SHIELD_MS,
             });
-            await wait(ANIMATION.STUN_BLOCKED_SHIELD_MS);
           }
-          // STUN_BLOCKED has no game-state effect. applyEvent is a silent no-op for it.
-          useGameStore.getState().applyEvent(event);
+          useGameStore.getState().applyEvent(event, { silent: !visible });
+          if (visible && !resolvingScoutTrap) await wait(ANIMATION.STUN_BLOCKED_SHIELD_MS);
           continue;
         }
 
@@ -2075,10 +2082,11 @@ export function useAnimationEngine(): void {
         if (event.type === 'UNIT_HEAL') {
           if (visible) {
             holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
+            const position = resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
             useCombatAnimationStore.getState().addTileVfx({
               id: crypto.randomUUID(),
-              x: event.position.x,
-              y: event.position.y,
+              x: position.x,
+              y: position.y,
               variant: 'HEAL',
               durationMs: ANIMATION.HEAL_VFX_MS,
             });
@@ -2218,9 +2226,7 @@ export function useAnimationEngine(): void {
           );
 
           // Expanding shockwave ring from explosion center.
-          // The ring box-shadow has a 3px spread on a 0×0 element; to reach a
-          // visual radius of 1.5 tiles the final scale must be 1.5*tileSize/3.
-          const explosionFinalScale = Math.round((1.5 * tileSize) / 3);
+          const explosionFinalScale = getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize);
           useShockwaveStore.getState().addShockwave({
             id: crypto.randomUUID(),
             cx: event.position.x * tileSize + tileSize / 2,
@@ -2295,6 +2301,55 @@ export function useAnimationEngine(): void {
             // Invisible events still need to keep the live display state coherent.
             useGameStore.getState().applyEvent(event);
           }
+          continue;
+        }
+
+        if (event.type === 'GRAVE_TRAP_TRIGGERED') {
+          if (!visible) {
+            useGameStore.getState().applyEvent(event, { silent: true });
+            continue;
+          }
+          holdView(ANIMATION.GRAVE_TRAP_STUN_DELAY_MS + Math.max(
+            ANIMATION.GRAVESTONE_CONSUMED_MS, ANIMATION.STUN_APPLIED_BURST_MS, ANIMATION.STUN_BLOCKED_SHIELD_MS,
+          ));
+          if (isTileRevealed(event.position)) {
+            useCombatAnimationStore.getState().addTileVfx({
+              id: crypto.randomUUID(), x: event.position.x, y: event.position.y,
+              variant: 'SPELL_IMPACT', tone: MagicPath.NECRO, durationMs: ANIMATION.SPELL_IMPACT_MS,
+            });
+            const tileSize = getTileSize();
+            useShockwaveStore.getState().addShockwave({
+              id: crypto.randomUUID(),
+              cx: event.position.x * tileSize + tileSize / 2,
+              cy: event.position.y * tileSize + tileSize / 2,
+              variant: 'necro',
+              durationMs: ANIMATION.GRAVE_TRAP_SHOCKWAVE_MS,
+              finalScale: getShockwaveFinalScale(ANIMATION.AREA_SHOCKWAVE_RADIUS_TILES, tileSize),
+            });
+          }
+          await wait(ANIMATION.GRAVE_TRAP_STUN_DELAY_MS);
+          useGameStore.getState().applyEvent(event);
+          if (isTileRevealed(event.position)) {
+            useCombatAnimationStore.getState().addTileVfx({
+              id: crypto.randomUUID(), x: event.position.x, y: event.position.y,
+              variant: 'GRAVESTONE_CONSUMED', durationMs: ANIMATION.GRAVESTONE_CONSUMED_MS,
+            });
+          }
+          for (const entry of event.stunned) {
+            if (!isTileRevealed(entry.position)) continue;
+            useCombatAnimationStore.getState().addTileVfx({
+              id: crypto.randomUUID(), x: entry.position.x, y: entry.position.y,
+              variant: 'SPELL_IMPACT_STUN', durationMs: ANIMATION.STUN_APPLIED_BURST_MS,
+            });
+          }
+          for (const entry of event.immune) {
+            if (!isTileRevealed(entry.position)) continue;
+            useCombatAnimationStore.getState().addTileVfx({
+              id: crypto.randomUUID(), x: entry.position.x, y: entry.position.y,
+              variant: 'STUN_BLOCKED_SHIELD', durationMs: ANIMATION.STUN_BLOCKED_SHIELD_MS,
+            });
+          }
+          await wait(Math.max(ANIMATION.STUN_APPLIED_BURST_MS, event.immune.length > 0 ? ANIMATION.STUN_BLOCKED_SHIELD_MS : 0));
           continue;
         }
 

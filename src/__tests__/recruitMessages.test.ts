@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { buildRecruitBlockMessages } from '../recruitMessages';
+import { buildRecruitBlockMessages, formatUnitRecruitCost } from '../recruitMessages';
 import type { PopCapacity, PopUsage, RecruitCost, ResourceSnapshot } from '../recruitMessages';
-import { BuildingType } from '../types';
+import { BuildingType, UnitType } from '../types';
+import { UNIT_DEFINITIONS } from '../gameConfig';
 import { t } from '../i18n/i18n';
 
 const defaultResources: ResourceSnapshot = { iron: 10, wood: 10 };
@@ -9,6 +10,17 @@ const defaultPopUsage: PopUsage = { farmersUsed: 0, noblesUsed: 0 };
 const defaultPopCapacity: PopCapacity = { farmerCapacity: 10, nobleCapacity: 10 };
 
 const NO_POP_COST = undefined;
+
+describe('formatUnitRecruitCost', () => {
+  it.each([UnitType.SPEARMAN, UnitType.CRYSTAL_DRAKE, UnitType.CRYSTAL_KHYRON])('formats %s from its configured cost', (type) => {
+    const { iron, wood, crystals = 0 } = UNIT_DEFINITIONS[type].cost;
+    const expected = [
+      ...(iron > 0 || wood > 0 || crystals === 0 ? [`⛓️${iron} 🪵${wood}`] : []),
+      ...(crystals > 0 ? [`💎${crystals}`] : []),
+    ].join(' ');
+    expect(formatUnitRecruitCost({ iron, wood, crystals })).toBe(expected);
+  });
+});
 
 // ── Resource warnings ─────────────────────────────────────────────────────────
 
@@ -75,6 +87,17 @@ describe('buildRecruitBlockMessages – resource warnings', () => {
     expect(t(msgs.resourceWarningMsg!)).toBe(
       'Not enough crystals (need 5, have 2, missing 3)',
     );
+  });
+
+  it('reports the blocking part of a mixed cost', () => {
+    const { iron, wood, crystals = 0 } = UNIT_DEFINITIONS[UnitType.CRYSTAL_KHYRON].cost;
+    const messages = (availableCrystals: number) => buildRecruitBlockMessages(
+      true, { iron, wood }, crystals, { iron: iron - 1, wood }, availableCrystals,
+      false, true, NO_POP_COST, defaultPopUsage, defaultPopCapacity,
+      false, false, 0, Infinity, BuildingType.CRYSTAL_CHAMBER,
+    );
+    expect(messages(crystals - 1).resourceWarningMsg?.key).toBe('recruit.notEnoughCrystals');
+    expect(messages(crystals).resourceWarningMsg?.key).toBe('recruit.notEnoughIron');
   });
 });
 

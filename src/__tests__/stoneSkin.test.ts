@@ -311,7 +311,7 @@ describe('Stone Skin movement and saves', () => {
     expect(canUnitMove(unit, state)).toBe(false);
     expect(getMovableTiles(unit, state)).toEqual(new Set());
     expect(canUnitAttack(unit, state)).toBe(true);
-    expect(canUnitCapture(unit)).toBe(true);
+    expect(canUnitCapture(unit, unit.lastMovedTurn + 1)).toBe(true);
   });
 
   it('does not melee-advance a Stone Skin attacker after killing a defender', () => {

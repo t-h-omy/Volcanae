@@ -15,11 +15,12 @@ import { IDBFactory } from 'fake-indexeddb';
 import { useGameStore } from '../gameStore';
 import { setMarketRandomSource } from '../marketSystem';
 import { MARKET } from '../gameConfig';
-import { BuildingType, DestroyBehavior, TileType } from '../types';
-import type { Building, Tile } from '../types';
+import { BuildingType, DestroyBehavior, Faction, TileType } from '../types';
+import type { Building, Tile, Unit } from '../types';
 import { MAP } from '../gameConfig';
 import { saveSlotStrict, loadSlot } from '../saveSystem';
 import type { GameState } from '../types';
+import { useMarketPanelStore } from '../marketPanelStore';
 
 // ============================================================================
 // Helpers
@@ -89,6 +90,15 @@ function makeMarketBuilding(overrides: Partial<Building> = {}): Building {
   } as unknown as Building;
 }
 
+function openTrader(market: Building): void {
+  const trader = {
+    id: 'trader', faction: Faction.PLAYER, position: { ...market.position },
+    tags: [], lastMovedTurn: 0, hasMovedThisTurn: false, hasTradedThisTurn: false,
+  } as unknown as Unit;
+  useGameStore.setState({ units: { [trader.id]: trader } });
+  useMarketPanelStore.getState().openPanel(market.id, trader.id);
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -97,10 +107,12 @@ beforeEach(() => {
   idSeq = 0;
   setMarketRandomSource(() => 0.5);
   globalThis.indexedDB = new IDBFactory();
+  useMarketPanelStore.getState().closePanel();
 });
 
 afterEach(() => {
   setMarketRandomSource(undefined);
+  useMarketPanelStore.getState().closePanel();
 });
 
 describe('freeRestockMarket', () => {
@@ -111,6 +123,7 @@ describe('freeRestockMarket', () => {
 
     useGameStore.setState({ turn: 1, buildings: { [market.id]: market }, grid, units: {} });
 
+    openTrader(market);
     useGameStore.getState().freeRestockMarket(market.id);
 
     const updated = useGameStore.getState().buildings[market.id];
@@ -126,6 +139,7 @@ describe('freeRestockMarket', () => {
     grid[0][0].buildingId = market.id;
 
     useGameStore.setState({ turn: 5, buildings: { [market.id]: market }, grid, units: {} });
+    openTrader(market);
     useGameStore.getState().freeRestockMarket(market.id);
 
     expect(useGameStore.getState().buildings[market.id].lastFreeRestockTurn).toBe(5);
@@ -139,6 +153,7 @@ describe('freeRestockMarket', () => {
     // Turn 3 + interval - 1 = still on cooldown
     const cooldownTurn = 3 + MARKET.FREE_RESTOCK_INTERVAL_TURNS - 1;
     useGameStore.setState({ turn: cooldownTurn, buildings: { [market.id]: market }, grid, units: {} });
+    openTrader(market);
 
     // Wipe slots so we can detect if restock happened
     useGameStore.setState((s) => ({
@@ -169,6 +184,7 @@ describe('freeRestockMarket', () => {
     const readyTurn = usedOnTurn + MARKET.FREE_RESTOCK_INTERVAL_TURNS;
     useGameStore.setState({ turn: readyTurn, buildings: { [market.id]: market }, grid, units: {} });
 
+    openTrader(market);
     useGameStore.getState().freeRestockMarket(market.id);
 
     const updated = useGameStore.getState().buildings[market.id];
@@ -183,6 +199,7 @@ describe('freeRestockMarket', () => {
     grid[0][0].buildingId = fakeBuilding.id;
 
     useGameStore.setState({ turn: 1, buildings: { [fakeBuilding.id]: fakeBuilding }, grid, units: {} });
+    openTrader(fakeBuilding);
     useGameStore.getState().freeRestockMarket(fakeBuilding.id);
 
     // No changes — especially no lastFreeRestockTurn
@@ -197,6 +214,7 @@ describe('freeRestockMarket — save round-trip', () => {
     grid[0][0].buildingId = market.id;
 
     useGameStore.setState({ turn: 4, buildings: { [market.id]: market }, grid, units: {} });
+    openTrader(market);
     useGameStore.getState().freeRestockMarket(market.id);
 
     const state = useGameStore.getState() as unknown as GameState;

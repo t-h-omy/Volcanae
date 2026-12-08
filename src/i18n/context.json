@@ -1,4 +1,35 @@
 {
+  "floater.immune": {
+    "note": "Floater shown when Alert prevents a stun.",
+    "sameAsSource": ["it"]
+  },
+  "floater.restocked": {
+    "note": "Floater shown after a market restock."
+  },
+  "hud.unitPanel.tradeNextTurn": {
+    "note": "Trade is unavailable until the unit's next turn after arrival."
+  },
+  "building.MARKET.desc": {
+    "note": "Trading and restocking require an eligible unit already standing on the market."
+  },
+  "spell.TRANSPOSE.desc": {
+    "note": "Swapped units must wait until the next turn to capture or trade."
+  },
+  "tag.BUILDANDCAPTURE.desc": {
+    "note": "Capture requires the unit to have stood on the building since the turn began."
+  },
+  "reason.spell.sacrificeBrandmarked": {
+    "note": "Invalid sacrifice target warning for a unit with the Brandmarked tag."
+  },
+  "spell.EXPLODE.desc": {
+    "note": "Brandmarked units are ineligible sacrifice targets."
+  },
+  "spell.BLOOD_RUSH.desc": {
+    "note": "Brandmarked units are ineligible sacrifice targets."
+  },
+  "tech.CRYSTAL_KHYRON.desc": {
+    "note": "The recruitment cost includes both iron and Arcane Crystals."
+  },
   "floater.attackGain": {
     "sameAsSource": ["de"]
   },
