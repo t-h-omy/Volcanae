@@ -16,6 +16,8 @@ To toggle hints on or off, use the "Show hints" option in the New Campaign panel
 
 Display options let you reduce motion independently of your system setting and choose Off, Fine, or Bold grid lines. Reduce motion follows your system preference until you change it.
 
+The main menu has a Changelog that lists player-facing changes grouped by day. A pulsing "!" on its button shows that there are entries you have not seen yet. The changelog text is English in every language.
+
 The map uses animated procedural terrain for plains, canyons, water, lava, fog and tile statuses when WebGL2 is available. Choose High or Battery saver for animated terrain, or Basic for the original PNG terrain rendering. Devices without WebGL2 automatically use the PNG rendering.
 The playfield is framed by an impassable Basalt Wall left and right, and the camera reaches its outer edge. Basic graphics uses the PNG wall.
 Fog clouds retreat as tiles are revealed.

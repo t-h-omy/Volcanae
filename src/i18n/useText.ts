@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import {
+  formatCalendarDate,
   formatKilobytes,
   formatList,
   formatNumber,
@@ -45,6 +46,7 @@ export function useText() {
     formatSigned,
     formatList,
     formatRelativeTime,
+    formatCalendarDate,
     formatKilobytes,
     toLocaleUpper,
     unitName,

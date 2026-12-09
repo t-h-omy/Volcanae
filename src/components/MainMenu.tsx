@@ -4,8 +4,10 @@
  * Plays a dedicated menu music track.
  */
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo, type CSSProperties } from 'react';
 import { useMenuStore } from '../menuStore';
+import { selectHasUnseen, useChangelogStore } from '../changelogStore';
+import { groupChangelogByDay, isNewerThan, type PlayerChangelogCategory, type PlayerChangelogDay } from '../changelog/playerChangelog';
 import { useBackDismiss } from '../useBackDismiss';
 import { BACK_PRIORITY } from '../backNavigation';
 import { useGameStore } from '../gameStore';
@@ -31,10 +33,12 @@ import { SAVE } from '../gameConfig';
 import { Difficulty, GraphicsQuality, GridLineMode } from '../types';
 import { useTerrainRenderStore } from '../terrain/terrainRenderStore';
 import { useText } from '../i18n/useText';
+import type { TextKey } from '../i18n/i18n';
 import { useLocaleStore } from '../i18n/localeStore';
 import { LOCALE_ENDONYMS, RELEASE_LOCALES } from '../../config/i18n';
 import { MENU_TRACK } from '../musicSystem';
 import { FitText } from './FitText';
+import { AttentionBadge } from './AttentionBadge';
 import './MainMenu.css';
 
 // ============================================================================
@@ -122,11 +126,38 @@ function IconVolcano() {
   );
 }
 
-function IconSparkle() {
+function IconSparkle({ size = 22 }: { size?: number }) {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M14.5 4l1 6 4-2-2 5 3 2-5 1 1 4-4-3-4 3 1-4-5-1 3-2-2-5 4 2 1-6 3 0Z"
         stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconScroll() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M8 4h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M8 4a2 2 0 0 0-2 2v2h4V6a2 2 0 0 0-2-2Z" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M10 7v11a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-1h4" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M13 9h3M13 12h3M13 15h2" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function IconArrows() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M5 8h13l-3.5-3.5M19 16H6l3.5 3.5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconWrench() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L4.5 16.5a1.8 1.8 0 0 0 2.5 2.5l5-5a4 4 0 0 0 5.2-5.2l-2.4 2.4-2.3-.4-.4-2.3 2.6-2.2Z" strokeWidth="1.6" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -279,6 +310,7 @@ function useMenuMusic(): void {
 
 function RootPanel({ hasSave, newestSlot }: { hasSave: boolean; newestSlot: SaveSlotMeta | null }) {
   const { formatNumber, t, toLocaleUpper } = useText();
+  const hasUnseen = useChangelogStore(selectHasUnseen);
   const goPanel = useMenuStore((s) => s.goPanel);
   const continueGame = useGameStore((s) => s.continueGame);
   const logoSrc = getBaseAssetUrl('assets/game_logo_transparent_1024px.png');
@@ -344,6 +376,15 @@ function RootPanel({ hasSave, newestSlot }: { hasSave: boolean; newestSlot: Save
           <span className="mm-chevron-secondary">
             <IconChevronRight size={17} />
           </span>
+        </button>
+
+        <button className="mm-btn-secondary" onClick={() => goPanel('CHANGELOG', 'forward')}>
+          <span className="mm-icon-tile-secondary">
+            <IconScroll />
+            {hasUnseen && <AttentionBadge label={t('menu.changelog.unseen')} />}
+          </span>
+          <FitText className="mm-btn-secondary-label" text={t('menu.root.changelog')} />
+          <span className="mm-chevron-secondary"><IconChevronRight size={17} /></span>
         </button>
 
         <div className="mm-version">v{__APP_VERSION__}</div>
@@ -943,6 +984,101 @@ function OptionsPanel({
 }
 
 // ============================================================================
+// CHANGELOG PANEL
+// ============================================================================
+
+const CHANGELOG_CATEGORY_KEYS: Record<PlayerChangelogCategory, TextKey> = {
+  new: 'menu.changelog.category.new',
+  changed: 'menu.changelog.category.changed',
+  fixed: 'menu.changelog.category.fixed',
+};
+
+function ChangelogDay({ day, expanded, seenAtOpen, onToggle }: {
+  day: PlayerChangelogDay;
+  expanded: boolean;
+  seenAtOpen: string | null;
+  onToggle: () => void;
+}) {
+  const { t, formatCalendarDate } = useText();
+  const dayIsNew = day.entries.some(entry => isNewerThan(entry.version, seenAtOpen));
+  let newIndex = 0;
+  return (
+    <section className="mm-changelog-day">
+      <button className={`mm-changelog-day-head${dayIsNew ? ' mm-changelog-day-head--new' : ''}`} aria-expanded={expanded} onClick={onToggle}>
+        <span className="mm-changelog-day-date">{formatCalendarDate(day.date)}</span>
+        <span className="mm-changelog-day-count">{t('menu.changelog.dayCount', { count: day.entries.length })}</span>
+        {dayIsNew && <AttentionBadge className="attention-badge--inline" label={t('menu.changelog.unseen')} />}
+        <span className={`mm-changelog-chevron${expanded ? ' mm-changelog-chevron--open' : ''}`}><IconChevronRight size={17} /></span>
+      </button>
+      <div className={`mm-changelog-day-body${expanded ? ' mm-changelog-day-body--open' : ''}`} inert={!expanded}>
+        <div className="mm-changelog-day-clip">
+          <ul className="mm-changelog-entries">
+            {day.entries.map(entry => {
+              const isNew = isNewerThan(entry.version, seenAtOpen);
+              const index = isNew ? newIndex++ : 0;
+              const category = t(CHANGELOG_CATEGORY_KEYS[entry.category]);
+              return (
+                <li key={entry.version} className={`mm-changelog-entry${isNew ? ' mm-changelog-entry--new' : ''}`} style={isNew ? { '--mm-changelog-index': index } as CSSProperties : undefined}>
+                  <span className={`mm-changelog-cat mm-changelog-cat--${entry.category}`} role="img" aria-label={category} title={category}>
+                    {entry.category === 'new' ? <IconSparkle size={18} /> : entry.category === 'changed' ? <IconArrows /> : <IconWrench />}
+                  </span>
+                  <div className="mm-changelog-entry-body">
+                    <div className="mm-changelog-entry-head">
+                      <span className="mm-changelog-entry-title">{entry.title}</span>
+                      {isNew && <span className="mm-changelog-new-pill">{t('menu.changelog.newEntry')}</span>}
+                    </div>
+                    <p className="mm-changelog-entry-text">{entry.text}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ChangelogPanel() {
+  const { t } = useText();
+  const goPanel = useMenuStore(s => s.goPanel);
+  const navDir = useMenuStore(s => s.navDir);
+  const entries = useChangelogStore(s => s.entries);
+  const loadStatus = useChangelogStore(s => s.loadStatus);
+  const [seenAtOpen] = useState(() => useChangelogStore.getState().lastSeenVersion);
+  const [openDays, setOpenDays] = useState<ReadonlySet<string> | null>(null);
+  const days = useMemo(() => groupChangelogByDay(entries ?? []), [entries]);
+  const effectiveOpenDays = openDays ?? new Set(days[0] ? [days[0].date] : []);
+  useEffect(() => {
+    if (loadStatus === 'ready') useChangelogStore.getState().markAllSeen();
+  }, [loadStatus]);
+  const toggle = (date: string) => {
+    setOpenDays(current => {
+      const next = new Set(current ?? (days[0] ? [days[0].date] : []));
+      if (next.has(date)) next.delete(date);
+      else next.add(date);
+      return next;
+    });
+  };
+  return (
+    <div className="mm-panel" data-dir={navDir}>
+      <div className="mm-panel-inner">
+        <div className="mm-panel-header">
+          <button className="mm-back-btn" onClick={() => goPanel('ROOT', 'back')} aria-label={t('common.back')}><IconChevronLeft /></button>
+          <div className="mm-panel-title">{t('menu.changelog.title')}</div>
+        </div>
+        <div className="mm-changelog-scroll">
+          {(loadStatus === 'idle' || loadStatus === 'loading') && <div className="mm-load-empty">{t('menu.changelog.loading')}</div>}
+          {loadStatus === 'error' && <div className="mm-load-empty">{t('menu.changelog.loadError')}</div>}
+          {loadStatus === 'ready' && days.length === 0 && <div className="mm-load-empty">{t('menu.changelog.empty')}</div>}
+          {loadStatus === 'ready' && days.map(day => <ChangelogDay key={day.date} day={day} expanded={effectiveOpenDays.has(day.date)} seenAtOpen={seenAtOpen} onToggle={() => toggle(day.date)} />)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
 // MAIN MENU
 // ============================================================================
 
@@ -973,6 +1109,7 @@ export default function MainMenu({
   useEffect(() => {
     migrateLegacyIfPresent().catch(() => undefined);
   }, []);
+  useEffect(() => { void useChangelogStore.getState().ensureLoaded(); }, []);
 
   // Refresh save info whenever we return to ROOT.
   useEffect(() => {
@@ -1025,6 +1162,7 @@ export default function MainMenu({
           promptInstall={promptInstall}
         />
       )}
+      {panel === 'CHANGELOG' && <ChangelogPanel key={`CHANGELOG-${navDir}`} />}
     </div>
   );
 }

@@ -19,7 +19,7 @@ Game configuration for Volcanae (gameplay and presentation), split into domain m
 | `specialists.ts` | Specialist definitions (single source of truth per specialist). |
 | `enemyAi.ts` | Enemy spawn parameters, wave theme settings, AI action and recruitment scoring, and Sanctum Collapse configuration. |
 | `save.ts` | Save slot caps, page size, storage keys, and export file extension. |
-| `ui.ts` | HUD floater sizes, font sizes, popup timings. |
+| `ui.ts` | HUD floater sizes, font sizes, popup timings, player changelog limits (CHANGELOG_UI). |
 | `render.ts` | Tile sizes, breakpoints, render color palette, camera constants. |
 | `animation.ts` | Animation timings, durations, keyframe constants. |
 | `input.ts` | Touch and pointer interaction constants. |

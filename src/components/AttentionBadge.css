@@ -1,0 +1,29 @@
+/* Attention badge: "!" marker for content waiting for the player. */
+.attention-badge {
+  position: absolute;
+  top: var(--attention-badge-top, -6px);
+  right: var(--attention-badge-right, -8px);
+  min-width: var(--attention-badge-size, 16px);
+  height: var(--attention-badge-size, 16px);
+  border-radius: var(--attention-badge-radius, 8px);
+  background: var(--attention-badge-bg, #e74c3c);
+  color: var(--attention-badge-color, #fff);
+  font-size: var(--attention-badge-font-size, 10px);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  line-height: 1;
+  animation: pulse-attention var(--attention-badge-cycle, 1.6s) ease-in-out infinite;
+}
+
+.attention-badge--inline {
+  position: static;
+  flex: none;
+}
+
+@keyframes pulse-attention {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.85; transform: scale(1.15); }
+}

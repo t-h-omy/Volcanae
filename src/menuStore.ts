@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 
 export type MenuScreen = 'MENU' | 'GAME';
-export type MenuPanel = 'ROOT' | 'NEW' | 'LOAD' | 'OPTIONS';
+export type MenuPanel = 'ROOT' | 'NEW' | 'LOAD' | 'OPTIONS' | 'CHANGELOG';
 export type NavDir = 'forward' | 'back';
 
 interface MenuState {
