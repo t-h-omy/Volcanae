@@ -1,0 +1,289 @@
+[
+  {
+    "version": "0.136.8",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Calmer lava camera",
+    "text": "Lava advances and resonance waves now share one overview and return the camera to where it was."
+  },
+  {
+    "version": "0.136.7",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Grave Traps burst together",
+    "text": "Grave Traps now burst in one wave that stuns all caught enemies together, and Alert shows when it blocks a stun."
+  },
+  {
+    "version": "0.136.6",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Clearer specialist swaps",
+    "text": "Replacing a specialist at the Market now shows its details, upkeep and crystal price."
+  },
+  {
+    "version": "0.136.5",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Arrival rule and Market restocks",
+    "text": "Units must start their turn on a building or Market to capture or trade, and restocking needs a trader and ends its turn."
+  },
+  {
+    "version": "0.136.4",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Brandmarked units can't be sacrificed",
+    "text": "Explode and Blood Rush can no longer sacrifice Brandmarked units."
+  },
+  {
+    "version": "0.136.3",
+    "date": "2026-12-08",
+    "category": "changed",
+    "title": "Khyrons cost crystals",
+    "text": "Crystal Khyrons now cost Arcane Crystals as well as iron."
+  },
+  {
+    "version": "0.136.0",
+    "date": "2026-12-07",
+    "category": "new",
+    "title": "Basalt Wall",
+    "text": "An impassable Basalt Wall now frames both sides of the battlefield."
+  },
+  {
+    "version": "0.135.9",
+    "date": "2026-12-05",
+    "category": "changed",
+    "title": "Loading until the map is ready",
+    "text": "The loading screen now stays until the map is fully drawn and centered on your stronghold."
+  },
+  {
+    "version": "0.135.8",
+    "date": "2026-12-05",
+    "category": "changed",
+    "title": "Mage upkeep",
+    "text": "Crystal Mages, Necromancers and Ember Cultists now cost iron and wood every turn."
+  },
+  {
+    "version": "0.135.7",
+    "date": "2026-12-05",
+    "category": "new",
+    "title": "Ability pills",
+    "text": "Unit panels now list abilities from research and specialists and light them up while they are active."
+  },
+  {
+    "version": "0.135.6",
+    "date": "2026-12-05",
+    "category": "fixed",
+    "title": "Reload and Hit and Run",
+    "text": "Reload now applies only after a real attack, and Hit and Run units stay colored while they can still move."
+  },
+  {
+    "version": "0.135.5",
+    "date": "2026-12-04",
+    "category": "changed",
+    "title": "Connected terrain",
+    "text": "Terrain now connects across diagonals, and Ember Rot and Grave Blessing appear as connected zones."
+  },
+  {
+    "version": "0.135.4",
+    "date": "2026-12-04",
+    "category": "changed",
+    "title": "Camera waits for results",
+    "text": "The camera now waits until results are visible, stays still for your own attacks and stops at the map edges."
+  },
+  {
+    "version": "0.135.2",
+    "date": "2026-12-04",
+    "category": "fixed",
+    "title": "Turn popup and shield bars",
+    "text": "The turn popup now appears every turn above hints, and Mages with an Arcane Shield always show their HP bar."
+  },
+  {
+    "version": "0.135.1",
+    "date": "2026-12-04",
+    "category": "fixed",
+    "title": "Sanctum capture fix",
+    "text": "Capturing a Sanctum no longer replaces living units, and loading a save frees tiles that blocked movement."
+  },
+  {
+    "version": "0.135.0",
+    "date": "2026-12-01",
+    "category": "new",
+    "title": "Ember Rot and Grave Blessing",
+    "text": "Necromancers can turn Gravestones into Ember Rot, which harms Lava units, or Grave Blessing, which heals allies."
+  },
+  {
+    "version": "0.134.20",
+    "date": "2026-12-01",
+    "category": "changed",
+    "title": "Death's Door and Grave Traps",
+    "text": "Death's Door now also raises attack, and Grave Traps can sit under units and trigger when an enemy starts its turn on them."
+  },
+  {
+    "version": "0.134.19",
+    "date": "2026-12-01",
+    "category": "changed",
+    "title": "Restless graves",
+    "text": "Grave Mark now marks an area, Ghoul kills leave Gravestones, and enemies on Gravestones lose defense."
+  },
+  {
+    "version": "0.134.18",
+    "date": "2026-12-01",
+    "category": "changed",
+    "title": "Skeletons strike freely",
+    "text": "Skeletons can act right after rising and take no counter-damage when they attack."
+  },
+  {
+    "version": "0.134.17",
+    "date": "2026-11-28",
+    "category": "fixed",
+    "title": "Cave rewards are saved",
+    "text": "Cave Monster rewards are now saved right after the fight, so closing the game no longer loses them."
+  },
+  {
+    "version": "0.134.15",
+    "date": "2026-11-25",
+    "category": "fixed",
+    "title": "Pathfinder on capture",
+    "text": "Pathfinder now also reveals a Stronghold's zone when you capture it."
+  },
+  {
+    "version": "0.134.14",
+    "date": "2026-11-25",
+    "category": "fixed",
+    "title": "Texts match the rules",
+    "text": "Hints and descriptions for many tags, spells and buildings now describe the actual rules."
+  },
+  {
+    "version": "0.134.13",
+    "date": "2026-11-25",
+    "category": "fixed",
+    "title": "Instant Untrained and Homeless",
+    "text": "Untrained and Homeless tags now update instantly instead of at the end of the turn."
+  },
+  {
+    "version": "0.134.7",
+    "date": "2026-11-23",
+    "category": "changed",
+    "title": "Flowing lava",
+    "text": "Lava now advances as a flowing front, and everything it swallows burns down in flames."
+  },
+  {
+    "version": "0.134.6",
+    "date": "2026-11-23",
+    "category": "changed",
+    "title": "Retreating fog",
+    "text": "Clouds now pull back from newly revealed tiles as one billowing front and no longer cover lava."
+  },
+  {
+    "version": "0.134.0",
+    "date": "2026-11-22",
+    "category": "new",
+    "title": "Animated terrain",
+    "text": "A new animated terrain layer draws terrain, tile statuses and lava, with graphics options for quality and battery."
+  },
+  {
+    "version": "0.133.0",
+    "date": "2026-11-22",
+    "category": "new",
+    "title": "Display options",
+    "text": "New options for reduced motion and grid lines, and each Mage path now has its own sprite."
+  },
+  {
+    "version": "0.132.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Chamber Healing",
+    "text": "After researching Chamber Healing, resonating Crystal Chambers heal nearby allied units."
+  },
+  {
+    "version": "0.131.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Concentration",
+    "text": "Mages that take no action for a turn store a charge for one extra spell cast."
+  },
+  {
+    "version": "0.130.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Amplification",
+    "text": "Mages can link an allied unit and cast spells within range of that unit as well."
+  },
+  {
+    "version": "0.129.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Blood Rush",
+    "text": "Ember Cultists can sacrifice an ally with unused actions to restore those actions to every adjacent ally."
+  },
+  {
+    "version": "0.128.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Blood Frenzy",
+    "text": "Ember Cultists can trade half of an ally's maximum HP for permanent Berserk."
+  },
+  {
+    "version": "0.127.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Embalm",
+    "text": "Necromancers can make a unit on a player Gravestone permanently undead, free of population but unable to build or capture."
+  },
+  {
+    "version": "0.126.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Death's Door",
+    "text": "Necromancers can shield an own unit from death until your turn after next, after which it falls and leaves a Gravestone."
+  },
+  {
+    "version": "0.125.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Grave Mark",
+    "text": "Necromancers can mark enemies so they leave a Gravestone for your spells when they die."
+  },
+  {
+    "version": "0.124.0",
+    "date": "2026-11-21",
+    "category": "new",
+    "title": "Crystallize",
+    "text": "Crystal Mages can crystallize a cross of tiles, and enemies standing on them lose their combat tags."
+  },
+  {
+    "version": "0.123.0",
+    "date": "2026-11-15",
+    "category": "new",
+    "title": "Back gesture",
+    "text": "The Android back gesture and browser back now close the topmost popup, panel or menu page."
+  },
+  {
+    "version": "0.122.1",
+    "date": "2026-11-14",
+    "category": "changed",
+    "title": "New tech tree look",
+    "text": "The tech tree has a new look, with large tabs and the close button at the bottom."
+  },
+  {
+    "version": "0.122.0",
+    "date": "2026-11-14",
+    "category": "new",
+    "title": "Arcane Shield",
+    "text": "Arcane Studies gives every Mage a shield that absorbs damage and recharges while a Crystal Chamber resonates."
+  },
+  {
+    "version": "0.121.0",
+    "date": "2026-11-14",
+    "category": "new",
+    "title": "Three Mage paths",
+    "text": "The Mage splits into Crystal Mage, Necromancer and Ember Cultist, each with its own spells."
+  },
+  {
+    "version": "0.120.0",
+    "date": "2026-11-13",
+    "category": "new",
+    "title": "Secular and Arcane research",
+    "text": "Research splits into a Secular and an Arcane tree with four magic paths, and older saves can no longer be loaded."
+  }
+]

@@ -65,3 +65,11 @@ export const UI = {
   /** Duration of the turn popup fade-out */
   TURN_POPUP_FADE_MS: 400,
 } as const;
+
+/** Authoring limits for player changelog entries (`src/changelog/playerChangelog.json`). */
+export const CHANGELOG_UI = {
+  /** Maximum characters of an entry title. */
+  TITLE_MAX_CHARS: 40,
+  /** Maximum characters of an entry sentence. */
+  TEXT_MAX_CHARS: 160,
+} as const;
