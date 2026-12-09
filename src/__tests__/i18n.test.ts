@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { RELEASE_LOCALES, type LocaleCode } from '../../config/i18n';
-import { formatMessage, formatList, formatNumber, formatSigned, type TextKey } from '../i18n/i18n';
+import { formatCalendarDate, formatMessage, formatList, formatNumber, formatSigned, type TextKey } from '../i18n/i18n';
 import { detectLocale, useLocaleStore } from '../i18n/localeStore';
 import { pseudoLocalize } from '../i18n/pseudo';
 import type { Catalog } from '../i18n/catalogs';
@@ -12,6 +12,12 @@ afterEach(async () => {
 });
 
 describe('localization runtime', () => {
+  it('formats calendar days in the selected locale without shifting the day', async () => {
+    await useLocaleStore.getState().setLocale('en');
+    expect(formatCalendarDate('2026-12-08')).toBe('December 8, 2026');
+    await useLocaleStore.getState().setLocale('de');
+    expect(formatCalendarDate('2026-12-08')).toBe('8. Dezember 2026');
+  });
   it('formats interpolation and plural messages', () => {
     const catalog: Catalog = {
       'test.interpolation': 'Hello, {name}!',

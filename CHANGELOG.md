@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.0 - Changelog in the main menu
+
+The main menu has a Changelog button that lists player-facing changes by day, opens the newest day and marks unseen entries with an attention badge. The tech tree badge now uses the shared AttentionBadge component.
+
 ### v0.136.9 - Player changelog data
 
 Adds the player changelog data with entries back to v0.120.0, its format test, a script that dates entries from git history, and the closeout rules for future player entries. Nothing visible changes in the game.

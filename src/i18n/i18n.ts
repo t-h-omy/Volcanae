@@ -155,6 +155,12 @@ export function formatRelativeTime(timestampMs: number, nowMs = Date.now()): str
     .format(Math.round(deltaSeconds / divisor), unit);
 }
 
+/** Formats a `YYYY-MM-DD` calendar day in the active locale. UTC keeps the day from shifting. */
+export function formatCalendarDate(isoDate: string): string {
+  return new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'long', timeZone: 'UTC' })
+    .format(new Date(`${isoDate}T00:00:00Z`));
+}
+
 export function formatKilobytes(bytes: number): string {
   const megabytes = bytes >= I18N.MEGABYTE_BYTES;
   const value = bytes / (megabytes ? I18N.MEGABYTE_BYTES : I18N.KILOBYTE_BYTES);

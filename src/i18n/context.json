@@ -1,4 +1,15 @@
 {
+  "menu.root.changelog": { "note": "Main menu button label for the player changelog.", "sameAsSource": ["de"] },
+  "menu.changelog.title": { "note": "Title of the changelog panel.", "sameAsSource": ["de"] },
+  "menu.changelog.dayCount": { "note": "Number of changelog entries on one day, shown in capitals." },
+  "menu.changelog.newEntry": { "note": "Pill on a changelog entry the player has not seen." },
+  "menu.changelog.unseen": { "note": "Accessible label of the attention badge on the changelog button and day headers." },
+  "menu.changelog.category.new": { "note": "Category of a changelog entry: new feature." },
+  "menu.changelog.category.changed": { "note": "Category of a changelog entry: changed rule or presentation." },
+  "menu.changelog.category.fixed": { "note": "Category of a changelog entry: bug fixed." },
+  "menu.changelog.loading": { "note": "Shown while the changelog loads." },
+  "menu.changelog.loadError": { "note": "Shown when loading the changelog fails." },
+  "menu.changelog.empty": { "note": "Shown when the changelog has no entries." },
   "floater.immune": {
     "note": "Floater shown when Alert prevents a stun.",
     "sameAsSource": ["it"]

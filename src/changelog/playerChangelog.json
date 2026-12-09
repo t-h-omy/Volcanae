@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.0",
+    "date": "2026-12-09",
+    "category": "new",
+    "title": "Changelog",
+    "text": "A new Changelog in the main menu shows what changed, day by day, and marks what is new since your last visit."
+  },
+  {
     "version": "0.136.8",
     "date": "2026-12-08",
     "category": "changed",

@@ -25,6 +25,7 @@ import { UI } from '../../config/ui';
 import { MAGIC_PATH_COLORS } from '../../config/render';
 import { CAVE_SPECIALIST_ROB_REWARD_CRYSTALS } from '../../config/specialists';
 import { FitText } from './FitText';
+import { AttentionBadge } from './AttentionBadge';
 import type { UnitPopulationCost, TechId } from '../types';
 import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
@@ -1229,7 +1230,7 @@ function TopBar({
       {showTechButton && (
         <button className={`hud-tech-tree-btn${showTechBadge ? ' hud-tech-tree-btn--notify' : ''}`} onClick={onOpenTechTree}>
           <FitText text={`🔬 ${t('hud.topBar.techTree')}`} />
-          {showTechBadge && <span className="hud-tech-tree-badge">!</span>}
+          {showTechBadge && <AttentionBadge />}
         </button>
       )}
       <div className="hud-specialist-slots">
