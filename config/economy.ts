@@ -114,6 +114,14 @@ export const MARKET = {
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 2  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 12 } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 5  }, gain: { currency: 'WOOD'    as MarketCurrency, amount: 20 } },
     { give: { currency: 'CRYSTAL' as MarketCurrency, amount: 5  }, gain: { currency: 'IRON'    as MarketCurrency, amount: 20 } },
+    { give: { currency: 'WOOD'    as MarketCurrency, amount: 5  }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 1 } },
+    { give: { currency: 'IRON'    as MarketCurrency, amount: 5  }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 1 } },
+    { give: { currency: 'WOOD'    as MarketCurrency, amount: 10 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 3 } },
+    { give: { currency: 'IRON'    as MarketCurrency, amount: 10 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 3 } },
+    { give: { currency: 'WOOD'    as MarketCurrency, amount: 12 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 2 } },
+    { give: { currency: 'IRON'    as MarketCurrency, amount: 12 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 2 } },
+    { give: { currency: 'WOOD'    as MarketCurrency, amount: 20 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 5 } },
+    { give: { currency: 'IRON'    as MarketCurrency, amount: 20 }, gain: { currency: 'CRYSTAL' as MarketCurrency, amount: 5 } },
   ] as MarketOfferPoolEntry[],
 } as const;
 
