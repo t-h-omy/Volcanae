@@ -244,47 +244,6 @@ describe('Crossbowman — PUNCTURE', () => {
       tags: [UnitTag.PHALANX],
     });
 
-    it.each([
-      BuildingType.OUTPOST,
-      BuildingType.WATCHTOWER,
-      BuildingType.MAGMASPYR,
-      BuildingType.CRYSTAL_TOWER,
-    ])('preserves %s base defense and retaliation against PUNCTURE', (type) => {
-      const config = BUILDING_DEFINITIONS[type];
-      const combatStats = config.combatStats!;
-
-      for (const [unitType, faction] of [
-        [UnitType.BULLWARK, Faction.ENEMY],
-        [UnitType.CROSSBOWMAN, Faction.PLAYER],
-      ] as const) {
-        for (const hp of [combatStats.maxHp, Math.ceil(combatStats.maxHp / 2)]) {
-          const attacker = makeUnit(unitType, faction, 4, 5);
-          const building = makeBuilding('tower', type, 5, 5, {
-            faction: faction === Faction.PLAYER ? Faction.ENEMY : Faction.PLAYER,
-            hp,
-            maxHp: combatStats.maxHp,
-            combatStats: { ...combatStats },
-          });
-          const attack = (withPuncture: boolean) => {
-            const unit = { ...attacker, tags: attacker.tags.filter((tag) => withPuncture || tag !== UnitTag.PUNCTURE) };
-            const state = makeState([unit]);
-            state.buildings[building.id] = building;
-            state.grid[building.position.y][building.position.x].buildingId = building.id;
-            return produce(state, (draft) => {
-              resolveAttackOnBuilding(draft, unit.id, building.id, true);
-            });
-          };
-          const puncture = attack(true);
-          const normal = attack(false);
-
-          expect(puncture.buildings[building.id].hp).toBe(normal.buildings[building.id].hp);
-          expect(puncture.buildings[building.id].hp).toBeLessThan(hp);
-          expect(puncture.units[attacker.id].stats.currentHp).toBe(normal.units[attacker.id].stats.currentHp);
-          expect(puncture.units[attacker.id].stats.currentHp).toBeLessThan(attacker.stats.currentHp);
-        }
-      }
-    });
-
     const state = makeState([crossbow, defender, phalanxAlly]);
     const outEvents: GameEvent[] = [];
     const nextState = produce(state, (draft) => {
@@ -302,6 +261,46 @@ describe('Crossbowman — PUNCTURE', () => {
       expect(defenderAfter.stats.currentHp).toBeLessThan(defender.stats.currentHp);
     }
     // (defender could be dead — either way damage was dealt)
+  });
+
+  it.each([
+    BuildingType.OUTPOST,
+    BuildingType.WATCHTOWER,
+    BuildingType.MAGMASPYR,
+    BuildingType.CRYSTAL_TOWER,
+  ])('preserves %s base defense and retaliation against PUNCTURE', (type) => {
+    const combatStats = BUILDING_DEFINITIONS[type].combatStats!;
+
+    for (const [unitType, faction] of [
+      [UnitType.BULLWARK, Faction.ENEMY],
+      [UnitType.CROSSBOWMAN, Faction.PLAYER],
+    ] as const) {
+      for (const hp of [combatStats.maxHp, Math.ceil(combatStats.maxHp / 2)]) {
+        const attacker = makeUnit(unitType, faction, 4, 5);
+        const building = makeBuilding('tower', type, 5, 5, {
+          faction: faction === Faction.PLAYER ? Faction.ENEMY : Faction.PLAYER,
+          hp,
+          maxHp: combatStats.maxHp,
+          combatStats: { ...combatStats },
+        });
+        const attack = (withPuncture: boolean) => {
+          const unit = { ...attacker, tags: attacker.tags.filter((tag) => withPuncture || tag !== UnitTag.PUNCTURE) };
+          const state = makeState([unit]);
+          state.buildings[building.id] = building;
+          state.grid[building.position.y][building.position.x].buildingId = building.id;
+          return produce(state, (draft) => {
+            resolveAttackOnBuilding(draft, unit.id, building.id, true);
+          });
+        };
+        const puncture = attack(true);
+        const normal = attack(false);
+
+        expect(puncture.buildings[building.id].hp).toBe(normal.buildings[building.id].hp);
+        expect(puncture.buildings[building.id].hp).toBeLessThan(hp);
+        expect(puncture.units[attacker.id].stats.currentHp).toBe(normal.units[attacker.id].stats.currentHp);
+        expect(puncture.units[attacker.id].stats.currentHp).toBeLessThan(attacker.stats.currentHp);
+      }
+    }
   });
 
   it('stuns a defender whose base DEF exceeds the threshold', () => {
