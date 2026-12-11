@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.1",
+    "date": "2026-12-10",
+    "category": "fixed",
+    "title": "Market crystal trades",
+    "text": "The Market once again offers trades that exchange wood or iron for crystals."
+  },
+  {
     "version": "0.137.0",
     "date": "2026-12-09",
     "category": "new",

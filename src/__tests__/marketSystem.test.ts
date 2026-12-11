@@ -378,6 +378,16 @@ describe('rollResourceOffer', () => {
     expect(match).toBe(true);
   });
 
+  it('includes offers that trade wood and iron for crystals', () => {
+    for (const resource of ['WOOD', 'IRON'] as const) {
+      expect(
+        MARKET.RESOURCE_OFFER_POOL.some(
+          (offer) => offer.give.currency === resource && offer.gain.currency === 'CRYSTAL'
+        )
+      ).toBe(true);
+    }
+  });
+
   it('respects DISTINCT_RESOURCE_OFFERS when pool is larger than existing', () => {
     if (!MARKET.DISTINCT_RESOURCE_OFFERS) return;
     // Fill many existing offers from the pool

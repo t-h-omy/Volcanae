@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.1 - Market crystal trades
+
+The Market once again offers trades that exchange wood or iron for crystals.
+
 ### v0.137.0 - Changelog in the main menu
 
 The main menu has a Changelog button that lists player-facing changes by day, opens the newest day and marks unseen entries with an attention badge. The tech tree badge now uses the shared AttentionBadge component.
