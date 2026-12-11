@@ -88,6 +88,8 @@ The tech overlay has separate **Secular** and **Arcane** trees. **Conscription**
 
 Corrupted tiles suppress selected abilities of player units, while Crystalline tiles suppress enemy combat tags. Crystallize creates a permanent cross of Crystalline tiles on Plains, Forest and Mountain terrain. Tile statuses replace one another.
 
+Puncture ignores defensive bonuses, but does not bypass a combat building's base defense or prevent its retaliation.
+
 The tree tabs and close button sit in a dock at the bottom of the screen.
 
 ## Magic System

@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.2 - Building defense against Puncture
+
+Puncture no longer bypasses the base defense of combat buildings, restoring their normal damage reduction and retaliation.
+
 ### v0.137.1 - Market crystal trades
 
 The Market once again offers trades that exchange wood or iron for crystals.
