@@ -515,6 +515,7 @@ function recordCommittedGameplayLedger(
   after: GameState,
   action: GameplayActionDescriptor | null,
   phaseOverride?: 'PLAYER' | 'ENEMY' | 'TRANSITION',
+  events: GameEvent[] = [],
 ): void {
   const activeSaveId = useMenuStore.getState().activeSaveId;
   if (!activeSaveId || !useDevOptionsStore.getState().recordAiTrace) return;
@@ -526,6 +527,7 @@ function recordCommittedGameplayLedger(
       : before.phase === GamePhase.ENEMY_TURN
         ? 'ENEMY'
         : 'TRANSITION');
+  const ledgerTurn = action?.turn ?? (phase === 'ENEMY' && before.turn !== after.turn ? before.turn : after.turn);
   const damage: Record<string, unknown>[] = [];
   const exits: Record<string, unknown>[] = [];
   const acquisitions: Record<string, unknown>[] = [];
@@ -537,6 +539,107 @@ function recordCommittedGameplayLedger(
   const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
   const unitsBefore = before.units ?? {};
   const unitsAfter = after.units ?? {};
+  const damageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
+  const buildingDamageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
+  const exitProvenance = new Map<string, { cause: string; creditedSource: Record<string, unknown> | null }>();
+  const buildingExitProvenance = new Map<string, string>();
+  const confirmedDeathIds = new Set<string>();
+  let latestAttackSource: Record<string, unknown> | null = null;
+  const unitIdentity = (id: string): Record<string, unknown> | null => {
+    const unit = unitsBefore[id] ?? unitsAfter[id];
+    return unit ? { id, type: unit.type, faction: unit.faction, entityKind: 'unit' } : null;
+  };
+  const buildingIdentity = (id: string): Record<string, unknown> | null => {
+    const building = before.buildings?.[id] ?? after.buildings?.[id];
+    return building ? { id, type: building.type, faction: building.faction, entityKind: 'building' } : null;
+  };
+  const addEventDamage = (
+    id: string | null,
+    source: Record<string, unknown> | null,
+    mechanism: string,
+    entityKind: 'unit' | 'building' = 'unit',
+  ): void => {
+    if (entityKind === 'building') {
+      if (id) buildingDamageProvenance.set(id, { source, mechanism });
+      return;
+    }
+    if (id) damageProvenance.set(id, { source, mechanism });
+  };
+  for (const event of events) {
+    switch (event.type) {
+      case 'PLAYER_ATTACK':
+      case 'ENEMY_ATTACK': {
+        latestAttackSource = unitIdentity(event.attackerId);
+        addEventDamage(event.defenderId, latestAttackSource, 'direct');
+        exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: latestAttackSource });
+        if (event.attackerHpLost > 0) {
+          const counterSource = unitIdentity(event.defenderId);
+          addEventDamage(event.attackerId, counterSource, 'counter');
+          exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: counterSource });
+        }
+        break;
+      }
+      case 'BUILDING_ATTACK':
+        addEventDamage(event.defenderId, buildingIdentity(event.buildingId), 'direct');
+        exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
+        break;
+      case 'UNIT_ATTACK_BUILDING':
+        addEventDamage(event.buildingId, unitIdentity(event.attackerId), 'direct', 'building');
+        if (event.attackerHpLost > 0) {
+          addEventDamage(event.attackerId, buildingIdentity(event.buildingId), 'counter');
+          exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
+        }
+        break;
+      case 'BUILDING_ATTACK_BUILDING':
+        addEventDamage(event.targetBuildingId, buildingIdentity(event.attackingBuildingId), 'direct', 'building');
+        break;
+      case 'EXPLOSION': {
+        const source = unitIdentity(event.unitId);
+        for (const id of event.damagedUnitIds) addEventDamage(id, source, 'spell');
+        break;
+      }
+      case 'SPLASH_DAMAGE':
+        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'splash');
+        break;
+      case 'CLEAVE_DAMAGE':
+        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'cleave');
+        break;
+      case 'PIERCE_DAMAGE':
+        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'pierce');
+        if (event.buildingId) {
+          addEventDamage(event.buildingId, action?.actor ?? latestAttackSource, 'pierce', 'building');
+        }
+        break;
+      case 'TILE_DAMAGE': {
+        const mechanism = event.damageSource === 'TRAP'
+          ? 'trap'
+          : event.damageSource === 'BURNING' || event.damageSource === 'TAG'
+            ? 'status'
+            : event.damageSource === 'INFESTED'
+              ? 'infested'
+              : event.damageSource === 'QORK_DRAIN' || event.damageSource === 'QORK_EXPLOSION'
+                ? 'environmental'
+                : 'unknown';
+        addEventDamage(event.unitId, null, mechanism);
+        if (mechanism !== 'unknown') exitProvenance.set(event.unitId, { cause: mechanism, creditedSource: null });
+        break;
+      }
+      case 'LAVA_ADVANCE':
+        for (const id of event.destroyedUnitIds) {
+          exitProvenance.set(id, { cause: 'lava', creditedSource: null });
+        }
+        for (const id of event.destroyedBuildingIds) buildingExitProvenance.set(id, 'lava');
+        break;
+      case 'UNIT_DEATH':
+        confirmedDeathIds.add(event.unitId);
+        if (event.lostRoostBuildingType) {
+          exitProvenance.set(event.unitId, { cause: 'life-bound', creditedSource: null });
+        }
+        break;
+      default:
+        break;
+    }
+  }
 
   for (const id of new Set([...Object.keys(unitsBefore), ...Object.keys(unitsAfter)])) {
     const previous = unitsBefore[id];
@@ -549,8 +652,8 @@ function recordCommittedGameplayLedger(
         id,
         type: current.type,
         faction: current.faction,
-        turn: after.turn,
-        firstObservedTurn: after.turn,
+        turn: ledgerTurn,
+        firstObservedTurn: ledgerTurn,
         spawnTurn: verifiedSpawnTurn,
         spawnTurnVerified: verifiedSpawnTurn !== null,
         spawnBuildingId: null,
@@ -563,51 +666,66 @@ function recordCommittedGameplayLedger(
     }
     if (previous && !current) {
       const isSacrifice = action?.spellId === 'BLOOD_RUSH' && action.target?.id === id;
-      const creditedSource = action
+      const isExplodeSacrifice = action?.spellId === 'EXPLODE' && action.target?.id === id;
+      const eventExit = exitProvenance.get(id);
+      const creditedSource = isSacrifice || isExplodeSacrifice
+        ? null
+        : action
         ? id === action.actor.id
           ? isAttack ? action.target ?? null : null
           : action.target?.id === id
             ? action.actor
-            : damagingSpell
+            : isAttack && action.actor.entityKind === 'unit'
+              ? action.actor
+              : damagingSpell
               ? action.actor
               : null
-        : null;
+        : eventExit?.creditedSource ?? null;
+      const confirmedActionDeath = isSacrifice || isExplodeSacrifice ||
+        (isAttack && (id === action?.actor.id || id === action?.target?.id || action?.actor.entityKind === 'unit')) ||
+        (damagingSpell && !isExplodeSacrifice);
+      const confirmedDeath = confirmedActionDeath || confirmedDeathIds.has(id) || !!eventExit;
       exits.push({
         id,
         type: previous.type,
         faction: previous.faction,
-        turn: after.turn,
+        turn: ledgerTurn,
         phase,
-        cause: action?.spellId === 'BLOOD_RUSH' && action.target?.id === id
+        cause: isSacrifice || isExplodeSacrifice
           ? 'sacrifice'
-          : isAttack && (id === action.actor.id || id === action.target?.id)
+          : isAttack && (id === action?.actor.id || id === action?.target?.id)
             ? 'combat'
+            : isAttack && action?.actor.entityKind === 'unit'
+              ? 'combat'
             : damagingSpell
               ? 'spell'
-              : 'unknown',
-        exitKind: isSacrifice || isAttack || damagingSpell ? 'death' : 'unknown-exit',
-        creditedSource: creditedSource && action && (isAttack || damagingSpell)
-          ? { ...creditedSource }
-          : null,
+              : eventExit?.cause ?? (confirmedDeathIds.has(id) ? 'unknown' : 'unknown'),
+        exitKind: confirmedDeath ? 'death' : 'unknown-exit',
+        creditedSource: creditedSource ? { ...creditedSource } : null,
         actionId,
-        credited: !!creditedSource && !!action && (isAttack || damagingSpell),
+        credited: !!creditedSource,
       });
-      if (isAttack || damagingSpell) {
-        const damageSource = damagingSpell
-          ? action?.actor ?? null
-          : id === action?.actor.id
-            ? action?.target ?? null
-            : action?.target?.id === id
+      if (!isSacrifice && !isExplodeSacrifice && (isAttack || damagingSpell || damageProvenance.has(id))) {
+        const eventDamage = damageProvenance.get(id);
+        const damageSource = eventDamage
+          ? eventDamage.source
+          : damagingSpell
             ? action?.actor ?? null
-            : null;
+            : id === action?.actor.id
+              ? action?.target ?? null
+              : action?.target?.id === id || (isAttack && action?.actor.entityKind === 'unit')
+                ? action?.actor ?? null
+                : null;
         damage.push({
           actionId,
           source: damageSource ? { ...damageSource } : null,
           sourceUnknown: !damageSource,
           target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-          mechanism: action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : id === action?.target?.id ? 'direct' : 'unknown',
+          mechanism: eventDamage?.mechanism ?? (isSacrifice || isExplodeSacrifice
+            ? 'unknown'
+            : action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : id === action?.target?.id ? 'direct' : 'secondary'),
           hpLost: Math.max(0, previous.stats.currentHp),
-          shieldAbsorbed: Math.max(0, previous.arcaneShieldHp ?? 0),
+          shieldAbsorbed: null,
           actualHpDeltaKnown: true,
         });
       }
@@ -621,7 +739,7 @@ function recordCommittedGameplayLedger(
         type: previous.type,
         fromFaction: previous.faction,
         toFaction: current.faction,
-        turn: after.turn,
+        turn: ledgerTurn,
         phase,
         cause: action?.spellId === 'LAVA_MOLD' ? 'conversion' : action ? 'action' : 'unknown',
         actionId,
@@ -632,7 +750,7 @@ function recordCommittedGameplayLedger(
         id,
         type: previous.type,
         faction: previous.faction,
-        turn: after.turn,
+        turn: ledgerTurn,
         phase,
         cause: 'replacement',
         exitKind: 'replacement',
@@ -645,8 +763,8 @@ function recordCommittedGameplayLedger(
         id,
         type: current.type,
         faction: current.faction,
-        turn: after.turn,
-        firstObservedTurn: after.turn,
+        turn: ledgerTurn,
+        firstObservedTurn: ledgerTurn,
         spawnTurn: null,
         spawnTurnVerified: false,
         spawnBuildingId: null,
@@ -662,19 +780,23 @@ function recordCommittedGameplayLedger(
     if (hpLost > 0 || shieldAbsorbed > 0) {
       const isCounter = !action?.spellId && !!action?.target && id === action.actor.id;
       const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
-      const source = isCounter
-        ? action?.target ?? null
-        : isPrimaryTarget
-          ? action?.actor ?? null
-        : damagingSpell
-          ? action?.actor ?? null
-          : null;
+      const eventDamage = damageProvenance.get(id);
+      const source = eventDamage
+        ? eventDamage.source
+        : isCounter
+          ? action?.target ?? null
+          : isPrimaryTarget
+            ? action?.actor ?? null
+            : damagingSpell
+              ? action?.actor ?? null
+              : null;
       damage.push({
         actionId,
         source,
         sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-        mechanism: isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown',
+        mechanism: eventDamage?.mechanism ??
+          (isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown'),
         hpLost,
         shieldAbsorbed,
         actualHpDeltaKnown: true,
@@ -690,42 +812,55 @@ function recordCommittedGameplayLedger(
     if (!previous) continue;
     const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
     const isActionActor = action?.actor.entityKind === 'building' && action.actor.id === id;
-    if (!current) {
+    const wasNeutralized = !!current && previous.faction !== current.faction && current.hp >= previous.maxHp;
+    if (!current || wasNeutralized) {
       const source = isActionActor
         ? action?.target ?? null
         : isActionTarget
           ? action?.actor ?? null
-          : null;
+          : buildingDamageProvenance.get(id)?.source ?? null;
       buildingExits.push({
         id,
         type: previous.type,
         faction: previous.faction,
-        turn: after.turn,
+        turn: ledgerTurn,
         phase,
-        cause: isAttack && (isActionTarget || isActionActor) ? 'combat' : 'unknown',
-        exitKind: 'building-removal',
+        cause: wasNeutralized
+          ? 'neutralization'
+          : isAttack && (isActionTarget || isActionActor)
+            ? 'combat'
+            : buildingExitProvenance.get(id) ?? 'unknown',
+        exitKind: wasNeutralized ? 'neutralization' : 'building-removal',
         creditedSource: source ? { ...source } : null,
         actionId,
       });
     }
-    const wasNeutralized = !!current && previous.faction !== current.faction && current.hp >= previous.maxHp;
-    const hpLost = current && previous.maxHp === current.maxHp
-      ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
-      : isAttack && (isActionTarget || isActionActor)
+    const hpLost = !current
+      ? isAttack && (isActionTarget || isActionActor) || buildingDamageProvenance.has(id)
         ? Math.max(0, previous.hp)
-        : 0;
-    const finalizedBuildingLoss = wasNeutralized && (isActionTarget || isActionActor) && isAttack
+        : 0
+      : previous.maxHp === current.maxHp
+        ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
+        : isAttack && (isActionTarget || isActionActor)
+          ? Math.max(0, previous.hp)
+          : 0;
+    const finalizedBuildingLoss = wasNeutralized
       ? Math.max(0, previous.hp)
       : hpLost;
     if (finalizedBuildingLoss > 0) {
       const isCounter = isActionActor && !!action?.target;
-      const source = isCounter ? action?.target ?? null : action?.actor ?? null;
+      const eventDamage = buildingDamageProvenance.get(id);
+      const source = isCounter
+        ? action?.target ?? null
+        : isActionTarget || isActionActor
+          ? action?.actor ?? null
+          : eventDamage?.source ?? null;
       buildingDamage.push({
         actionId,
         source,
         sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'building' },
-        mechanism: isCounter ? 'counter' : 'direct',
+        mechanism: eventDamage?.mechanism ?? (isCounter ? 'counter' : 'direct'),
         hpLost: finalizedBuildingLoss,
       });
     }
@@ -745,7 +880,7 @@ function recordCommittedGameplayLedger(
 
   recordGameplayCommit({
     slotId: activeSaveId,
-    turn: after.turn,
+    turn: ledgerTurn,
     phase,
     kind: 'GAMEPLAY_LEDGER',
     payload: {
@@ -903,6 +1038,7 @@ function enqueueCommittedGameplayEvents(
       resolvedState,
       null,
       phase,
+      events,
     );
     ledgerCapturedResolutionStates.add(resolvedState);
   }

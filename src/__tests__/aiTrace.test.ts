@@ -428,7 +428,10 @@ describe('aiTrace recorder', () => {
       gameplay: {
         ledgerSummary: {
           perTurn: Array<Record<string, unknown>>;
-          legacyGameStats: { boundaryDelta: Record<string, number> | null };
+          legacyGameStats: {
+            boundaryDelta: Record<string, number> | null;
+            eventDeltas: Record<string, number> | null;
+          };
         };
       };
     };
@@ -438,6 +441,7 @@ describe('aiTrace recorder', () => {
       creditedPlayerKills: 1,
     });
     expect(exported.gameplay.ledgerSummary.legacyGameStats.boundaryDelta?.unitsKilled).toBe(1);
+    expect(exported.gameplay.ledgerSummary.legacyGameStats.eventDeltas?.unitsKilled).toBe(1);
   });
 
   it('records one successful spell cast with cost and excludes a failed cast', async () => {
@@ -517,6 +521,110 @@ describe('aiTrace recorder', () => {
     );
     expect(shieldHit).toMatchObject({ hpLost: 0, actualHpDeltaKnown: true });
     expect(shieldHit!.shieldAbsorbed).toBeGreaterThan(0);
+  });
+
+  it('records a neutralized watchtower as a distinct building exit', async () => {
+    const slotId = 'slot_watchtower_neutralized';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const watchtower = makeBuilding(BuildingType.WATCHTOWER, Faction.ENEMY, 4, 6, { hp: 1 });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({
+      units: [attacker],
+      buildings: [
+        watchtower,
+        makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+        makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+      ],
+      turn: 13,
+    }));
+
+    useGameStore.getState().attackBuilding(attacker.id, watchtower.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect((ledger.buildingExits as Record<string, unknown>[]).find((exit) => exit.id === watchtower.id))
+      .toMatchObject({ cause: 'neutralization', exitKind: 'neutralization' });
+  });
+
+  it('records an Explode sacrifice as an exit without fabricated damage', async () => {
+    const slotId = 'slot_explode_sacrifice';
+    const mage = makeUnit(UnitType.EMBER_CULTIST, Faction.PLAYER, 4, 7);
+    const sacrifice = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 6);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 6);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, sacrifice, enemy],
+        buildings: [
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+        turn: 11,
+      }),
+      unlockedSpells: ['EXPLODE'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'EXPLODE' },
+    });
+
+    useGameStore.getState().castSpell({ ...sacrifice.position });
+    expect(useGameStore.getState().units[sacrifice.id]).toBeUndefined();
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect((ledger.exits as Record<string, unknown>[]).find((exit) => exit.id === sacrifice.id))
+      .toMatchObject({ cause: 'sacrifice', exitKind: 'death', credited: false });
+    expect((ledger.damage as Record<string, unknown>[]).some((entry) =>
+      (entry.target as Record<string, unknown>).id === sacrifice.id,
+    )).toBe(false);
+  });
+
+  it('keeps enemy-phase damage and deaths on the turn where the enemy resolution began', async () => {
+    const slotId = 'slot_enemy_lifecycle';
+    const player = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 5, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.SPEARMAN], currentHp: 1 },
+    } as Partial<Unit>);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({
+      units: [player, enemy],
+      buildings: [
+        makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+        makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+      ],
+      turn: 12,
+    }));
+
+    useGameStore.getState().endPlayerTurn();
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER' && event.phase === 'ENEMY')).toBe(true);
+      return currentRun;
+    });
+    const enemyLedgerEvent = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER' && event.phase === 'ENEMY')!;
+    expect(enemyLedgerEvent.id).toContain(':12:');
+    expect((enemyLedgerEvent.payload.exits as Record<string, unknown>[]).find((exit) => exit.id === player.id))
+      .toMatchObject({ exitKind: 'death', cause: 'combat' });
+    expect((enemyLedgerEvent.payload.damage as Record<string, unknown>[]).some((entry) =>
+      (entry.target as Record<string, unknown>).id === player.id,
+    )).toBe(true);
   });
 
   it('pins ACTION_TABLE to the EnemyActionType order', () => {

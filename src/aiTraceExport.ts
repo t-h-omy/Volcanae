@@ -62,6 +62,7 @@ const ANALYSIS_GUIDE = [
   'Legacy damageDealt and damageReceived are written by combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Combat includes primary hits, counters, and unit/building attacks, while secondary splash or cleave damage and environmental damage are not uniformly added.',
   'Legacy damage counters use selected calculated hit amounts rather than a canonical HP ledger. CombatResult-based writes can include overkill and damage absorbed by shields, while other direct writes vary by path.',
   'Legacy stats checkpoints come from saved state boundaries; compare deltas only within an explicitly observed interval, never lifetime totals against partial telemetry',
+  'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
 
@@ -180,6 +181,7 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
   const exitsByVictim = new Map<string, Record<string, unknown>>();
   const buildingExits: Record<string, unknown>[] = [];
   const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  const legacyDeltasBySequence: Array<{ sequence: number; delta: Stats }> = [];
   const turnStats = (turn: number): TurnStats => {
     let value = perTurn.get(turn);
     if (!value) {
@@ -237,6 +239,17 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
       const legacyDelta = payload.legacyGameStatsDelta as Record<string, unknown> | undefined;
       addNumber(summary.legacyGameStatsDelta, legacyDelta);
       addNumber(legacyTotal, legacyDelta);
+      if (legacyDelta) {
+        legacyDeltasBySequence.push({
+          sequence: event.sequence,
+          delta: {
+            unitsKilled: typeof legacyDelta.unitsKilled === 'number' ? legacyDelta.unitsKilled : 0,
+            unitsLost: typeof legacyDelta.unitsLost === 'number' ? legacyDelta.unitsLost : 0,
+            damageDealt: typeof legacyDelta.damageDealt === 'number' ? legacyDelta.damageDealt : 0,
+            damageReceived: typeof legacyDelta.damageReceived === 'number' ? legacyDelta.damageReceived : 0,
+          },
+        });
+      }
 
       const damageEntries = [
         ...(Array.isArray(payload.damage) ? payload.damage : []),
@@ -377,10 +390,26 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
     .sort((left, right) =>
       left.lastCommittedEventSequence - right.lastCommittedEventSequence || left.turn - right.turn,
     );
-  const latestCheckpoint = boundaries[boundaries.length - 1] ?? null;
+  const savedCheckpoints = boundaries.filter((boundary) => boundary.snapshotRole === 'checkpoint');
+  const latestCheckpoint = savedCheckpoints[savedCheckpoints.length - 1] ?? null;
   const baseline = [...boundaries]
     .reverse()
-    .find((boundary) => boundary.snapshotRole === 'recording-baseline') ?? null;
+    .find((boundary) =>
+      boundary.snapshotRole === 'recording-baseline' &&
+      !!latestCheckpoint &&
+      boundary.lastCommittedEventSequence <= latestCheckpoint.lastCommittedEventSequence,
+    ) ?? null;
+  const intervalEventDelta: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  if (baseline && latestCheckpoint) {
+    for (const entry of legacyDeltasBySequence) {
+      if (
+        entry.sequence > baseline.lastCommittedEventSequence &&
+        entry.sequence <= latestCheckpoint.lastCommittedEventSequence
+      ) {
+        addNumber(intervalEventDelta, entry.delta);
+      }
+    }
+  }
   const intervalDelta = baseline && latestCheckpoint
     ? {
       unitsKilled: latestCheckpoint.gameStats!.unitsKilled - baseline.gameStats!.unitsKilled,
@@ -395,7 +424,8 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
     exitsByVictim: [...exitsByVictim.values()],
     buildingExits,
     legacyGameStats: {
-      eventDeltas: legacyTotal,
+      eventDeltas: baseline && latestCheckpoint ? intervalEventDelta : null,
+      allObservedEventDeltas: legacyTotal,
       recordingBaseline: baseline,
       latestCheckpoint,
       boundaryDelta: intervalDelta,
