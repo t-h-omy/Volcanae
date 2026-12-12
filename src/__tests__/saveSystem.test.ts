@@ -5,6 +5,8 @@ import { generateInitialGameState } from '../mapGenerator';
 import { clearStaleTileUnitRefs } from '../saveRepair';
 import {
   getNextDefaultSlotName,
+  getSlotCheckpoint,
+  exportSlot,
   importSlotFromFile,
   isSlotCompatible,
   loadSlot,
@@ -15,7 +17,7 @@ import {
 } from '../saveSystem';
 import { SAVE } from '../gameConfig';
 import { useLocaleStore } from '../i18n/localeStore';
-import { TileStatus, TileType, UnitTag, UnitType } from '../types';
+import { GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -110,6 +112,50 @@ describe('getNextDefaultSlotName', () => {
       const state = { ...generateInitialGameState(), turn: 24 };
       await saveSlotStrict({ id: 'current', name: 'Current', state });
       expect((await loadSlot('current'))?.turn).toBe(24);
+    });
+
+    it('exports checkpoint correlation and imports it as unverified', async () => {
+      const state = { ...generateInitialGameState(), turn: 34, phase: GamePhase.GAME_OVER, gameOverCause: 'ENEMY' as const };
+      await saveSlotStrict({ id: 'checkpoint-export', name: 'Checkpoint', state });
+      const checkpoint = await getSlotCheckpoint('checkpoint-export');
+      expect(checkpoint).toMatchObject({
+        turn: 34,
+        phase: 'GAME_OVER',
+        lastCommittedEventSequence: null,
+        terminalCause: 'ENEMY',
+        verified: false,
+      });
+
+      const exported = await exportSlot('checkpoint-export');
+      expect(exported).not.toBeNull();
+      const exportedJson = JSON.parse(await exported!.text()) as { checkpoint: typeof checkpoint };
+      expect(exportedJson.checkpoint?.checkpointId).toBe(checkpoint?.checkpointId);
+
+      const imported = await importSlotFromFile(
+        Object.assign(exported!, { name: 'checkpoint.json' }) as File,
+      );
+      expect(imported).not.toBeNull();
+      const importedCheckpoint = await getSlotCheckpoint(imported!.id);
+      expect(importedCheckpoint).toMatchObject({
+        turn: 34,
+        phase: 'GAME_OVER',
+        lastCommittedEventSequence: null,
+        terminalCause: 'ENEMY',
+        verified: false,
+      });
+      expect(importedCheckpoint?.checkpointId).not.toBe(checkpoint?.checkpointId);
+    });
+
+    it('keeps imported saves without correlation metadata unverified and uncorrelated', async () => {
+      const state = { ...generateInitialGameState(), turn: 8 };
+      const payload = new Blob([JSON.stringify({ version: SAVE_VERSION, name: 'Legacy', state })], {
+        type: 'application/json',
+      });
+      const imported = await importSlotFromFile(Object.assign(payload, { name: 'legacy.json' }) as File);
+
+      expect(imported).not.toBeNull();
+      expect(await loadSlot(imported!.id)).not.toBeNull();
+      expect(await getSlotCheckpoint(imported!.id)).toBeNull();
     });
 
     it('migrates skeleton and legacy tags from version 27 idempotently', () => {

@@ -1,0 +1,77 @@
+{
+  "artifact": "minimized export projection from aiTraceExport.test.ts",
+  "scenario": {
+    "turns": [1, 2],
+    "actions": ["paid recruitment", "attack and counter", "spell"],
+    "resourceCases": ["two crystal sources", "unit upkeep shortage", "spell cost"],
+    "lifecycleCases": ["combat death", "spell summon and exit", "lava loss", "conversion", "surviving terminal units"],
+    "checkpointCases": ["opening", "turn closing", "mid-turn save and reload", "terminal defeat"],
+    "capacityCase": "barracks destroyed before terminal snapshot"
+  },
+  "export": {
+    "gameplaySchemaVersion": 3,
+    "mode": "full",
+    "turns": [1, 2],
+    "terminalOutcome": "DEFEAT",
+    "sizeBytes": 87326,
+    "gameplayEventCount": 9,
+    "gameplayEventBytes": 4909,
+    "gameplaySegmentAndBoundaryBytes": 14256,
+    "averageEventBytes": 545.4444444444445,
+    "recordingRuntimeMeasuredByExport": false
+  },
+  "validation": {
+    "status": "matched",
+    "checkpointMatched": true,
+    "completeTurns": [1, 2],
+    "roster": {
+      "status": "matched",
+      "adjacentBoundaryComparisons": 4,
+      "discrepancies": 0,
+      "terminalUnitIds": ["player-recruit", "enemy-2"]
+    },
+    "lifecycleIdentity": {
+      "newFormatDeathCount": 3,
+      "unresolvedNewDeaths": 0
+    },
+    "actions": {
+      "attacks": 1,
+      "spells": 1,
+      "duplicateActionIds": 0,
+      "playbackEventsCounted": false
+    },
+    "damage": {
+      "actualHpLoss": 14,
+      "unknownHpLossRows": 0,
+      "boundaryHpChecks": [
+        { "unitId": "enemy-1", "openingHp": 8, "damageHpLost": 8, "exit": "combat death" },
+        { "unitId": "player-1", "openingHp": 20, "closingHp": 18, "damageHpLost": 2, "mechanism": "counter" },
+        { "unitId": "enemy-2", "openingHp": 20, "terminalHp": 16, "damageHpLost": 4, "mechanism": "spell" }
+      ]
+    },
+    "resources": {
+      "boundaryResourceChecks": 12,
+      "nonzeroResiduals": 0,
+      "commitDiscrepancies": 0,
+      "crystalSources": ["CRYSTAL_TOWER_KILL", "EMBER_DEMON_KILL"],
+      "upkeep": { "due": 5, "paid": 3, "unpaid": 2 }
+    },
+    "recruitment": {
+      "paidRecruitmentCount": 1,
+      "actualCost": { "iron": 2, "wood": 1, "crystals": 0 },
+      "legacyUnitsRecruitedDelta": 1,
+      "status": "matched",
+      "spellSummonsCountedAsPaidRecruitment": false
+    },
+    "historicalFixtures": {
+      "originalSchema1TraceTested": false,
+      "originalVersion29SaveTested": false,
+      "providedEvidenceCountsVerified": false,
+      "syntheticLegacyCasesCovered": [
+        "blank or unknown legacy identity remains unknown",
+        "absence without death is not inferred as death",
+        "AI registry absence is not treated as gameplay roster absence"
+      ]
+    }
+  }
+}

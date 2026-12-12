@@ -2,9 +2,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { buildTraceExport } from '../aiTraceExport';
-import { appendChunk } from '../aiTraceStore';
+import { appendChunk, recordGameplayCommit } from '../aiTraceStore';
+import { getTraceCheckpoint } from '../aiTraceStore';
+import { loadSlot, saveSlot } from '../saveSystem';
 import { ACTION_TABLE, AI_ROW_COLUMNS, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk } from '../aiTrace';
 import { AI_SCORING, AI_TRACE } from '../gameConfig';
+import type { GameState } from '../types';
+import { BuildingType, Faction, UnitType } from '../types';
+import { computeRecruitmentBoundarySnapshot } from '../resourceSystem';
+import integrationSample from './fixtures/aiTraceIntegration.sample.json';
 
 const FLAG_COLUMN_INDEX = AI_ROW_COLUMNS.length;
 const ACT = Object.fromEntries(ACTION_TABLE.map((name, index) => [name, index] as const));
@@ -273,6 +279,101 @@ describe('aiTrace export', () => {
     expect(json.unitDefs.map((entry) => entry.type).sort()).toEqual(['LAVA_ARCHER', 'LAVA_GRUNT']);
   });
 
+  it('folds a sparse legacy death row without erasing earlier unit identity', async () => {
+    const slotId = 'slot_legacy_sparse_death';
+    const openingChunk = buildChunks(slotId, [row({ 0: 1, 2: 42 })])[0];
+    await appendChunk(slotId, openingChunk);
+    const deathChunk = buildChunks(slotId, [row({ 0: 2, 2: 42 })])[0];
+    deathChunk.units = [[42, 'u42', '', 2, null, -1, -1, 2, 'KILLED', 0]];
+    deathChunk.rows = [];
+    deathChunk.summary = summaryForTurn(2);
+    await appendChunk(slotId, deathChunk);
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      units: { rows: unknown[][] };
+      unitRegistry: { columns: string[]; rows: unknown[][] };
+    };
+
+    expect(json.units.rows[0]).toEqual([42, 'u42', 'LAVA_ARCHER', 1, null, 0, 0, 2, 'KILLED', 1]);
+    expect(json.unitRegistry.rows[0][2]).toBe('LAVA_ARCHER');
+    expect(json.unitRegistry.rows[0][5]).toBeNull();
+  });
+
+  it('keeps unknown legacy identity fields unknown during export', async () => {
+    const slotId = 'slot_legacy_unknown';
+    const unknownChunk = buildChunks(slotId, [row({ 0: 5, 2: 55 })])[0];
+    unknownChunk.units = [[55, 'u55', '', 5, null, -1, -1, -1, '', 0]];
+    await appendChunk(slotId, unknownChunk);
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      units: { rows: unknown[][] };
+      unitRegistry: { rows: unknown[][] };
+    };
+
+    expect(json.units.rows[0]).toEqual([55, 'u55', '', 5, null, -1, -1, -1, '', 0]);
+    expect(json.unitRegistry.rows[0][2]).toBeNull();
+    expect(json.unitRegistry.rows[0][5]).toBeNull();
+    expect(json.unitRegistry.rows[0][8]).toBeNull();
+  });
+
+  it('exports gameplay payload in every mode, including runs with no AI rows', async () => {
+    const slotId = 'slot_gameplay_only_export';
+    await recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'TRANSITION',
+      kind: 'TERMINAL',
+      payload: { cause: 'ENEMY' },
+      commitId: 'terminal',
+      boundary: {
+        turn: 34,
+        phase: 'TRANSITION',
+        gamePhase: 'GAME_OVER',
+        stateToken: 'checkpoint-terminal',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: 'ENEMY',
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    for (const mode of ['full', 'noTerms', 'flaggedOnly'] as const) {
+      const result = await buildTraceExport(slotId, mode);
+      expect(result).not.toBeNull();
+      const json = JSON.parse(await result!.blob.text()) as {
+        rows: unknown[][];
+        gameplay: {
+          events: Array<{ phase: string; kind: string; payload: Record<string, unknown>; saveBoundaryStatus: string }>;
+          boundaries: Array<{
+            terminalCause: string | null;
+            recruitmentSnapshotStatus: string;
+            recruitmentSnapshot: unknown;
+          }>;
+        };
+        meta: { aiSummaryTurns: [number, number]; gameplayTurns: [number, number] };
+        validation: {
+          status: string;
+          coverage: { checkpointMatched: boolean; incompleteTurns: Array<{ turn: number }> };
+          resources: { reconciliation: Record<string, { balanceDiscrepancy: number | null }> };
+        };
+      };
+      expect(json.rows).toHaveLength(0);
+      expect(json.gameplay.events).toMatchObject([
+        { phase: 'TRANSITION', kind: 'TERMINAL', payload: { cause: 'ENEMY' }, saveBoundaryStatus: 'unverified' },
+      ]);
+      expect(json.gameplay.boundaries[0].terminalCause).toBe('ENEMY');
+      expect(json.gameplay.boundaries[0].recruitmentSnapshotStatus).toBe('unavailable');
+      expect(json.gameplay.boundaries[0].recruitmentSnapshot).toBeNull();
+      expect(json.meta.aiSummaryTurns).toEqual([-1, -1]);
+      expect(json.meta.gameplayTurns).toEqual([34, 34]);
+      expect(json.validation.status).toBe('partial-or-unavailable');
+      expect(json.validation.coverage.checkpointMatched).toBe(false);
+      expect(json.validation.coverage.incompleteTurns.map((entry) => entry.turn)).toEqual([34]);
+      expect(Object.values(json.validation.resources.reconciliation).every((entry) => entry.balanceDiscrepancy === null)).toBe(true);
+    }
+  });
+
   it('returns null for an empty trace', async () => {
     await expect(buildTraceExport('missing_slot', 'full')).resolves.toBeNull();
   });
@@ -283,5 +384,652 @@ describe('aiTrace export', () => {
       const json = await exportJson(`slot_modes_${mode}`, rows, mode);
       expect(json.rows.length).toBeGreaterThanOrEqual(mode === 'flaggedOnly' ? 1 : 2);
     }
+  });
+
+  it('exports paid recruitment separately while linking the existing resource transactions', async () => {
+    const slotId = 'slot_recruitment_export';
+    const acquisition = {
+      id: 'recruited-unit',
+      type: 'SPEARMAN',
+      faction: 'PLAYER',
+      acquisitionKind: 'PAID_RECRUITMENT',
+      turn: 1,
+      phase: 'PLAYER',
+      sourceBuilding: {
+        applicable: true,
+        known: true,
+        id: 'barracks',
+        type: 'BARRACKS',
+      },
+      actualCost: { iron: 2, wood: 3, crystals: 0 },
+      resourceTransactionIds: ['recruitment:iron', 'recruitment:wood'],
+    };
+    const transactions = [
+      {
+        id: 'recruitment:iron',
+        resource: 'IRON',
+        amount: -2,
+        source: 'RECRUITMENT',
+        phase: 'PLAYER',
+        actionId: 'recruitment-action',
+        entityId: 'barracks',
+        entityKind: 'building',
+      },
+      {
+        id: 'recruitment:wood',
+        resource: 'WOOD',
+        amount: -3,
+        source: 'RECRUITMENT',
+        phase: 'PLAYER',
+        actionId: 'recruitment-action',
+        entityId: 'barracks',
+        entityKind: 'building',
+      },
+    ];
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'GAMEPLAY_LEDGER',
+      payload: { acquisitions: [acquisition], resourceTransactions: transactions },
+      commitId: 'recruitment-commit',
+    });
+    const result = await buildTraceExport(slotId, 'full');
+    expect(result).not.toBeNull();
+    const json = JSON.parse(await result!.blob.text()) as {
+      gameplay: {
+        ledgerSummary: {
+          recruitmentLedger: {
+            paidRecruitments: Array<Record<string, unknown>>;
+            reconciliation: { status: string };
+          };
+          resourceLedger: { transactions: Array<Record<string, unknown>> };
+        };
+      };
+    };
+    const recruitmentLedger = json.gameplay.ledgerSummary.recruitmentLedger;
+    expect(recruitmentLedger.paidRecruitments).toHaveLength(1);
+    expect(recruitmentLedger.paidRecruitments[0]).toMatchObject({
+      id: acquisition.id,
+      acquisitionKind: 'PAID_RECRUITMENT',
+      actualCost: acquisition.actualCost,
+      resourceTransactionIds: acquisition.resourceTransactionIds,
+    });
+    expect(json.gameplay.ledgerSummary.resourceLedger.transactions).toHaveLength(2);
+    expect(recruitmentLedger.reconciliation.status).toBe('baseline-or-checkpoint-unavailable');
+  });
+
+  it('keeps every player building in gameplay boundaries and only AI-referenced buildings in its dictionary', async () => {
+    const slotId = 'slot_all_player_buildings';
+    const aiChunk = buildChunks(slotId, [row({ 0: 1, 1: 1, 2: 0, 12: 2, 13: 0 })])[0];
+    aiChunk.buildings = [[0, 'ai-targeted-player-building', 'WATCHTOWER']];
+    await appendChunk(slotId, aiChunk);
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      payload: { boundary: 'TURN_OPENING' },
+      commitId: 'all-building-boundary',
+      boundary: {
+        turn: 1,
+        phase: 'PLAYER',
+        gamePhase: 'PLAYER_TURN',
+        stateToken: 'all-building-boundary',
+        lastCommittedEventSequence: 0,
+        state: {
+          units: [],
+          buildings: [
+            { id: 'untouched-player-building', type: 'BARRACKS', faction: 'PLAYER' },
+            { id: 'ai-targeted-player-building', type: 'WATCHTOWER', faction: 'PLAYER' },
+          ],
+          recruitmentSnapshot: { snapshotStatus: 'observed' },
+        },
+        snapshotRole: 'phase-boundary',
+        checkpointKind: 'TURN_OPENING',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    const result = await buildTraceExport(slotId, 'full');
+    expect(result).not.toBeNull();
+    const json = JSON.parse(await result!.blob.text()) as {
+      buildings: { rows: unknown[][] };
+      gameplay: {
+        boundaries: Array<{
+          state: { buildings: Array<{ id: string }> };
+          recruitmentSnapshotStatus: string;
+        }>;
+      };
+    };
+
+    expect(json.gameplay.boundaries[0].state.buildings.map((building) => building.id)).toEqual([
+      'untouched-player-building',
+      'ai-targeted-player-building',
+    ]);
+    expect(json.gameplay.boundaries[0].recruitmentSnapshotStatus).toBe('observed');
+    expect(json.buildings.rows).toEqual([[0, 'ai-targeted-player-building', 'WATCHTOWER']]);
+  });
+
+  it('reports an observed discrepancy between paid recruitment events and the legacy stat delta', async () => {
+    const slotId = 'slot_recruitment_reconciliation';
+    const stats = {
+      unitsKilled: 0,
+      unitsLost: 0,
+      damageDealt: 0,
+      damageReceived: 0,
+      unitsRecruited: 5,
+    };
+    const baselineState = { gameStats: stats };
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'RECORDING_STATUS',
+      payload: { recordingBaseline: true },
+      commitId: 'recruitment-baseline',
+      boundary: {
+        turn: 1,
+        phase: 'PLAYER',
+        gamePhase: 'PLAYER_TURN',
+        stateToken: 'recruitment-baseline',
+        lastCommittedEventSequence: 0,
+        state: baselineState,
+        snapshotRole: 'recording-baseline',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'GAMEPLAY_LEDGER',
+      payload: {
+        acquisitions: [{
+          id: 'recruited-unit',
+          type: 'SPEARMAN',
+          faction: 'PLAYER',
+          acquisitionKind: 'PAID_RECRUITMENT',
+        }],
+      },
+      commitId: 'canonical-recruitment',
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'SAVE_BOUNDARY',
+      payload: { savedState: true },
+      commitId: 'recruitment-checkpoint',
+      boundary: {
+        turn: 1,
+        phase: 'PLAYER',
+        gamePhase: 'PLAYER_TURN',
+        stateToken: 'recruitment-checkpoint',
+        lastCommittedEventSequence: 0,
+        state: { gameStats: { ...stats }, resources: { iron: 0, wood: 0 }, arcaneCrystals: 0 },
+        snapshotRole: 'checkpoint',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    const checkpoint = await getTraceCheckpoint(slotId);
+    expect(checkpoint?.verified).toBe(true);
+    await saveSlot({
+      id: slotId,
+      name: slotId,
+      state: {
+        turn: 1,
+        phase: 'PLAYER_TURN',
+        difficulty: 'STANDARD',
+        gameStats: stats,
+        resources: { iron: 0, wood: 0 },
+        arcaneCrystals: 0,
+      } as unknown as GameState,
+      checkpoint,
+    });
+
+    const result = await buildTraceExport(slotId, 'full');
+    expect(result).not.toBeNull();
+    const json = JSON.parse(await result!.blob.text()) as {
+      gameplay: {
+        ledgerSummary: {
+          recruitmentLedger: {
+            reconciliation: {
+              status: string;
+              canonicalPaidRecruitmentCount: number | null;
+              legacyUnitsRecruitedDelta: number | null;
+              discrepancy: number | null;
+            };
+          };
+        };
+      };
+    };
+    expect(json.gameplay.ledgerSummary.recruitmentLedger.reconciliation).toMatchObject({
+      status: 'discrepancy',
+      canonicalPaidRecruitmentCount: 1,
+      legacyUnitsRecruitedDelta: 0,
+      discrepancy: 1,
+    });
+  });
+
+  it('exports a reconciled deterministic multi-turn gameplay fixture', async () => {
+      const slotId = 'slot_trace_integration_fixture';
+      const zeroStats = {
+        unitsKilled: 0,
+        unitsLost: 0,
+        damageDealt: 0,
+        damageReceived: 0,
+        unitsRecruited: 0,
+      };
+      const initialUnits = [
+        { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER', hp: 20 },
+        { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY', hp: 8 },
+        { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'ENEMY', hp: 20 },
+      ];
+      const recruitmentSnapshotFor = (
+        units: Array<Record<string, unknown>>,
+        buildings: Array<Record<string, unknown>>,
+      ) => computeRecruitmentBoundarySnapshot({
+        units: Object.fromEntries(units.map((unit) => [unit.id, {
+          ...unit,
+          type: unit.type as UnitType,
+          faction: unit.faction as Faction,
+          tags: [],
+          position: { x: 1, y: 1 },
+          level: 1,
+          recruitedOnTurn: 1,
+        }])),
+        buildings: Object.fromEntries(buildings.map((building) => [building.id, {
+          ...building,
+          type: building.type as BuildingType,
+          faction: building.faction as Faction,
+          position: { x: 1, y: 1 },
+          hp: 100,
+          maxHp: 100,
+          isDisabledForTurns: 0,
+          populationCount: building.type === 'FARM' ? 8 : 0,
+          strongholdNobles: 0,
+        }])),
+        specialists: {},
+        globalSpecialistStorage: [],
+      } as unknown as GameState);
+      const initialState = {
+        turn: 1,
+        phase: 'PLAYER_TURN',
+        grid: [],
+        units: {},
+        buildings: {},
+        gameStats: zeroStats,
+        resources: { iron: 20, wood: 20 },
+        arcaneCrystals: 0,
+      } as unknown as GameState;
+      await saveSlot({ id: slotId, name: 'Integration fixture', state: initialState });
+
+      const snapshot = (
+        stateToken: string,
+        turn: number,
+        gamePhase: string,
+        units: Array<Record<string, unknown>>,
+        buildings: Array<Record<string, unknown>>,
+        resources: { iron: number; wood: number },
+        arcaneCrystals: number,
+        gameStats: Record<string, number>,
+        checkpointKind: 'TURN_OPENING' | 'TURN_CLOSING' | 'SAVE' | 'TERMINAL',
+        isRecordingBaseline = false,
+      ) => ({
+        turn,
+        phase: gamePhase === 'GAME_OVER' ? 'TRANSITION' as const : 'PLAYER' as const,
+        gamePhase,
+        stateToken,
+        lastCommittedEventSequence: 0,
+        state: {
+          units,
+          buildings,
+          resources,
+          arcaneCrystals,
+          gameStats,
+          recruitmentSnapshot: recruitmentSnapshotFor(units, buildings),
+        },
+        snapshotRole: isRecordingBaseline
+          ? 'recording-baseline' as const
+          : checkpointKind === 'SAVE' || checkpointKind === 'TERMINAL'
+            ? 'checkpoint' as const
+            : 'phase-boundary' as const,
+        checkpointKind,
+        terminalCause: gamePhase === 'GAME_OVER' ? 'ENEMY' : null,
+        runCompleted: gamePhase === 'GAME_OVER',
+        runOutcome: gamePhase === 'GAME_OVER' ? 'DEFEAT' as const : null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      });
+      const write = async (args: {
+        turn: number;
+        phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
+        kind: string;
+        commitId: string;
+        payload?: Record<string, unknown>;
+        boundary?: ReturnType<typeof snapshot>;
+      }) => recordGameplayCommit({
+        slotId,
+        ...args,
+        payload: args.payload ?? {},
+        coverage: 'complete',
+        completePhases: ['PLAYER', 'ENEMY', 'TRANSITION'],
+      });
+      const initialBuildings = [
+        { id: 'barracks-1', type: 'BARRACKS', faction: 'PLAYER' },
+        { id: 'farm-1', type: 'FARM', faction: 'PLAYER' },
+        { id: 'crystal-tower-1', type: 'CRYSTAL_TOWER', faction: 'PLAYER' },
+        { id: 'crystal-chamber-1', type: 'CRYSTAL_CHAMBER', faction: 'PLAYER' },
+      ];
+      await write({
+        turn: 1,
+        phase: 'PLAYER',
+        kind: 'TURN_BOUNDARY',
+        commitId: 'fixture-turn-1-opening',
+        boundary: snapshot('fixture-turn-1-opening', 1, 'PLAYER_TURN', initialUnits, initialBuildings, { iron: 20, wood: 20 }, 0, zeroStats, 'TURN_OPENING', true),
+      });
+      await write({
+        turn: 1,
+        phase: 'PLAYER',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId: 'fixture-recruitment-and-crystal-income',
+        payload: {
+          acquisitions: [
+            {
+              id: 'player-recruit',
+              type: 'GUARD',
+              faction: 'PLAYER',
+              acquisitionKind: 'PAID_RECRUITMENT',
+              turn: 1,
+              phase: 'PLAYER',
+              sourceBuilding: { applicable: true, known: true, id: 'barracks-1', type: 'BARRACKS' },
+              actualCost: { iron: 2, wood: 1, crystals: 0 },
+              resourceTransactionIds: ['fixture-recruit-iron', 'fixture-recruit-wood'],
+            },
+          ],
+          resourceTransactions: [
+            { id: 'fixture-recruit-iron', resource: 'IRON', amount: -2, source: 'RECRUITMENT', entityId: 'barracks-1', entityKind: 'building' },
+            { id: 'fixture-recruit-wood', resource: 'WOOD', amount: -1, source: 'RECRUITMENT', entityId: 'barracks-1', entityKind: 'building' },
+            { id: 'fixture-crystal-source-a', resource: 'CRYSTALS', amount: 2, source: 'CRYSTAL_TOWER_KILL', entityId: 'crystal-tower-1', entityKind: 'building' },
+            { id: 'fixture-crystal-source-b', resource: 'CRYSTALS', amount: 3, source: 'EMBER_DEMON_KILL', entityId: 'ember-demon-1', entityKind: 'unit' },
+            { id: 'fixture-upkeep-shortage', resource: 'WOOD', amount: -3, source: 'UNIT_UPKEEP', entityId: 'player-1', entityKind: 'unit', upkeepDue: 5, upkeepPaid: 3, upkeepUnpaid: 2 },
+          ],
+          resourceStockDelta: { IRON: -2, WOOD: -4, CRYSTALS: 5 },
+        },
+      });
+      await write({
+        turn: 1,
+        phase: 'PLAYER',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId: 'fixture-attack-counter-and-summon-exit',
+        payload: {
+          action: { actionId: 'fixture-attack', actionKind: 'ATTACK_UNIT', playerInitiated: true, turn: 1, phase: 'PLAYER' },
+          damage: [
+            { source: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER' }, target: { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY' }, mechanism: 'direct', hpLost: 8, actualHpDeltaKnown: true },
+            { source: { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY' }, target: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER' }, mechanism: 'counter', hpLost: 2, actualHpDeltaKnown: true },
+          ],
+          acquisitions: [{ id: 'summon-1', type: 'EMBER_DEMON', faction: 'PLAYER', acquisitionKind: 'SPELL_SUMMON' }],
+          exits: [
+            {
+              id: 'enemy-1',
+              type: 'LAVA_GRUNT',
+              faction: 'ENEMY',
+              exitKind: 'death',
+              cause: 'combat',
+              credited: true,
+              creditedSource: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER', entityKind: 'unit' },
+            },
+            { id: 'summon-1', type: 'EMBER_DEMON', faction: 'PLAYER', exitKind: 'death', cause: 'life-bound', credited: false },
+          ],
+          resourceStockDelta: { IRON: 0, WOOD: 0, CRYSTALS: 0 },
+          legacyGameStatsDelta: { unitsKilled: 1, unitsLost: 0, damageDealt: 8, damageReceived: 2 },
+        },
+      });
+      const afterTurnOneUnits = [
+        { ...initialUnits[0], hp: 18 },
+        { id: 'player-recruit', type: 'GUARD', faction: 'PLAYER', hp: 30 },
+        initialUnits[2],
+      ];
+      const afterTurnOneStats = { unitsKilled: 1, unitsLost: 0, damageDealt: 8, damageReceived: 2, unitsRecruited: 1 };
+      await write({
+        turn: 1,
+        phase: 'TRANSITION',
+        kind: 'TURN_BOUNDARY',
+        commitId: 'fixture-turn-1-closing',
+        boundary: snapshot('fixture-turn-1-closing', 1, 'ENEMY_TURN', afterTurnOneUnits, initialBuildings, { iron: 18, wood: 16 }, 5, afterTurnOneStats, 'TURN_CLOSING'),
+      });
+      await write({
+        turn: 2,
+        phase: 'PLAYER',
+        kind: 'TURN_BOUNDARY',
+        commitId: 'fixture-turn-2-opening',
+        boundary: snapshot('fixture-turn-2-opening', 2, 'PLAYER_TURN', afterTurnOneUnits, initialBuildings, { iron: 18, wood: 16 }, 5, afterTurnOneStats, 'TURN_OPENING'),
+      });
+
+      const saveBoundary = snapshot('fixture-mid-turn-save', 2, 'PLAYER_TURN', afterTurnOneUnits, initialBuildings, { iron: 18, wood: 16 }, 5, afterTurnOneStats, 'SAVE');
+      await write({
+        turn: 2,
+        phase: 'TRANSITION',
+        kind: 'SAVE_BOUNDARY',
+        commitId: 'fixture-mid-turn-save',
+        boundary: saveBoundary,
+      });
+      const midTurnCheckpoint = await getTraceCheckpoint(slotId);
+      await saveSlot({
+        id: slotId,
+        name: 'Integration fixture',
+        state: {
+          ...initialState,
+          turn: 2,
+          gameStats: afterTurnOneStats,
+          resources: { iron: 18, wood: 16 },
+          arcaneCrystals: 5,
+        } as GameState,
+        checkpoint: midTurnCheckpoint ?? undefined,
+      });
+      expect(await loadSlot(slotId)).toMatchObject({ turn: 2, resources: { iron: 18, wood: 16 } });
+
+      await write({
+        turn: 2,
+        phase: 'PLAYER',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId: 'fixture-spell',
+        payload: {
+          action: { actionId: 'fixture-spell-action', actionKind: 'CAST_SPELL', spellId: 'CRYSTAL_LIGHTNING', playerInitiated: true, turn: 2, phase: 'PLAYER' },
+          damage: [{ source: { id: 'mage-1', type: 'CRYSTAL_MAGE', faction: 'PLAYER' }, target: { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'ENEMY' }, mechanism: 'spell', hpLost: 4, actualHpDeltaKnown: true }],
+          resourceTransactions: [{ id: 'fixture-spell-cost', resource: 'CRYSTALS', amount: -1, source: 'SPELL_CAST', entityId: 'mage-1', entityKind: 'unit' }],
+          resourceStockDelta: { IRON: 0, WOOD: 0, CRYSTALS: -1 },
+          legacyGameStatsDelta: { unitsKilled: 0, unitsLost: 0, damageDealt: 4, damageReceived: 0 },
+        },
+      });
+      await write({
+        turn: 2,
+        phase: 'ENEMY',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId: 'fixture-environmental-loss-and-faction-change',
+        payload: {
+          exits: [{ id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER', exitKind: 'death', cause: 'lava', credited: false }],
+          factionChanges: [{ id: 'enemy-2', type: 'LAVA_ARCHER', fromFaction: 'ENEMY', toFaction: 'PLAYER', acquisitionKind: 'CONVERSION' }],
+          resourceStockDelta: { IRON: 0, WOOD: 0, CRYSTALS: 0 },
+          legacyGameStatsDelta: { unitsKilled: 0, unitsLost: 1, damageDealt: 0, damageReceived: 0 },
+        },
+      });
+      const terminalUnits = [
+        { id: 'player-recruit', type: 'GUARD', faction: 'PLAYER', hp: 30 },
+        { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'PLAYER', hp: 16 },
+      ];
+      const terminalStats = { unitsKilled: 1, unitsLost: 1, damageDealt: 12, damageReceived: 2, unitsRecruited: 1 };
+      const terminalBuildings = initialBuildings.filter((building) => building.id !== 'barracks-1');
+      await write({
+        turn: 2,
+        phase: 'TRANSITION',
+        kind: 'TERMINAL',
+        commitId: 'fixture-terminal',
+        payload: { outcome: 'DEFEAT' },
+        boundary: snapshot('fixture-terminal', 2, 'GAME_OVER', terminalUnits, terminalBuildings, { iron: 18, wood: 16 }, 4, terminalStats, 'TERMINAL'),
+      });
+      const terminalCheckpoint = await getTraceCheckpoint(slotId);
+      await saveSlot({
+        id: slotId,
+        name: 'Integration fixture',
+        state: {
+          ...initialState,
+          turn: 2,
+          phase: 'GAME_OVER',
+          gameStats: terminalStats,
+          resources: { iron: 18, wood: 16 },
+          arcaneCrystals: 4,
+        } as GameState,
+        checkpoint: terminalCheckpoint ?? undefined,
+      });
+
+      const result = await buildTraceExport(slotId, 'full');
+      expect(result).not.toBeNull();
+      const exported = JSON.parse(await result!.blob.text()) as {
+        meta: {
+          gameplayTurns: number[];
+          mode: string;
+          checkpoint: { runOutcome: string | null };
+          gameplayEventCount: number;
+        };
+        gameplay: {
+          events: Array<{ kind: string }>;
+          ledgerSummary: {
+            recruitmentLedger: { paidRecruitments: Array<Record<string, unknown>> };
+            resourceLedger: { transactions: Array<Record<string, unknown>> };
+          };
+          boundaries: Array<{
+            checkpointKind: string;
+            state: {
+              buildings: Array<{ id: string }>;
+              units: Array<{ id: string; type: string; faction: string }>;
+              recruitmentSnapshot?: unknown;
+            };
+          }>;
+        };
+        validation: {
+          status: string;
+          coverage: { checkpointMatched: boolean; terminalTurn: number | null; rewinds: unknown[] };
+          roster: { status: string; terminalRosterCount: number | null; comparisons: Array<{ status: string }> };
+          lifecycleIdentity: { unresolvedNewDeaths: unknown[] };
+          actions: { committedAttackCount: number; committedSpellCount: number; duplicateActionIds: string[] };
+          damage: { actualHpLoss: number; unknownHpLossRows: number };
+          deaths: { classifiedDeathCount: number; exitsByCause: Record<string, number> };
+          resources: {
+            boundaryResiduals: Array<{ status: string }>;
+            commitDiscrepancies: unknown[];
+            independentlyVerifiableUpkeepTransactions: Array<Record<string, unknown>>;
+          };
+          recruitment: {
+            paidRecruitmentCount: number;
+            actualCostTotal: { iron: number; wood: number; crystals: number };
+            acquisitionCountsByKind: Record<string, number>;
+            legacyStatReconciliation: {
+              status: string;
+              canonicalPaidRecruitmentCount: number | null;
+              legacyUnitsRecruitedDelta: number | null;
+            };
+          };
+          legacyCounters: {
+            gameStatsEventAndBoundaryDeltas: {
+              eventDeltas: Record<string, number> | null;
+              boundaryDelta: Record<string, number> | null;
+            };
+          };
+          exportSizeBytes: number;
+          recordingStorage: {
+            gameplayEventCount: number;
+            gameplayEventBytes: number;
+            gameplaySegmentAndBoundaryBytes: number;
+            averageEventBytes: number | null;
+            runtimeOverheadMeasured: boolean;
+          };
+        };
+      };
+      expect(exported.validation.coverage).toMatchObject({ checkpointMatched: true, terminalTurn: 2, rewinds: [] });
+      expect(exported.validation.roster).toMatchObject({ status: 'matched', terminalRosterCount: 2 });
+      expect(exported.validation.roster.comparisons.every((comparison) => comparison.status === 'matched')).toBe(true);
+      expect(exported.validation.lifecycleIdentity.unresolvedNewDeaths).toEqual([]);
+      expect(exported.validation.actions).toMatchObject({ committedAttackCount: 1, committedSpellCount: 1, duplicateActionIds: [] });
+      expect(exported.validation.damage).toMatchObject({ actualHpLoss: 14, unknownHpLossRows: 0 });
+      expect(exported.validation.deaths).toMatchObject({
+        classifiedDeathCount: 3,
+        exitsByCause: { combat: 1, 'life-bound': 1, lava: 1 },
+      });
+      expect(exported.validation.resources.boundaryResiduals.every((residual) => residual.status === 'balanced')).toBe(true);
+      expect(exported.validation.resources.commitDiscrepancies).toEqual([]);
+      expect(exported.validation.resources.independentlyVerifiableUpkeepTransactions).toContainEqual(
+        expect.objectContaining({ source: 'UNIT_UPKEEP', amount: -3, upkeepDue: 5, upkeepPaid: 3, upkeepUnpaid: 2 }),
+      );
+      expect(exported.validation.recruitment).toMatchObject({
+        paidRecruitmentCount: 1,
+        actualCostTotal: { iron: 2, wood: 1, crystals: 0 },
+        acquisitionCountsByKind: { PAID_RECRUITMENT: 1, SPELL_SUMMON: 1 },
+        legacyStatReconciliation: {
+          status: 'matched',
+          canonicalPaidRecruitmentCount: 1,
+          legacyUnitsRecruitedDelta: 1,
+        },
+      });
+      expect(exported.validation.legacyCounters.gameStatsEventAndBoundaryDeltas).toMatchObject({
+        eventDeltas: { unitsKilled: 1, unitsLost: 1, damageDealt: 12, damageReceived: 2 },
+        boundaryDelta: { unitsKilled: 1, unitsLost: 1, damageDealt: 12, damageReceived: 2 },
+      });
+      expect(exported.gameplay.ledgerSummary.recruitmentLedger.paidRecruitments).toHaveLength(1);
+      expect(exported.gameplay.ledgerSummary.resourceLedger.transactions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ source: 'CRYSTAL_TOWER_KILL', amount: 2 }),
+        expect.objectContaining({ source: 'EMBER_DEMON_KILL', amount: 3 }),
+      ]));
+      expect(exported.gameplay.events.filter((event) => event.kind === 'GAMEPLAY_LEDGER')).toHaveLength(4);
+      expect(exported.gameplay.boundaries.find((boundary) => boundary.checkpointKind === 'TERMINAL')?.state.buildings)
+        .not.toContainEqual(expect.objectContaining({ id: 'barracks-1' }));
+      expect(exported.gameplay.boundaries.find((boundary) => boundary.checkpointKind === 'TERMINAL')?.state.units)
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: 'player-recruit', type: 'GUARD', faction: 'PLAYER' }),
+          expect.objectContaining({ id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'PLAYER' }),
+        ]));
+      expect(exported.gameplay.boundaries.find((boundary) => boundary.checkpointKind === 'TERMINAL')?.state.recruitmentSnapshot)
+        .toEqual(recruitmentSnapshotFor(terminalUnits, terminalBuildings));
+      expect(exported.validation.exportSizeBytes).toBeGreaterThan(0);
+      const serializedExport = await result!.blob.text();
+      expect(new TextEncoder().encode(serializedExport).byteLength).toBe(exported.validation.exportSizeBytes);
+      expect({
+        gameplaySchemaVersion: 3,
+        mode: exported.meta.mode,
+        turns: exported.meta.gameplayTurns,
+        terminalOutcome: exported.meta.checkpoint.runOutcome,
+        sizeBytes: exported.validation.exportSizeBytes,
+        gameplayEventCount: exported.meta.gameplayEventCount,
+        gameplayEventBytes: exported.validation.recordingStorage.gameplayEventBytes,
+        gameplaySegmentAndBoundaryBytes: exported.validation.recordingStorage.gameplaySegmentAndBoundaryBytes,
+        averageEventBytes: exported.validation.recordingStorage.averageEventBytes,
+        recordingRuntimeMeasuredByExport: exported.validation.recordingStorage.runtimeOverheadMeasured,
+      }).toEqual(integrationSample.export);
+      expect(integrationSample.validation.historicalFixtures).toMatchObject({
+        originalSchema1TraceTested: false,
+        originalVersion29SaveTested: false,
+        providedEvidenceCountsVerified: false,
+      });
+      const alternateExports = await Promise.all(
+        (['noTerms', 'flaggedOnly'] as const).map((mode) => buildTraceExport(slotId, mode)),
+      );
+      const alternateJson = await Promise.all(alternateExports.map(async (alternate) =>
+        JSON.parse(await alternate!.blob.text()) as {
+          gameplay: { events: unknown[] };
+          validation: { actions: unknown; partialExport: { aiRowsFiltered: boolean; gameplayLedgerRetained: boolean } };
+        },
+      ));
+      expect(alternateJson.map((entry) => entry.gameplay.events)).toEqual([exported.gameplay.events, exported.gameplay.events]);
+      expect(alternateJson.map((entry) => entry.validation.actions)).toEqual([exported.validation.actions, exported.validation.actions]);
+      expect(alternateJson.map((entry) => entry.validation.partialExport)).toEqual([
+        { mode: 'noTerms', aiRowsFiltered: false, gameplayLedgerRetained: true },
+        { mode: 'flaggedOnly', aiRowsFiltered: true, gameplayLedgerRetained: true },
+      ]);
   });
 });

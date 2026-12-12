@@ -16,6 +16,7 @@ import type { Draft } from 'immer';
 import { Faction, BuildingType, UnitTag, UnitType, SpellId } from './types';
 import { ABILITIES, MAP, SPECIALIST_DEFINITIONS, UNIT_DEFINITIONS } from './gameConfig';
 import { applyTagStatEffects, getGrantedTags, revokeTagStatEffects } from './techSystem';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 // ============================================================================
 // INITIAL SPECIALISTS
@@ -360,7 +361,10 @@ export function revokeEffectsForSpecialist(
  *
  * @param state - Immer draft of the game state (will be mutated)
  */
-export function deductSpecialistUpkeep(state: Draft<GameState>): void {
+export function deductSpecialistUpkeep(
+  state: Draft<GameState>,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+): void {
   for (const specId of state.globalSpecialistStorage) {
     const spec = state.specialists[specId];
     if (!spec) continue;
@@ -382,6 +386,26 @@ export function deductSpecialistUpkeep(state: Draft<GameState>): void {
       // Cannot afford — mark dormant but do not push resources negative
       spec.dormant = true;
     }
+    if (iron > 0) resourceTransactions?.push({
+      resource: 'IRON',
+      amount: canPay ? -iron : 0,
+      source: 'SPECIALIST_UPKEEP',
+      entityId: specId,
+      entityKind: 'specialist',
+      upkeepDue: iron,
+      upkeepPaid: canPay ? iron : 0,
+      upkeepUnpaid: canPay ? 0 : iron,
+    });
+    if (wood > 0) resourceTransactions?.push({
+      resource: 'WOOD',
+      amount: canPay ? -wood : 0,
+      source: 'SPECIALIST_UPKEEP',
+      entityId: specId,
+      entityKind: 'specialist',
+      upkeepDue: wood,
+      upkeepPaid: canPay ? wood : 0,
+      upkeepUnpaid: canPay ? 0 : wood,
+    });
   }
 }
 

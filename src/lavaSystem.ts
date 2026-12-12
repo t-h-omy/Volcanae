@@ -186,7 +186,7 @@ export function advanceLava(state: Draft<GameState>, outEvents?: GameEvent[], sk
       if (building) {
         // Grant tech pick when player building is consumed by lava
         if (building.faction === Faction.PLAYER) {
-          grantArcaneCrystals(state, TECH.CRYSTALS_ON_LAVA_CONSUMPTION);
+          grantArcaneCrystals(state, TECH.CRYSTALS_ON_LAVA_CONSUMPTION, 'LAVA_CONSUMPTION', undefined, building.id);
           state.gameStats.buildingsDestroyedByLava += 1;
         }
 

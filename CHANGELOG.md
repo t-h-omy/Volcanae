@@ -1,5 +1,13 @@
 # Changelog
 
+### v0.137.4 - Trace integration validation
+
+Gameplay trace exports now include machine-readable validation for coverage, roster conservation, resource balances, actions, damage, deaths and recruitment. Rewinds are retained in run metadata.
+
+### v0.137.3 - Recruitment and capacity snapshots
+
+Gameplay traces now record successful paid recruitment with actual costs and source buildings, and capture aligned roster, population, and recruitment-capacity snapshots at turn boundaries.
+
 ### v0.137.2 - Building defense against Puncture
 
 Puncture no longer bypasses the base defense of combat buildings, restoring their normal damage reduction and retaliation.

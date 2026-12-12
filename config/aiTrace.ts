@@ -4,6 +4,8 @@
 export const AI_TRACE = {
   /** Hard cap on recorded decision rows per run. Recording stops when reached. */
   MAX_ROWS: 15000,
+  /** Cap on persisted detailed gameplay events per run. Boundaries remain recorded. */
+  MAX_GAMEPLAY_EVENT_BYTES: 8 * 1024 * 1024,
   /** Score gap below which the top two candidates count as a near tie. */
   CLOSE_CALL_DELTA: 3,
   /** Consecutive turns without position change before STUCK is derived at export. */
@@ -19,5 +21,5 @@ export const AI_TRACE = {
   /** Sealed runs kept in IndexedDB. The oldest is pruned when a new run is sealed. */
   MAX_ARCHIVED_RUNS: 5,
   /** Schema version of the trace format, bumped when columns change. */
-  SCHEMA_VERSION: 1,
+  SCHEMA_VERSION: 2,
 } as const;

@@ -65,7 +65,10 @@ export function finishQueueResolution(
   caveRewards: readonly CaveRewardRecord[],
 ): void {
   if (resolvedState) {
-    useGameStore.getState().setGameState(resolvedState, { deferAutosave: true });
+    useGameStore.getState().setGameState(resolvedState, {
+      deferAutosave: true,
+      gameplayAlreadyRecorded: true,
+    });
   }
   // Finalize any pending Brandmark transforms (deferred demon spawn + unit removal).
   // Idempotent: no-ops on empty queue. Must run after setGameState so the

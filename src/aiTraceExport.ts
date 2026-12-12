@@ -1,7 +1,7 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
-import { getSlotMeta } from './saveSystem';
-import { readRun } from './aiTraceStore';
-import { ACTION_TABLE, AI_ROW_COLUMNS, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiUnitRow } from './aiTrace';
+import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
+import { getTraceStatus, readRun } from './aiTraceStore';
+import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, RESOURCE_LEDGER_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceMeta, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
 
 export type TraceExportMode = 'full' | 'noTerms' | 'flaggedOnly';
@@ -44,6 +44,76 @@ const ANALYSIS_GUIDE = [
   'rows = pd.DataFrame(d["rows"], columns=d["columns"])',
   'turns = pd.DataFrame(d["summaries"]["rows"], columns=d["summaries"]["columns"])',
   'units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"])',
+  'registry = pd.DataFrame(d["unitRegistry"]["rows"], columns=d["unitRegistry"]["columns"])',
+  'gameplay = d["gameplay"]',
+  'gameplay schema version is independent of the legacy AI trace schema version',
+  'gameplay events use runId:turn:sequence IDs, monotonic by commit order, with stable commit IDs for idempotent writes',
+  'PLAYER records committed player-phase changes, ENEMY records committed enemy resolution, and TRANSITION records phase boundaries and run transitions',
+  'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
+  'save checkpoints bind runId, turn, game phase, last committed event sequence, turn completion, run completion and outcome, and pending transition',
+  'only the boundary matching the verified save checkpoint ID is used for legacy interval comparisons; phase boundaries are not saved checkpoints',
+  'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
+  'complete means the phase ended with continuous recording and all committed changes were observed, partial means only some commits or a boundary were observed, unavailable means storage prevented observation',
+  'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
+  'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
+  'GAMEPLAY_LEDGER events are derived once from committed Zustand state, not AI decision rows or animation playback',
+  'resourceLedger is independent of AI decision rows and reports signed committed transactions, source and phase aggregates, and stock reconciliation',
+  'resourceLedger.schemaVersion identifies the optional resource-ledger schema independently of the gameplay and legacy AI schemas',
+  'resource transaction amounts are actual mutations, not income projections; upkeep due, paid, and unpaid are separate and clamped/all-or-nothing rules are preserved',
+  'resource opening and closing stocks come from observed recording-baseline and verified save-checkpoint boundaries; missing baseline or checkpoint means balance cannot be verified',
+  'resourceBalanceDiscrepancy is opening stock plus observed signed transactions minus closing stock. A nonzero value is reported and never repaired with a synthetic balancing transaction',
+  'UNCLASSIFIED_SOURCE and UNCLASSIFIED_SINK identify mutations whose precise source or sink was not available at the commit boundary',
+  'Resource source labels include BASE_PRODUCTION, KILN_BONUS, TECH_PRODUCTION, FLAT_INCOME, BUILDING_UPKEEP, UNIT_UPKEEP, SPECIALIST_UPKEEP, RECRUITMENT, CONSTRUCTION, TECH, SPELL_CAST, MARKET, MARKET_SPECIALIST, MARKET_RESTOCK, RESONANCE, ECHO_WARDEN, GRAVE_HARVEST, CRYSTAL_TOWER_KILL, EMBER_DEMON_KILL, STRONGHOLD_CAPTURE, LAVA_CONSUMPTION, CAVE_SPECIALIST_ROBBERY, GARGOYLE_RAISE, and DEBUG',
+  'Market offer exchanges are represented by separate give and gain transactions, including when both legs use the same currency',
+  'Upkeep due, actually paid, and unpaid are reported by currency. Building and unit upkeep are clamped to available stock. Specialist upkeep is paid all-or-nothing',
+  'Probabilistic production records only a realized grant. Failed rolls are not replayed for telemetry and zero-income turns are marked separately',
+  'Transactions observed at a store commit can have unknown source attribution. Their stock delta is explicit and any source gap is retained in commitDiscrepancies',
+  'The canonical ledger reports clamped HP lost separately from Arcane Shield absorption, and leaves source or cause unknown when the commit does not establish provenance',
+  'Player attack and spell counts include only successful committed store actions; zero-damage attacks are still actions',
+  'Per-turn player damage includes phase breakdowns, and unit/building/unknown sources remain distinct',
+  'Legacy unitsKilled and unitsLost are written by combatSystem.ts, movementSystem.ts, graveZoneSystem.ts, infestedSystem.ts, spellSystem.ts, enemySystem.ts, tileStatusSystem.ts, corruptedQorkSystem.ts, buildingRemoval.ts, tunnelSystem.ts, lavaSystem.ts, and gameStore.ts. They use path-specific faction credit, include some combat and environmental removals, and do not cover every exit or consistently classify conversions and replacements.',
+  'Legacy damageDealt and damageReceived are written by combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Combat includes primary hits, counters, and unit/building attacks, while secondary splash or cleave damage and environmental damage are not uniformly added.',
+  'Legacy damage counters use selected calculated hit amounts rather than a canonical HP ledger. CombatResult-based writes can include overkill and damage absorbed by shields, while other direct writes vary by path.',
+  'Legacy stats checkpoints come from saved state boundaries; compare deltas only within an explicitly observed interval, never lifetime totals against partial telemetry',
+  'gameStats.unitsRecruited has one writer: resourceSystem.recruitUnit increments it after a successful player building recruit. Summons, starting roster, conversions, scripted grants, and replacements are not paid recruitment.',
+  'paidRecruitments are committed acquisition records created only when a player unit is actually inserted by recruitUnit; resourceTransactionIds reference the existing resourceLedger entries and costs are not added a second time.',
+  'Other acquisitionKind values separate spell summons, specialist summons, scripted grants, replacements, and other spawns. Faction changes such as conversions are reported separately. Units already present at the recording baseline appear in its roster snapshot without an invented creation event.',
+  'Recruitment reconciliation compares canonical paidRecruitments with the unitsRecruited boundary delta only for the verified recording-baseline-to-checkpoint interval. Any discrepancy remains explicit.',
+  'Boundary recruitmentSnapshot is captured from the same state as the roster and includes full faction/type composition, helper-derived population usage/capacity, current recruitment building identities, and shared/per-instance cap data. Null means unavailable, not zero.',
+  'Boundary recruitment building capacity groups report shared limits once per type; CRYSTAL_CAVE per-instance usage is separately identified. Unbounded limits serialize as null with unbounded=true.',
+  'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
+  'validation.status describes validation coverage and hard reconciliation failures. Per-check status distinguishes unavailable evidence from a confirmed discrepancy.',
+  'validation.roster compares unit IDs, type, and faction across adjacent complete boundary snapshots. Acquisitions, exits, replacements, and faction changes are matched independently of death counters.',
+  'validation.roster.terminalRoster is the authoritative roster snapshot at game over when one exists. activeRosterIdentityGaps lists malformed or unresolved active snapshot entries.',
+  'validation.lifecycleIdentity checks only new gameplay schema exits. Historical AI unit rows may have blank type or unknown faction and remain unknown rather than being repaired from assumptions.',
+  'validation.actions counts committed GAMEPLAY_LEDGER actions by actionKind. Attack and spell counts do not include AI decision candidates or playback events.',
+  'validation.damage counts hpLost only when actualHpDeltaKnown is true. Null damage is not zero. Gross hit loss is not compared with net boundary HP when healing or max-HP changes may intervene.',
+  'validation.resources reports signed committed transactions, observed stock residuals, and transaction-to-stock-delta discrepancies. It does not infer a missing transaction to force balance.',
+  'validation.recordingStorage reports serialized event and boundary bytes as a storage-overhead measure. Runtime CPU overhead is measured by the integration test and is not inferred by an export.',
+  'validation.partialExport identifies filtered AI rows by export mode. Gameplay ledgers and boundaries remain available in full, noTerms, and flaggedOnly modes.',
+  'validation.recruitment counts PAID_RECRUITMENT acquisitions only. Summons, conversions, scripted grants, replacements, and other spawns are separate categories.',
+  'validation.legacyCounters reports canonical event totals beside observed gameStats deltas. Semantic differences are reported, not required to equal AI summary kills or losses.',
+  'Example for new death identity: deaths = [x for e in d["gameplay"]["events"] if e["kind"] == "GAMEPLAY_LEDGER" for x in e["payload"].get("exits", []) if x.get("exitKind") == "death"]',
+  'deaths = pd.DataFrame(deaths)',
+  'deaths[["id", "type", "faction", "cause"]]',
+  'Example for historical blank-type death rows: units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"])',
+  'units = units[(units["deathTurn"] >= 0) & (units["type"] == "")]',
+  'Example for historical rows without recorded death: legacy_no_death_candidates = units[units["deathTurn"] < 0]',
+  'Old traces lack complete per-turn rosters, so these rows cannot prove absence or survival at a particular checkpoint.',
+  'Example for historical unregistered survivors: roster_ids = {u["id"] for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", [])}',
+  'registered_ids = set(registry["id"])',
+  'roster_ids - registered_ids reports missing AI observations only. It does not prove a gameplay roster defect.',
+  'Example for non-AI-visible units and buildings: player_units = [u for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", []) if u["faction"] == "PLAYER"]',
+  'player_buildings = [v for b in d["gameplay"]["boundaries"] for v in b["state"].get("buildings", []) if v["faction"] == "PLAYER"]',
+  'Example for absent phases and unknown checkpoint alignment: gaps = pd.DataFrame(d["gameplay"]["coverageIntervals"])',
+  'gaps = gaps[(gaps["player"] != "complete") | (gaps["enemy"] != "complete") | (gaps["transition"] != "complete")]',
+  'Example for the Campaign 83 sample boundary: summary_enemy_count = turns["eu"].iloc[-1]',
+  'saved_enemy_count = sum(u["faction"] == "ENEMY" for u in matching_boundary["state"]["units"])',
+  'A result of 32 versus 33 is a sampling-boundary discrepancy, not an automatic gameplay bug.',
+  'Example for all player buildings versus AI references: gameplay buildings come from boundary state, while d["buildings"]["rows"] contains only buildings referenced by AI decisions.',
+  'Known limitations: old schema-1 traces and version-29 saves do not contain historical per-turn gameplay events or trusted checkpoint IDs. Their exact checkpoint alignment is unknown and legacy stats are available only as saved cumulative values.',
+  'Known limitations: legacy AI rows are decision observations, not the full game roster. Missing AI observations do not imply unit death or absence, and legacy death counts are not a roster-conservation source.',
+  'Known limitations: the Campaign 83 last AI summary samples 32 enemy units while its save contains 33. Treat this as a sampling-boundary discrepancy unless independent gameplay evidence establishes a defect.',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
 
@@ -141,14 +211,935 @@ function computeActionStats(rows: readonly AiRow[]): ActionStatsRow[] {
   return stats.sort((a, b) => b[1] - a[1]);
 }
 
+function buildGameplayLedgerSummary(
+  segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
+  checkpoint: Awaited<ReturnType<typeof getSlotCheckpoint>>,
+) {
+  type Stats = { unitsKilled: number; unitsLost: number; damageDealt: number; damageReceived: number };
+  type TurnStats = {
+    turn: number;
+    playerInitiatedAttackCount: number;
+    playerSpellCastCount: number;
+    playerDamageDealt: number;
+    playerDamageReceived: number;
+    creditedPlayerKills: number;
+    uncreditedEnemyKills: number;
+    playerUnitLosses: number;
+    playerUnitExitsByPhase: Record<string, number>;
+    playerUnitLossesByPhase: Record<string, number>;
+    damageByPhase: Record<string, { playerDealt: number; playerReceived: number }>;
+    legacyGameStatsDelta: Stats;
+  };
+  const perTurn = new Map<number, TurnStats>();
+  const damageByActorAndVictim = new Map<string, Record<string, unknown>>();
+  const exitsByVictim = new Map<string, Record<string, unknown>>();
+  const buildingExits: Record<string, unknown>[] = [];
+  const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  const legacyDeltasBySequence: Array<{ sequence: number; delta: Stats }> = [];
+  const resourceTransactions: Array<Record<string, unknown> & { sequence: number; turn: number }> = [];
+  const paidRecruitments: Array<Record<string, unknown> & { sequence: number; turn: number; phase: string }> = [];
+  const resourceCommitDiscrepancies: Array<Record<string, unknown>> = [];
+  const resourceObservedTurns: Array<{ sequence: number; turn: number; phase: string }> = [];
+  const turnStats = (turn: number): TurnStats => {
+    let value = perTurn.get(turn);
+    if (!value) {
+      value = {
+        turn,
+        playerInitiatedAttackCount: 0,
+        playerSpellCastCount: 0,
+        playerDamageDealt: 0,
+        playerDamageReceived: 0,
+        creditedPlayerKills: 0,
+        uncreditedEnemyKills: 0,
+        playerUnitLosses: 0,
+        playerUnitExitsByPhase: {},
+        playerUnitLossesByPhase: {},
+        damageByPhase: {},
+        legacyGameStatsDelta: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 },
+      };
+      perTurn.set(turn, value);
+    }
+    return value;
+  };
+  const addNumber = (target: Stats, source: Record<string, unknown> | undefined): void => {
+    if (!source) return;
+    for (const key of Object.keys(target) as (keyof Stats)[]) {
+      if (typeof source[key] === 'number') target[key] += source[key] as number;
+    }
+  };
+  const groupedAdd = (
+    map: Map<string, Record<string, unknown>>,
+    keyParts: unknown[],
+    initial: Record<string, unknown>,
+    amount: number,
+  ): void => {
+    const key = JSON.stringify(keyParts);
+    const row = map.get(key) ?? initial;
+    row.hpLost = Number(row.hpLost ?? 0) + amount;
+    map.set(key, row);
+  };
+
+  for (const segment of segments) {
+    for (const event of segment.events) {
+      if (event.kind !== 'GAMEPLAY_LEDGER') continue;
+      const payload = event.payload;
+      const action = payload.action && typeof payload.action === 'object'
+        ? payload.action as Record<string, unknown>
+        : null;
+      const turn = typeof action?.turn === 'number' ? action.turn : segment.turn;
+      const summary = turnStats(turn);
+      if (action?.playerInitiated === true) {
+        const actionKind = String(action.actionKind ?? '');
+        if (actionKind.startsWith('ATTACK_')) summary.playerInitiatedAttackCount += 1;
+        if (actionKind === 'CAST_SPELL') summary.playerSpellCastCount += 1;
+      }
+
+      const legacyDelta = payload.legacyGameStatsDelta as Record<string, unknown> | undefined;
+      addNumber(summary.legacyGameStatsDelta, legacyDelta);
+      addNumber(legacyTotal, legacyDelta);
+      if (legacyDelta) {
+        legacyDeltasBySequence.push({
+          sequence: event.sequence,
+          delta: {
+            unitsKilled: typeof legacyDelta.unitsKilled === 'number' ? legacyDelta.unitsKilled : 0,
+            unitsLost: typeof legacyDelta.unitsLost === 'number' ? legacyDelta.unitsLost : 0,
+            damageDealt: typeof legacyDelta.damageDealt === 'number' ? legacyDelta.damageDealt : 0,
+            damageReceived: typeof legacyDelta.damageReceived === 'number' ? legacyDelta.damageReceived : 0,
+          },
+        });
+      }
+      if (Array.isArray(payload.resourceTransactions)) {
+        for (const transaction of payload.resourceTransactions as Record<string, unknown>[]) {
+          resourceTransactions.push({ ...transaction, sequence: event.sequence, turn: segment.turn });
+        }
+      }
+      if (Array.isArray(payload.acquisitions)) {
+        for (const acquisition of payload.acquisitions as Record<string, unknown>[]) {
+          if (acquisition.acquisitionKind !== 'PAID_RECRUITMENT') continue;
+          paidRecruitments.push({
+            ...acquisition,
+            sequence: event.sequence,
+            turn: typeof acquisition.turn === 'number' ? acquisition.turn : segment.turn,
+            phase: typeof acquisition.phase === 'string' ? acquisition.phase : event.phase,
+          });
+        }
+      }
+      const observedResourceDelta = payload.resourceStockDelta as Record<string, unknown> | undefined;
+      if (payload.resourceLedgerObserved === true) {
+        resourceObservedTurns.push({ sequence: event.sequence, turn: segment.turn, phase: event.phase });
+      }
+      if (observedResourceDelta) {
+        for (const resource of ['IRON', 'WOOD', 'CRYSTALS'] as const) {
+          const observed = observedResourceDelta[resource];
+          if (typeof observed !== 'number') continue;
+          const entries = Array.isArray(payload.resourceTransactions)
+            ? payload.resourceTransactions as Record<string, unknown>[]
+            : [];
+          const accounted = entries
+            .filter((entry) => entry.resource === resource)
+            .reduce((sum, entry) => sum + (typeof entry.amount === 'number' ? entry.amount : 0), 0);
+          if (accounted !== observed) {
+            resourceCommitDiscrepancies.push({
+              sequence: event.sequence,
+              turn: segment.turn,
+              phase: event.phase,
+              resource,
+              observedStockDelta: observed,
+              recordedTransactions: accounted,
+              discrepancy: accounted - observed,
+            });
+          }
+        }
+      }
+
+      const damageEntries = [
+        ...(Array.isArray(payload.damage) ? payload.damage : []),
+        ...(Array.isArray(payload.buildingDamage) ? payload.buildingDamage : []),
+      ] as Record<string, unknown>[];
+      for (const damage of damageEntries) {
+        const source = damage.source && typeof damage.source === 'object'
+          ? damage.source as Record<string, unknown>
+          : null;
+        const target = damage.target && typeof damage.target === 'object'
+          ? damage.target as Record<string, unknown>
+          : null;
+        const hpLost = typeof damage.hpLost === 'number' ? damage.hpLost : 0;
+        const phase = String(action?.phase ?? event.phase);
+        const phaseDamage = summary.damageByPhase[phase] ?? { playerDealt: 0, playerReceived: 0 };
+        const sourceFaction = source?.faction ?? null;
+        const targetFaction = target?.faction ?? null;
+        if (sourceFaction === 'PLAYER') {
+          summary.playerDamageDealt += hpLost;
+          phaseDamage.playerDealt += hpLost;
+        }
+        if (targetFaction === 'PLAYER') {
+          summary.playerDamageReceived += hpLost;
+          phaseDamage.playerReceived += hpLost;
+        }
+        summary.damageByPhase[phase] = phaseDamage;
+        groupedAdd(damageByActorAndVictim, [
+          turn,
+          phase,
+          source?.type ?? null,
+          source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          sourceFaction,
+          target?.type ?? null,
+          target?.entityKind ?? null,
+          targetFaction,
+          damage.mechanism ?? 'unknown',
+        ], {
+          turn,
+          phase,
+          actorType: source?.type ?? null,
+          actorKind: source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          actorFaction: sourceFaction,
+          victimType: target?.type ?? null,
+          victimKind: target?.entityKind ?? null,
+          victimFaction: targetFaction,
+          mechanism: damage.mechanism ?? 'unknown',
+          hpLost: 0,
+          hpLostKnown: true,
+          shieldAbsorbed: 0,
+          shieldAbsorbedKnown: true,
+        }, hpLost);
+        const damageKey = JSON.stringify([
+          turn,
+          phase,
+          source?.type ?? null,
+          source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          sourceFaction,
+          target?.type ?? null,
+          target?.entityKind ?? null,
+          targetFaction,
+          damage.mechanism ?? 'unknown',
+        ]);
+        const groupedDamage = damageByActorAndVictim.get(damageKey);
+        if (groupedDamage) {
+          if (typeof damage.hpLost !== 'number') groupedDamage.hpLostKnown = false;
+          if (typeof damage.shieldAbsorbed === 'number') {
+            groupedDamage.shieldAbsorbed = Number(groupedDamage.shieldAbsorbed ?? 0) + damage.shieldAbsorbed;
+          } else {
+            groupedDamage.shieldAbsorbedKnown = false;
+          }
+        }
+      }
+
+      const exits = Array.isArray(payload.exits) ? payload.exits as Record<string, unknown>[] : [];
+      for (const exit of exits) {
+        const faction = exit.faction ?? null;
+        const creditedSource = exit.creditedSource && typeof exit.creditedSource === 'object'
+          ? exit.creditedSource as Record<string, unknown>
+          : null;
+        const cause = String(exit.cause ?? 'unknown');
+        const exitKind = String(exit.exitKind ?? 'unknown-exit');
+        if (exitKind === 'death' && faction === 'ENEMY' && exit.credited === true && creditedSource?.faction === 'PLAYER') {
+          summary.creditedPlayerKills += 1;
+        } else if (exitKind === 'death' && faction === 'ENEMY' && exit.credited !== true) {
+          summary.uncreditedEnemyKills += 1;
+        }
+        if (faction === 'PLAYER' && exitKind === 'death') {
+          summary.playerUnitLosses += 1;
+          summary.playerUnitLossesByPhase[event.phase] =
+            (summary.playerUnitLossesByPhase[event.phase] ?? 0) + 1;
+        }
+        if (faction === 'PLAYER' && exitKind !== 'death') {
+          summary.playerUnitExitsByPhase[event.phase] = (summary.playerUnitExitsByPhase[event.phase] ?? 0) + 1;
+        }
+        const keyParts = [turn, event.phase, exit.type ?? null, faction, cause, exitKind, creditedSource?.type ?? null, creditedSource?.entityKind ?? null];
+        const initial = {
+          turn,
+          phase: event.phase,
+          victimType: exit.type ?? null,
+          victimFaction: faction,
+          cause,
+          exitKind,
+          creditedSourceType: creditedSource?.type ?? null,
+          creditedSourceKind: creditedSource?.entityKind ?? null,
+          credited: exit.credited === true,
+          count: 0,
+        };
+        const key = JSON.stringify(keyParts);
+        const row = exitsByVictim.get(key) ?? initial;
+        row.count = Number(row.count) + 1;
+        exitsByVictim.set(key, row);
+      }
+      if (Array.isArray(payload.buildingExits)) {
+        for (const exit of payload.buildingExits as Record<string, unknown>[]) {
+          const creditedSource = exit.creditedSource && typeof exit.creditedSource === 'object'
+            ? exit.creditedSource as Record<string, unknown>
+            : null;
+          buildingExits.push({
+            turn,
+            phase: event.phase,
+            buildingId: exit.id ?? null,
+            buildingType: exit.type ?? null,
+            faction: exit.faction ?? null,
+            cause: exit.cause ?? 'unknown',
+            creditedSourceType: creditedSource?.type ?? null,
+            creditedSourceKind: creditedSource?.entityKind ?? null,
+            creditedSourceUnknown: !creditedSource,
+          });
+        }
+      }
+    }
+  }
+
+  const boundaries = segments
+    .flatMap((segment) => segment.boundaries.map((boundary) => ({
+      turn: boundary.turn,
+      phase: boundary.phase,
+      stateToken: boundary.stateToken,
+      snapshotRole: boundary.snapshotRole ?? null,
+      checkpointKind: boundary.checkpointKind ?? null,
+      lastCommittedEventSequence: boundary.lastCommittedEventSequence,
+      gameStats: boundary.state.gameStats as Stats | undefined,
+      resources: boundary.state.resources as { iron?: number; wood?: number } | undefined,
+      crystals: typeof boundary.state.arcaneCrystals === 'number' ? boundary.state.arcaneCrystals : undefined,
+      recruitmentSnapshotStatus: boundary.state.recruitmentSnapshot
+        && typeof boundary.state.recruitmentSnapshot === 'object'
+        ? (boundary.state.recruitmentSnapshot as Record<string, unknown>).snapshotStatus ?? 'observed'
+        : 'unavailable',
+      recruitmentSnapshot: boundary.state.recruitmentSnapshot ?? null,
+    })))
+    .filter((boundary) => boundary.gameStats)
+    .sort((left, right) =>
+      left.lastCommittedEventSequence - right.lastCommittedEventSequence || left.turn - right.turn,
+    );
+  const latestCheckpoint = checkpoint?.verified
+    ? boundaries.find((boundary) => boundary.stateToken === checkpoint.checkpointId) ?? null
+    : null;
+  const resourceBaseline = [...boundaries]
+    .reverse()
+    .find((boundary) =>
+      boundary.snapshotRole === 'recording-baseline' &&
+      !!latestCheckpoint &&
+      boundary.lastCommittedEventSequence <= latestCheckpoint.lastCommittedEventSequence,
+    ) ?? null;
+  const baseline = [...boundaries]
+    .reverse()
+    .find((boundary) =>
+      boundary.snapshotRole === 'recording-baseline' &&
+      !!latestCheckpoint &&
+      boundary.lastCommittedEventSequence <= latestCheckpoint.lastCommittedEventSequence,
+    ) ?? null;
+  const intervalEventDelta: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  if (baseline && latestCheckpoint) {
+    for (const entry of legacyDeltasBySequence) {
+      if (
+        entry.sequence > baseline.lastCommittedEventSequence &&
+        entry.sequence <= latestCheckpoint.lastCommittedEventSequence
+      ) {
+        addNumber(intervalEventDelta, entry.delta);
+      }
+    }
+  }
+  const intervalDelta = baseline && latestCheckpoint
+    ? {
+      unitsKilled: latestCheckpoint.gameStats!.unitsKilled - baseline.gameStats!.unitsKilled,
+      unitsLost: latestCheckpoint.gameStats!.unitsLost - baseline.gameStats!.unitsLost,
+      damageDealt: latestCheckpoint.gameStats!.damageDealt - baseline.gameStats!.damageDealt,
+      damageReceived: latestCheckpoint.gameStats!.damageReceived - baseline.gameStats!.damageReceived,
+    }
+    : null;
+  const canonicalPaidRecruitmentEvents = baseline && latestCheckpoint
+    ? paidRecruitments.filter((entry) =>
+      entry.sequence > baseline.lastCommittedEventSequence &&
+      entry.sequence <= latestCheckpoint.lastCommittedEventSequence)
+    : null;
+  const legacyUnitsRecruitedDelta = baseline && latestCheckpoint
+    && typeof (baseline.gameStats as Record<string, unknown> | undefined)?.unitsRecruited === 'number'
+    && typeof (latestCheckpoint.gameStats as Record<string, unknown> | undefined)?.unitsRecruited === 'number'
+    ? (latestCheckpoint.gameStats as Record<string, number>).unitsRecruited
+      - (baseline.gameStats as Record<string, number>).unitsRecruited
+    : null;
+  const canonicalPaidRecruitmentCount = canonicalPaidRecruitmentEvents?.length ?? null;
+  const recruitmentCountDiscrepancy = canonicalPaidRecruitmentCount !== null && legacyUnitsRecruitedDelta !== null
+    ? canonicalPaidRecruitmentCount - legacyUnitsRecruitedDelta
+    : null;
+  const resourcesByTurn = new Map<string, Record<string, unknown>>();
+  for (const transaction of resourceTransactions) {
+    const key = JSON.stringify([
+      transaction.turn,
+      transaction.phase,
+      transaction.resource,
+      transaction.source,
+      transaction.entityId ?? null,
+      transaction.entityKind ?? null,
+    ]);
+    const row = resourcesByTurn.get(key) ?? {
+      turn: transaction.turn,
+      phase: transaction.phase,
+      resource: transaction.resource,
+      source: transaction.source,
+      entityId: transaction.entityId ?? null,
+      entityKind: transaction.entityKind ?? null,
+      amount: 0,
+      positiveIncome: 0,
+      negativeOutflow: 0,
+      upkeepDue: 0,
+      upkeepPaid: 0,
+      upkeepUnpaid: 0,
+    };
+    const amount = typeof transaction.amount === 'number' ? transaction.amount : 0;
+    row.amount = Number(row.amount) + amount;
+    if (amount > 0) row.positiveIncome = Number(row.positiveIncome) + amount;
+    if (amount < 0) row.negativeOutflow = Number(row.negativeOutflow) + Math.abs(amount);
+    for (const field of ['upkeepDue', 'upkeepPaid', 'upkeepUnpaid'] as const) {
+      if (typeof transaction[field] === 'number') row[field] = Number(row[field]) + transaction[field]!;
+    }
+    resourcesByTurn.set(key, row);
+  }
+  const resourceNames = ['IRON', 'WOOD', 'CRYSTALS'] as const;
+  const resourceBalance = Object.fromEntries(resourceNames.map((resource) => {
+    const stockAt = (boundary: typeof latestCheckpoint): number | null => {
+      if (!boundary) return null;
+      if (resource === 'CRYSTALS') return typeof boundary.crystals === 'number' ? boundary.crystals : null;
+      const value = boundary.resources?.[resource.toLowerCase() as 'iron' | 'wood'];
+      return typeof value === 'number' ? value : null;
+    };
+    const opening = stockAt(resourceBaseline);
+    const closing = stockAt(latestCheckpoint);
+    const signedTransactions = resourceTransactions
+      .filter((entry) =>
+        entry.resource === resource &&
+        !!resourceBaseline &&
+        !!latestCheckpoint &&
+        entry.sequence > resourceBaseline.lastCommittedEventSequence &&
+        entry.sequence <= latestCheckpoint.lastCommittedEventSequence,
+      )
+      .reduce((sum, entry) => sum + (typeof entry.amount === 'number' ? entry.amount : 0), 0);
+    return [resource, {
+      openingStock: opening,
+      signedTransactions,
+      closingStock: closing,
+      balanceDiscrepancy: opening !== null && closing !== null ? opening + signedTransactions - closing : null,
+      reconciliationStatus: opening !== null && closing !== null
+        ? opening + signedTransactions === closing ? 'balanced' : 'discrepancy'
+        : 'unavailable',
+    }];
+  }));
+  return {
+    perTurn: [...perTurn.values()].sort((a, b) => a.turn - b.turn),
+    damageByActorAndVictim: [...damageByActorAndVictim.values()],
+    exitsByVictim: [...exitsByVictim.values()],
+    buildingExits,
+    legacyGameStats: {
+      eventDeltas: baseline && latestCheckpoint ? intervalEventDelta : null,
+      allObservedEventDeltas: legacyTotal,
+      recordingBaseline: baseline,
+      latestCheckpoint,
+      boundaryDelta: intervalDelta,
+      comparisonStatus: baseline && latestCheckpoint ? 'observed-boundary-delta' : 'baseline-unavailable',
+    },
+    recruitmentLedger: {
+      paidRecruitments,
+      reconciliation: {
+        status: canonicalPaidRecruitmentCount === null || legacyUnitsRecruitedDelta === null
+          ? 'baseline-or-checkpoint-unavailable'
+          : recruitmentCountDiscrepancy === 0
+            ? 'matched'
+            : 'discrepancy',
+        canonicalPaidRecruitmentCount,
+        legacyUnitsRecruitedDelta,
+        discrepancy: recruitmentCountDiscrepancy,
+        recordingBaseline: baseline,
+        latestCheckpoint,
+        discrepancyPolicy: 'Discrepancies remain visible and are not corrected or inferred away.',
+      },
+    },
+    resourceLedger: {
+      schemaVersion: RESOURCE_LEDGER_SCHEMA_VERSION,
+      reconciliationCoverage: resourceBaseline && latestCheckpoint ? 'observed-boundary-interval' : 'baseline-or-checkpoint-unavailable',
+      recordingBaseline: resourceBaseline,
+      latestCheckpoint,
+      transactions: resourceTransactions,
+      observedTurns: resourceObservedTurns,
+      zeroIncomeTurns: resourceObservedTurns.filter((entry) =>
+        !resourceTransactions.some((transaction) =>
+          transaction.turn === entry.turn &&
+          typeof transaction.amount === 'number' &&
+          transaction.amount > 0,
+        ),
+      ),
+      coverage: 'turns listed in observedTurns have committed resource accounting; absent turns remain uncovered',
+      perTurnSourcePhase: [...resourcesByTurn.values()],
+      commitDiscrepancies: resourceCommitDiscrepancies,
+      reconciliation: resourceBalance,
+      discrepancyPolicy: 'Discrepancies remain visible; no balancing entries are synthesized.',
+    },
+  };
+}
+
+function buildGameplayValidation(
+  segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
+  coverageIntervals: Record<string, unknown>[],
+  ledgerSummary: ReturnType<typeof buildGameplayLedgerSummary>,
+  checkpoint: Awaited<ReturnType<typeof getSlotCheckpoint>>,
+  mode: TraceExportMode,
+  meta: AiTraceMeta,
+  unitRegistry: AiTraceUnitIdentity[],
+) {
+  const sequencedEvents = segments.flatMap((segment) => segment.events.map((event) => ({
+    ...event,
+    turn: segment.turn,
+    segmentSchemaVersion: segment.schemaVersion,
+    segmentCoverage: segment.coverage,
+  }))).sort((a, b) => a.sequence - b.sequence);
+  const ledgerEvents = sequencedEvents.filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+  const rowsFor = (field: string): Array<Record<string, unknown>> => ledgerEvents.flatMap((event) =>
+    Array.isArray(event.payload[field])
+      ? event.payload[field] as Array<Record<string, unknown>>
+      : [],
+  );
+  const exits = rowsFor('exits');
+  const deaths = exits.filter((exit) => exit.exitKind === 'death');
+  const acquisitions = rowsFor('acquisitions');
+  const paidRecruitments = acquisitions.filter((acquisition) => acquisition.acquisitionKind === 'PAID_RECRUITMENT');
+  const actionRows = ledgerEvents.flatMap((event) =>
+    event.payload.action && typeof event.payload.action === 'object'
+      ? [event.payload.action as Record<string, unknown>]
+      : [],
+  );
+  const actionsById = new Map<string, number>();
+  for (const action of actionRows) {
+    if (typeof action.actionId !== 'string') continue;
+    actionsById.set(action.actionId, (actionsById.get(action.actionId) ?? 0) + 1);
+  }
+  const damageRows = rowsFor('damage');
+  const knownDamageRows = damageRows.filter((damage) =>
+    damage.actualHpDeltaKnown === true && typeof damage.hpLost === 'number',
+  );
+  const unknownDamageRows = damageRows.filter((damage) =>
+    damage.actualHpDeltaKnown !== true || typeof damage.hpLost !== 'number',
+  );
+  const newFormatDeaths = ledgerEvents
+    .filter((event) => event.segmentSchemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION)
+    .flatMap((event) => Array.isArray(event.payload.exits)
+      ? event.payload.exits as Array<Record<string, unknown>>
+      : [])
+    .filter((exit) => exit.exitKind === 'death');
+  const unresolvedNewDeaths = newFormatDeaths.filter((exit) =>
+    typeof exit.type !== 'string' || exit.type.length === 0 ||
+    typeof exit.faction !== 'string' || exit.faction.length === 0,
+  );
+
+  const rosterBoundaries = segments.flatMap((segment) => segment.boundaries.map((boundary) => ({
+    ...boundary,
+    segmentCoverage: segment.coverage,
+    segmentSchemaVersion: segment.schemaVersion,
+    turn: boundary.turn,
+  })))
+    .filter((boundary) => Array.isArray(boundary.state.units))
+    .sort((a, b) =>
+      a.lastCommittedEventSequence - b.lastCommittedEventSequence || a.turn - b.turn,
+    );
+  const uniqueRosterBoundaries = rosterBoundaries.filter((boundary, index, all) =>
+    all.findIndex((entry) => entry.stateToken === boundary.stateToken) === index,
+  );
+  const rosterComparisons: Array<Record<string, unknown>> = [];
+  const activeRosterIdentityGaps = uniqueRosterBoundaries.flatMap((boundary) =>
+    (boundary.state.units as Array<Record<string, unknown>>).flatMap((unit, index) =>
+      typeof unit.id !== 'string' || typeof unit.type !== 'string' || typeof unit.faction !== 'string'
+        ? [{
+          turn: boundary.turn,
+          stateToken: boundary.stateToken,
+          index,
+          idKnown: typeof unit.id === 'string',
+          typeKnown: typeof unit.type === 'string' && unit.type.length > 0,
+          factionKnown: typeof unit.faction === 'string' && unit.faction.length > 0,
+        }]
+        : [],
+    ),
+  );
+  for (let index = 1; index < uniqueRosterBoundaries.length; index += 1) {
+    const previous = uniqueRosterBoundaries[index - 1];
+    const current = uniqueRosterBoundaries[index];
+    const previousUnits = new Map((previous.state.units as Array<Record<string, unknown>>)
+      .filter((unit) => typeof unit.id === 'string').map((unit) => [unit.id as string, unit]));
+    const currentUnits = new Map((current.state.units as Array<Record<string, unknown>>)
+      .filter((unit) => typeof unit.id === 'string').map((unit) => [unit.id as string, unit]));
+    const intervalEvents = ledgerEvents.filter((event) =>
+      event.sequence > previous.lastCommittedEventSequence &&
+      event.sequence <= current.lastCommittedEventSequence,
+    );
+    const intervalEntries = (field: string): Array<Record<string, unknown>> => intervalEvents.flatMap((event) =>
+      Array.isArray(event.payload[field]) ? event.payload[field] as Array<Record<string, unknown>> : [],
+    );
+    const intervalAcquisitions = intervalEntries('acquisitions');
+    const intervalExits = intervalEntries('exits');
+    const intervalFactionChanges = intervalEntries('factionChanges');
+    const acquisitionIds = new Set(intervalAcquisitions.map((entry) => entry.id).filter((id): id is string => typeof id === 'string'));
+    const exitIds = new Set(intervalExits.map((entry) => entry.id).filter((id): id is string => typeof id === 'string'));
+    const factionChangeIds = new Set(intervalFactionChanges.map((entry) => entry.id).filter((id): id is string => typeof id === 'string'));
+    const addedIds = [...currentUnits.keys()].filter((id) => !previousUnits.has(id));
+    const removedIds = [...previousUnits.keys()].filter((id) => !currentUnits.has(id));
+    const missingAcquisitionIds = addedIds.filter((id) => !acquisitionIds.has(id));
+    const missingExitIds = removedIds.filter((id) => !exitIds.has(id));
+    const falseDeathIds = intervalExits
+      .filter((exit) => exit.exitKind === 'death' && currentUnits.has(String(exit.id)))
+      .map((exit) => String(exit.id));
+    const untrackedFactionChangeIds = [...currentUnits.keys()].filter((id) => {
+      const before = previousUnits.get(id);
+      const after = currentUnits.get(id);
+      return before && after && before.faction !== after.faction && !factionChangeIds.has(id);
+    });
+    const typeChangeIds = [...currentUnits.keys()].filter((id) => {
+      const before = previousUnits.get(id);
+      const after = currentUnits.get(id);
+      return before && after && before.type !== after.type;
+    });
+    const untrackedTypeChangeIds = typeChangeIds.filter((id) =>
+      !intervalExits.some((exit) => exit.id === id && exit.exitKind === 'replacement') ||
+      !intervalAcquisitions.some((entry) => entry.id === id && entry.acquisitionKind === 'REPLACEMENT'),
+    );
+    const isComplete = [previous.segmentCoverage, current.segmentCoverage].every((coverage) =>
+      coverage.player === 'complete' && coverage.enemy === 'complete' && coverage.transition === 'complete',
+    ) && previous.segmentSchemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION &&
+      current.segmentSchemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION;
+    const discrepancies = [
+      ...missingAcquisitionIds.map((id) => ({ kind: 'unrecorded-acquisition', id })),
+      ...missingExitIds.map((id) => ({ kind: 'unclassified-exit', id })),
+      ...falseDeathIds.map((id) => ({ kind: 'death-of-survivor', id })),
+      ...untrackedFactionChangeIds.map((id) => ({ kind: 'unrecorded-faction-change', id })),
+      ...untrackedTypeChangeIds.map((id) => ({ kind: 'unrecorded-type-change', id })),
+      ...intervalAcquisitions
+        .filter((entry) => typeof entry.id === 'string' && !currentUnits.has(entry.id) && !exitIds.has(entry.id))
+        .map((entry) => ({ kind: 'acquired-and-absent-without-exit', id: entry.id })),
+    ];
+    rosterComparisons.push({
+      from: { turn: previous.turn, stateToken: previous.stateToken },
+      to: { turn: current.turn, stateToken: current.stateToken },
+      status: !isComplete ? 'unavailable-incomplete-coverage' : discrepancies.length > 0 ? 'discrepancy' : 'matched',
+      previousRosterCount: previousUnits.size,
+      currentRosterCount: currentUnits.size,
+      addedIds,
+      removedIds,
+      acquisitionEventCount: intervalAcquisitions.length,
+      exitEventCount: intervalExits.length,
+      discrepancies,
+    });
+  }
+  const completeCoverageTurns = coverageIntervals.filter((interval) =>
+    interval.player === 'complete' && interval.enemy === 'complete' && interval.transition === 'complete',
+  ).map((interval) => interval.turn);
+  const incompleteCoverageTurns = coverageIntervals
+    .filter((interval) =>
+      interval.player !== 'complete' || interval.enemy !== 'complete' || interval.transition !== 'complete',
+    )
+    .map((interval) => ({
+      turn: interval.turn,
+      player: interval.player,
+      enemy: interval.enemy,
+      transition: interval.transition,
+      reasons: interval.reasons,
+    }));
+  const recruitmentCosts = paidRecruitments.reduce<{ iron: number; wood: number; crystals: number }>((total, acquisition) => {
+    const actualCost = acquisition.actualCost && typeof acquisition.actualCost === 'object'
+      ? acquisition.actualCost as Record<string, unknown>
+      : {};
+    for (const resource of ['iron', 'wood', 'crystals'] as const) {
+      if (typeof actualCost[resource] === 'number') total[resource] += actualCost[resource] as number;
+    }
+    return total;
+  }, { iron: 0, wood: 0, crystals: 0 });
+  const acquisitionKinds = Object.fromEntries([...new Set(acquisitions.map((entry) => String(entry.acquisitionKind ?? 'UNKNOWN')))]
+    .map((kind) => [kind, acquisitions.filter((entry) => String(entry.acquisitionKind ?? 'UNKNOWN') === kind).length]));
+  const checkpointBoundary = segments
+    .flatMap((segment) => segment.boundaries)
+    .find((boundary) => boundary.stateToken === checkpoint?.checkpointId) ?? null;
+  const boundaryResourceResiduals: Array<Record<string, unknown>> = [];
+  for (let index = 1; index < uniqueRosterBoundaries.length; index += 1) {
+    const previous = uniqueRosterBoundaries[index - 1];
+    const current = uniqueRosterBoundaries[index];
+    const intervalEvents = ledgerEvents.filter((event) =>
+      event.sequence > previous.lastCommittedEventSequence &&
+      event.sequence <= current.lastCommittedEventSequence,
+    );
+    const covered = [previous.segmentCoverage, current.segmentCoverage].every((coverage) =>
+      coverage.player === 'complete' && coverage.enemy === 'complete' && coverage.transition === 'complete',
+    ) && previous.segmentSchemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION &&
+      current.segmentSchemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION;
+    for (const resource of ['IRON', 'WOOD', 'CRYSTALS'] as const) {
+      const opening = resource === 'CRYSTALS'
+        ? (typeof previous.state.arcaneCrystals === 'number' ? previous.state.arcaneCrystals : null)
+        : (previous.state.resources as Record<string, unknown> | undefined)?.[resource.toLowerCase()];
+      const closing = resource === 'CRYSTALS'
+        ? (typeof current.state.arcaneCrystals === 'number' ? current.state.arcaneCrystals : null)
+        : (current.state.resources as Record<string, unknown> | undefined)?.[resource.toLowerCase()];
+      const transactions = intervalEvents.flatMap((event) =>
+        Array.isArray(event.payload.resourceTransactions)
+          ? event.payload.resourceTransactions as Array<Record<string, unknown>>
+          : [],
+      ).filter((transaction) => transaction.resource === resource);
+      const signedTransactions = transactions.reduce((sum, transaction) =>
+        sum + (typeof transaction.amount === 'number' ? transaction.amount : 0), 0);
+      const residual = typeof opening === 'number' && typeof closing === 'number'
+        ? opening + signedTransactions - closing
+        : null;
+      boundaryResourceResiduals.push({
+        fromTurn: previous.turn,
+        toTurn: current.turn,
+        resource,
+        openingStock: typeof opening === 'number' ? opening : null,
+        signedTransactions,
+        closingStock: typeof closing === 'number' ? closing : null,
+        residual,
+        status: !covered || residual === null ? 'unavailable' : residual === 0 ? 'balanced' : 'discrepancy',
+      });
+    }
+  }
+  const missingHistoricalIdentities = unitRegistry.filter((identity) =>
+    identity.type === null || identity.faction === null,
+  );
+  const rewindHistory = meta.gameplayRewindHistory ?? [];
+  const hasOlderGameplaySchema = segments.some((segment) =>
+    segment.schemaVersion < GAMEPLAY_TRACE_SCHEMA_VERSION,
+  );
+  const terminalBoundary = [...uniqueRosterBoundaries].reverse().find((boundary) =>
+    boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
+  );
+  const checkpointMatched = !!checkpointBoundary &&
+    checkpointBoundary.turn === checkpoint?.turn &&
+    checkpointBoundary.lastCommittedEventSequence === checkpoint?.lastCommittedEventSequence;
+  const completeCoverageObserved = coverageIntervals.length > 0 &&
+    incompleteCoverageTurns.length === 0 &&
+    segments.length > 0 &&
+    segments.every((segment) => segment.schemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION) &&
+    rosterComparisons.length > 0 &&
+    rosterComparisons.every((comparison) => comparison.status !== 'unavailable-incomplete-coverage');
+  const hasHardDiscrepancy =
+    rosterComparisons.some((comparison) => comparison.status === 'discrepancy') ||
+    unresolvedNewDeaths.length > 0 ||
+    activeRosterIdentityGaps.length > 0 ||
+    [...actionsById.values()].some((count) => count > 1) ||
+    exits.some((exit) => !['death', 'despawn', 'replacement'].includes(String(exit.exitKind))) ||
+    ledgerSummary.resourceLedger.commitDiscrepancies.length > 0 ||
+    boundaryResourceResiduals.some((residual) => residual.status === 'discrepancy') ||
+    ledgerSummary.recruitmentLedger.reconciliation.status === 'discrepancy';
+
+  return {
+    schemaVersion: 1,
+    status: !completeCoverageObserved || !checkpointMatched
+      ? 'partial-or-unavailable'
+      : hasHardDiscrepancy ? 'discrepancy' : 'matched',
+    coverage: {
+      completeTurns: completeCoverageTurns,
+      incompleteTurns: incompleteCoverageTurns,
+      terminalTurn: checkpoint?.runCompleted ? checkpoint.turn : null,
+      terminalOutcome: checkpoint?.runOutcome ?? null,
+      checkpointVerified: checkpoint?.verified ?? false,
+      checkpointMatched,
+      recordingTruncated: meta.gameplayCapped || incompleteCoverageTurns.some((entry) =>
+        entry.player === 'capped' || entry.enemy === 'capped' || entry.transition === 'capped',
+      ),
+      oldGameplaySchemaSegments: segments.filter((segment) => segment.schemaVersion < GAMEPLAY_TRACE_SCHEMA_VERSION)
+        .map((segment) => ({ turn: segment.turn, schemaVersion: segment.schemaVersion })),
+      historicalGameplayUnavailable: hasOlderGameplaySchema,
+      rewinds: rewindHistory,
+      streamCaps: { aiRowsCapped: meta.capped, gameplayEventsCapped: meta.gameplayCapped, gameplayCapBytes: meta.gameplayCapBytes },
+      exportMode: mode,
+      gameplayCompleteAcrossAllModes: true,
+      aiRowsFilteredByMode: mode === 'flaggedOnly',
+    },
+    roster: {
+      status: rosterComparisons.length === 0
+        ? 'unavailable-no-adjacent-roster-boundaries'
+        : rosterComparisons.every((comparison) => comparison.status === 'matched')
+          ? 'matched'
+          : rosterComparisons.some((comparison) => comparison.status === 'discrepancy')
+            ? 'discrepancy'
+            : 'partial',
+      comparisons: rosterComparisons,
+      terminalRosterCount: terminalBoundary?.state.units
+        ? (terminalBoundary.state.units as unknown[]).length
+        : null,
+      terminalRoster: terminalBoundary?.state.units
+        ? (terminalBoundary.state.units as Array<Record<string, unknown>>).map((unit) => ({
+          id: unit.id ?? null,
+          type: unit.type ?? null,
+          faction: unit.faction ?? null,
+        }))
+        : null,
+      activeRosterIdentityGaps,
+      deathCountsAreNotUsedForConservation: true,
+    },
+    lifecycleIdentity: {
+      newFormatDeathCount: newFormatDeaths.length,
+      unresolvedNewDeaths: unresolvedNewDeaths.map((exit) => ({
+        id: exit.id ?? null,
+        typeKnown: typeof exit.type === 'string' && exit.type.length > 0,
+        factionKnown: typeof exit.faction === 'string' && exit.faction.length > 0,
+      })),
+      historicalMissingIdentityCount: missingHistoricalIdentities.length,
+      historicalMissingIdentityStatus: 'unknown-not-backfilled',
+    },
+    actions: {
+      committedAttackCount: actionRows.filter((action) => String(action.actionKind ?? '').startsWith('ATTACK_')).length,
+      committedSpellCount: actionRows.filter((action) => action.actionKind === 'CAST_SPELL').length,
+      actionCount: actionRows.length,
+      duplicateActionIds: [...actionsById.entries()].filter(([, count]) => count > 1).map(([id]) => id),
+      playbackEventsCounted: false,
+    },
+    damage: {
+      actualHpLoss: knownDamageRows.reduce((sum, damage) => sum + (damage.hpLost as number), 0),
+      actualHpLossRows: knownDamageRows.length,
+      unknownHpLossRows: unknownDamageRows.length,
+      netBoundaryHpComparison: 'not-computed-healing-or-max-hp-changes-may-intervene',
+    },
+    deaths: {
+      classifiedDeathCount: deaths.length,
+      creditedDeathCount: deaths.filter((exit) => exit.credited === true).length,
+      classifiedExitCount: exits.filter((exit) =>
+        ['death', 'despawn', 'replacement'].includes(String(exit.exitKind)),
+      ).length,
+      unclassifiedExitCount: exits.filter((exit) =>
+        !['death', 'despawn', 'replacement'].includes(String(exit.exitKind)),
+      ).length,
+      exitsByCause: Object.fromEntries([...new Set(exits.map((exit) => String(exit.cause ?? 'unknown')))]
+        .map((cause) => [cause, exits.filter((exit) => String(exit.cause ?? 'unknown') === cause).length])),
+    },
+    resources: {
+      reconciliation: ledgerSummary.resourceLedger.reconciliation,
+      commitDiscrepancies: ledgerSummary.resourceLedger.commitDiscrepancies,
+      boundaryResiduals: boundaryResourceResiduals,
+      independentlyVerifiableUpkeepTransactions: ledgerSummary.resourceLedger.transactions
+        .filter((transaction) => transaction.source === 'BUILDING_UPKEEP' || transaction.source === 'UNIT_UPKEEP' || transaction.source === 'SPECIALIST_UPKEEP'),
+    },
+    recruitment: {
+      paidRecruitmentCount: paidRecruitments.length,
+      actualCostTotal: recruitmentCosts,
+      acquisitionCountsByKind: acquisitionKinds,
+      legacyStatReconciliation: ledgerSummary.recruitmentLedger.reconciliation,
+    },
+    legacyCounters: {
+      canonicalPerTurn: ledgerSummary.perTurn.map((turn) => ({
+        turn: turn.turn,
+        attacks: turn.playerInitiatedAttackCount,
+        spells: turn.playerSpellCastCount,
+        actualPlayerDamageDealt: turn.playerDamageDealt,
+        actualPlayerDamageReceived: turn.playerDamageReceived,
+        creditedPlayerKills: turn.creditedPlayerKills,
+        playerLosses: turn.playerUnitLosses,
+      })),
+      gameStatsEventAndBoundaryDeltas: ledgerSummary.legacyGameStats,
+      equalityRequired: false,
+      aiSummaryKillLossEqualityRequired: false,
+    },
+    exportSizeBytes: 0,
+    partialExport: {
+      mode,
+      aiRowsFiltered: mode === 'flaggedOnly',
+      gameplayLedgerRetained: true,
+    },
+    recordingStorage: {
+      gameplayEventCount: meta.gameplayEventCount,
+      gameplayEventBytes: meta.gameplayEventByteEstimate,
+      gameplaySegmentAndBoundaryBytes: Math.max(0, meta.gameplayByteEstimate - meta.gameplayEventByteEstimate),
+      gameplayCapBytes: meta.gameplayCapBytes,
+      averageEventBytes: meta.gameplayEventCount > 0
+        ? meta.gameplayEventByteEstimate / meta.gameplayEventCount
+        : null,
+      runtimeOverheadMeasured: false,
+    },
+  };
+}
+
 function foldUnits(chunks: readonly AiTraceChunk[]): FoldedUnitRow[] {
   const byIndex = new Map<number, FoldedUnitRow>();
   for (const chunk of chunks) {
     for (const row of chunk.units) {
-      byIndex.set(row[0], [...row] as FoldedUnitRow);
+      const previous = byIndex.get(row[0]);
+      if (!previous) {
+        byIndex.set(row[0], [...row] as FoldedUnitRow);
+        continue;
+      }
+      const merged = [...previous] as FoldedUnitRow;
+      if (!merged[2] && row[2]) merged[2] = row[2];
+      if (merged[3] < 0 && row[3] >= 0) merged[3] = row[3];
+      if (merged[4] === null && row[4] !== null) merged[4] = row[4];
+      if (merged[5] < 0 && row[5] >= 0) merged[5] = row[5];
+      if (merged[6] < 0 && row[6] >= 0) merged[6] = row[6];
+      if (merged[7] < 0 && row[7] >= 0) {
+        merged[7] = row[7];
+        merged[8] = row[8];
+      } else if (merged[7] >= 0 && !merged[8] && row[8]) {
+        merged[8] = row[8];
+      }
+      merged[9] = Math.max(merged[9], row[9]);
+      byIndex.set(row[0], merged);
     }
   }
   return [...byIndex.values()].sort((a, b) => a[0] - b[0]);
+}
+
+function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[] {
+  const byId = new Map<string, AiTraceUnitIdentity>();
+  for (const chunk of chunks) {
+    const identities = new Map(
+      (chunk.unitRegistry ?? []).map((identity) => [identity.id, identity]),
+    );
+    for (const identity of chunk.unitRegistry ?? []) {
+      const previous = byId.get(identity.id);
+      if (!previous) {
+        byId.set(identity.id, {
+          ...identity,
+          spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null,
+        });
+        continue;
+      }
+      byId.set(identity.id, {
+        ...previous,
+        type: previous.type ?? identity.type,
+        faction: previous.faction ?? identity.faction,
+        spawnTurn: previous.spawnTurn ?? identity.spawnTurn,
+        spawnBuildingId: previous.spawnBuildingId ?? identity.spawnBuildingId,
+        spawnBuildingKnown: previous.spawnBuildingKnown || identity.spawnBuildingKnown,
+        spawnPosition: previous.spawnPosition ?? (identity.spawnPosition ? [...identity.spawnPosition] : null),
+        exitTurn: previous.exitTurn ?? identity.exitTurn,
+        exitCause: previous.exitCause ?? identity.exitCause,
+        exitKind: previous.exitKind ?? identity.exitKind,
+        exitType: previous.exitType ?? identity.exitType,
+        exitFaction: previous.exitFaction ?? identity.exitFaction,
+        maxLevel: Math.max(previous.maxLevel, identity.maxLevel),
+      });
+    }
+    for (const row of chunk.units) {
+      if (identities.has(row[1])) continue;
+      const legacy: AiTraceUnitIdentity = {
+        uIdx: row[0],
+        id: row[1],
+        type: row[2] || null,
+        faction: null,
+        firstObservedTurn: row[3],
+        spawnTurn: null,
+        spawnBuildingId: row[4],
+        spawnBuildingKnown: row[4] !== null,
+        spawnPosition: null,
+        exitTurn: row[7] >= 0 ? row[7] : null,
+        exitCause: row[8] || null,
+        exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+        exitType: null,
+        exitFaction: null,
+        maxLevel: row[9],
+      };
+      const previous = byId.get(legacy.id);
+      if (!previous) {
+        byId.set(legacy.id, legacy);
+      } else {
+        byId.set(legacy.id, {
+          ...previous,
+          type: previous.type ?? legacy.type,
+          exitTurn: previous.exitTurn ?? legacy.exitTurn,
+          exitCause: previous.exitCause ?? legacy.exitCause,
+          exitKind: previous.exitKind ?? legacy.exitKind,
+          exitType: previous.exitType ?? legacy.exitType,
+          exitFaction: previous.exitFaction ?? legacy.exitFaction,
+          maxLevel: Math.max(previous.maxLevel, legacy.maxLevel),
+        });
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.uIdx - b.uIdx);
 }
 
 function foldBuildings(chunks: readonly AiTraceChunk[]): Array<[number, string, string]> {
@@ -345,11 +1336,12 @@ function buildModeColumns(mode: TraceExportMode): string[] {
 }
 
 export async function buildTraceExport(slotId: string, mode: TraceExportMode): Promise<{ blob: Blob; filename: string } | null> {
-  const { meta, chunks } = await readRun(slotId);
-  if (!meta || chunks.length === 0) return null;
+  const { meta, chunks, gameplaySegments } = await readRun(slotId);
+  if (!meta || (chunks.length === 0 && gameplaySegments.length === 0)) return null;
 
   const rows = chunks.flatMap((chunk) => chunk.rows);
   const units = foldUnits(chunks);
+  const unitRegistry = foldUnitRegistry(chunks);
   const buildings = foldBuildings(chunks);
   const summaries = buildSummaries(chunks);
   const actionStats = computeActionStats(rows);
@@ -365,9 +1357,61 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     mode === 'noTerms' ? stripTermColumns(row) : row,
   );
   const slotMeta = await getSlotMeta(slotId);
+  const checkpoint = await getSlotCheckpoint(slotId);
   const safeSlotName = sanitizeSlotName(slotMeta?.name ?? meta.slotName ?? 'save');
   const timestamp = formatTimestamp(new Date());
-  const lastTurn = meta.lastTurn >= 0 ? meta.lastTurn : chunks[chunks.length - 1]?.turn ?? 0;
+  const lastTurn = meta.lastTurn >= 0
+    ? meta.lastTurn
+    : meta.lastGameplayTurn >= 0
+      ? meta.lastGameplayTurn
+      : chunks[chunks.length - 1]?.turn ?? 0;
+  const firstGameplayTurn = meta.firstGameplayTurn >= 0 ? meta.firstGameplayTurn : meta.firstTurn;
+  const lastGameplayTurn = meta.lastGameplayTurn >= 0 ? meta.lastGameplayTurn : meta.lastTurn;
+  const coverageByTurn = new Map(gameplaySegments.map((segment) => [segment.turn, segment]));
+  const coverageIntervals = firstGameplayTurn >= 0 && lastGameplayTurn >= firstGameplayTurn
+    ? Array.from({ length: lastGameplayTurn - firstGameplayTurn + 1 }, (_, index) => {
+      const turn = firstGameplayTurn + index;
+      const segment = coverageByTurn.get(turn);
+      return segment ? {
+        turn,
+        gameVersion: segment.gameVersion,
+        schemaVersion: segment.schemaVersion,
+        ...segment.coverage,
+      } : {
+        turn,
+        gameVersion: null,
+        schemaVersion: null,
+        enabled: null,
+        player: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        enemy: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        transition: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        reasons: [getTraceStatus() === 'STOPPED_QUOTA'
+          ? 'Gameplay telemetry could not be persisted because storage was unavailable.'
+          : 'No gameplay segment was persisted for this turn.'],
+      };
+    })
+    : [];
+  const gameplayLedger = buildGameplayLedgerSummary(gameplaySegments, checkpoint);
+  const gameplayValidation = buildGameplayValidation(
+    gameplaySegments,
+    coverageIntervals,
+    gameplayLedger,
+    checkpoint,
+    mode,
+    meta,
+    unitRegistry,
+  );
+  const gameplayEvents = gameplaySegments
+    .flatMap((segment) => segment.events.map((event) => ({
+      ...event,
+      gameVersion: event.gameVersion ?? segment.gameVersion,
+      saveBoundaryStatus: !checkpoint?.verified || checkpoint.lastCommittedEventSequence === null
+        ? 'unverified'
+        : event.sequence <= checkpoint.lastCommittedEventSequence
+          ? 'committed'
+          : 'uncommitted',
+    })))
+    .sort((a, b) => a.sequence - b.sequence);
 
   const payload = {
     meta: {
@@ -376,15 +1420,61 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       schemaVersion: meta.schemaVersion,
       difficulty: meta.difficulty,
       turns: [meta.firstTurn, meta.lastTurn] as [number, number],
+      aiSummaryTurns: [meta.firstTurn, meta.lastTurn] as [number, number],
+      lastGameplayEventTurn: gameplaySegments.reduce((last, segment) =>
+        segment.events.length > 0 ? Math.max(last, segment.turn) : last, -1),
       rows: rows.length,
       capped: meta.capped,
       mode,
       grid: { w: meta.gridWidth, h: meta.gridHeight },
       orientation: 'row 0 = north = enemy origin, higher y = south = player, lava advances toward lower y',
       distanceMetric: 'edge-circle, 8-directional, not Manhattan',
+      gameplayRunId: meta.runId,
+      gameplayTurns: [firstGameplayTurn, lastGameplayTurn] as [number, number],
+      traceWriteStatus: getTraceStatus(),
+      gameplayLastCommittedEventSequence: meta.gameplayLastEventSequence,
+      gameplayMissingness: 'An absent segment or missing phase is uncovered, not an empty phase.',
+      checkpoint: checkpoint ? { ...checkpoint } : {
+        runId: null,
+        checkpointId: null,
+        turn: -1,
+        phase: 'UNKNOWN',
+        lastCommittedEventSequence: null,
+        complete: false,
+        terminalCause: null,
+        includesPlayerPhase: false,
+        pendingTransition: false,
+        verified: false,
+      },
+      gameplayBytes: meta.gameplayByteEstimate,
+      gameplayEventBytes: meta.gameplayEventByteEstimate,
+      gameplayCapBytes: meta.gameplayCapBytes,
+      gameplayCapped: meta.gameplayCapped,
+      gameplayEventCount: meta.gameplayEventCount,
     },
     analysisGuide: ANALYSIS_GUIDE,
-    legend: buildLegend(modeColumns),
+    legend: {
+      ...buildLegend(modeColumns),
+      gameplay: {
+        schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
+        phases: ['PLAYER', 'ENEMY', 'TRANSITION'],
+        eventId: 'runId:turn:sequence. Sequence is monotonic within a run.',
+        boundaryId: 'stateToken uniquely identifies a saved or recorded state boundary.',
+        units: 'Positions are grid tiles, HP and resources use game-state units, turns are integer game turns.',
+        missingValues: 'Null means unknown or unverified. Missing phase coverage is not equivalent to an empty phase.',
+        coverage: 'Each segment reports enabled and per-phase coverage. Historic sections are missing when not observed.',
+        storagePolicy: `Detailed gameplay events are capped at ${AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES} bytes per run. Coverage markers and boundaries are retained when possible.`,
+        statePatches: 'STATE_PATCH payloads are committed-state deltas, not animation replay events.',
+        ledger: 'GAMEPLAY_LEDGER contains successful committed actions and committed-state damage/lifecycle deltas, independent from AI rows and animation playback.',
+        legacyGameStats: 'The legacy counters are reported as observed deltas and boundary comparisons. They are path-specific and not a substitute for canonical events.',
+        legacyGameStatsSemantics: {
+          unitsKilledAndLost: 'Writers: combatSystem.ts, movementSystem.ts, graveZoneSystem.ts, infestedSystem.ts, spellSystem.ts, enemySystem.ts, tileStatusSystem.ts, corruptedQorkSystem.ts, buildingRemoval.ts, tunnelSystem.ts, lavaSystem.ts, and gameStore.ts. Increments are path-specific and faction-conditioned. Some combat, environmental, sacrifice, purge, and cleanup paths count while other exits or ownership changes do not.',
+          damageDealtAndReceived: 'Writers: combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Ordinary combat includes counters and building attacks. Secondary damage and environmental paths are not uniformly counted.',
+          damageMeasurement: 'CombatResult-based increments use calculated hit damage, which can exceed remaining HP and can include damage later absorbed by Arcane Shield. Other direct increments vary by path.',
+          behaviorChanged: false,
+        },
+      },
+    },
     config: {
       AI_SCORING: JSON.parse(JSON.stringify(AI_SCORING)),
       AI_RECRUITMENT: JSON.parse(JSON.stringify(AI_RECRUITMENT)),
@@ -396,6 +1486,48 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       columns: [...UNIT_COLUMNS],
       rows: units.map((row) => [...row]),
     },
+    unitRegistry: {
+      columns: [
+        'uIdx', 'id', 'type', 'faction', 'firstObservedTurn', 'spawnTurn', 'spawnBuildingId',
+        'spawnBuildingKnown', 'spawnPosition', 'exitTurn', 'exitCause', 'exitKind', 'exitType', 'exitFaction', 'maxLevel',
+      ],
+      rows: unitRegistry.map((identity) => [
+        identity.uIdx,
+        identity.id,
+        identity.type,
+        identity.faction,
+        identity.firstObservedTurn,
+        identity.spawnTurn,
+        identity.spawnBuildingId,
+        identity.spawnBuildingKnown,
+        identity.spawnPosition ? [...identity.spawnPosition] : null,
+        identity.exitTurn,
+        identity.exitCause,
+        identity.exitKind,
+        identity.exitType,
+        identity.exitFaction,
+        identity.maxLevel,
+      ]),
+    },
+    gameplay: {
+      schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
+      coverageIntervals,
+      events: gameplayEvents,
+      ledgerSummary: gameplayLedger,
+      boundaries: gameplaySegments
+        .flatMap((segment) => segment.boundaries.map((boundary) => ({
+          ...boundary,
+          recruitmentSnapshotStatus: boundary.state.recruitmentSnapshot
+            && typeof boundary.state.recruitmentSnapshot === 'object'
+            ? (boundary.state.recruitmentSnapshot as Record<string, unknown>).snapshotStatus ?? 'observed'
+            : 'unavailable',
+          recruitmentSnapshot: boundary.state.recruitmentSnapshot ?? null,
+          runId: segment.runId,
+          gameVersion: segment.gameVersion,
+        })))
+        .sort((a, b) => a.lastCommittedEventSequence - b.lastCommittedEventSequence),
+    },
+    validation: gameplayValidation,
     buildings: {
       columns: ['idx', 'id', 'type'],
       rows: buildings.map((row) => [...row]),
@@ -412,8 +1544,13 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     rows: outputRows,
   };
 
+  let serializedPayload = JSON.stringify(payload);
+  for (let iteration = 0; iteration < 3; iteration += 1) {
+    payload.validation.exportSizeBytes = new TextEncoder().encode(serializedPayload).byteLength;
+    serializedPayload = JSON.stringify(payload);
+  }
   return {
-    blob: new Blob([JSON.stringify(payload)], { type: 'application/json' }),
+    blob: new Blob([serializedPayload], { type: 'application/json' }),
     filename: `volcanae-aitrace-${safeSlotName}-t${lastTurn}-${timestamp}${SAVE.TRACE_EXPORT_FILE_EXT}`,
   };
 }

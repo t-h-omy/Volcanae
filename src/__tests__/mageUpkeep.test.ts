@@ -67,6 +67,41 @@ describe('Mage upkeep', () => {
     expect(result.resources.wood).toBe(5 - MAGE.UPKEEP_WOOD * 2);
   });
 
+  it('records clamped unit upkeep due, paid, and unpaid without changing the clamp', () => {
+    const state = makeState(0, 5);
+    state.units.mage = makeUnit(UnitType.CRYSTAL_MAGE, 'mage');
+    const transactions: Array<{
+      resource: 'IRON' | 'WOOD' | 'CRYSTALS';
+      amount: number;
+      source: string;
+      entityId: string | null;
+      entityKind: string | null;
+      upkeepDue?: number;
+      upkeepPaid?: number;
+      upkeepUnpaid?: number;
+    }> = [];
+
+    const result = produce(state, (draft) => collectResources(draft, undefined, transactions));
+
+    expect(result.resources.iron).toBe(0);
+    expect(transactions).toContainEqual(expect.objectContaining({
+      resource: 'IRON',
+      amount: 0,
+      source: 'UNIT_UPKEEP',
+      upkeepDue: MAGE.UPKEEP_IRON,
+      upkeepPaid: 0,
+      upkeepUnpaid: MAGE.UPKEEP_IRON,
+    }));
+    expect(transactions).toContainEqual(expect.objectContaining({
+      resource: 'WOOD',
+      amount: -MAGE.UPKEEP_WOOD,
+      source: 'UNIT_UPKEEP',
+      upkeepDue: MAGE.UPKEEP_WOOD,
+      upkeepPaid: MAGE.UPKEEP_WOOD,
+      upkeepUnpaid: 0,
+    }));
+  });
+
   it('does not charge Crystal Khyron or a Mage that died before collection', () => {
     const state = makeState(5, 5);
     state.units.khyron = makeUnit(UnitType.CRYSTAL_KHYRON, 'khyron');

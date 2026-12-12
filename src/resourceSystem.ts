@@ -18,6 +18,7 @@ import { buildingNameRef, specialistNameRef, techNameRef, unitNameRef } from './
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -155,6 +156,12 @@ export function isRecruitmentBuildingType(type: BuildingType): boolean {
     type === BuildingType.CRYSTAL_CHAMBER ||
     type === BuildingType.CRYSTAL_CAVE
   );
+}
+
+/** True when this recruitment building can recruit now, including its disablement and resonance gates. */
+export function isRecruitmentBuildingAvailable(building: Building): boolean {
+  if (!isRecruitmentBuilding(building)) return false;
+  return (building.isDisabledForTurns ?? 0) <= 0;
 }
 
 /**
@@ -316,6 +323,130 @@ export function computeRecruitmentBuildingUsage(
   return { current, limit: buildingCount * unitLimit };
 }
 
+export interface RecruitmentBoundarySnapshot {
+  snapshotStatus: 'observed';
+  population: {
+    farmersUsed: number;
+    noblesUsed: number;
+    farmerCapacity: number;
+    nobleCapacity: number;
+    farmerAvailableCapacity: number;
+    nobleAvailableCapacity: number;
+  };
+  rosterComposition: Array<{ faction: Faction; type: UnitType; count: number }>;
+  rosterExemptions: {
+    populationFreeUnits: number;
+    recruitmentLimitExcludedUnits: number;
+  };
+  overcapacity: {
+    homelessUnits: number;
+    untrainedUnits: number;
+  };
+  recruitmentBuildings: {
+    identities: Array<{ id: string; type: BuildingType; active: boolean }>;
+    capacityGroups: Array<{
+      type: BuildingType;
+      buildingIds: string[];
+      buildingCount: number;
+      activeCount: number;
+      currentUsage: number;
+      effectiveLimit: number | null;
+      unbounded: boolean;
+      limitScope: 'shared' | 'per-instance-aggregate';
+    }>;
+    perInstanceUsage: Array<{
+      buildingId: string;
+      type: BuildingType;
+      currentUsage: number;
+      effectiveLimit: number | null;
+      unbounded: boolean;
+    }>;
+  };
+}
+
+/**
+ * Captures roster and current recruitment capacity from the same state boundary.
+ * The helper-backed values intentionally retain over-cap usage after a building is lost.
+ */
+export function computeRecruitmentBoundarySnapshot(
+  state: GameState | Draft<GameState>,
+): RecruitmentBoundarySnapshot {
+  const populationCapacity = computePopulationCapacity(state);
+  const populationUsage = computePopulationUsage(state);
+  const rosterCounts = new Map<string, { faction: Faction; type: UnitType; count: number }>();
+  let populationFreeUnits = 0;
+  let recruitmentLimitExcludedUnits = 0;
+
+  for (const unit of Object.values(state.units)) {
+    const key = `${unit.faction}:${unit.type}`;
+    const row = rosterCounts.get(key) ?? {
+      faction: unit.faction,
+      type: unit.type as UnitType,
+      count: 0,
+    };
+    row.count += 1;
+    rosterCounts.set(key, row);
+    if (isPopulationFree(unit)) populationFreeUnits += 1;
+    if (isExcludedFromUnitLimit(unit)) recruitmentLimitExcludedUnits += 1;
+  }
+
+  const identities = Object.values(state.buildings)
+    .filter((building) => building.faction === Faction.PLAYER && isRecruitmentBuildingType(building.type))
+    .map((building) => ({
+      id: building.id,
+      type: building.type,
+      active: isRecruitmentBuildingAvailable(building),
+    }))
+    .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
+  const recruitmentTypes = Object.values(BuildingType).filter(isRecruitmentBuildingType);
+  const capacityGroups = recruitmentTypes.map((type) => {
+    const buildings = identities.filter((building) => building.type === type);
+    const { current, limit } = computeRecruitmentBuildingUsage(state, type);
+    return {
+      type,
+      buildingIds: buildings.map((building) => building.id),
+      buildingCount: buildings.length,
+      activeCount: buildings.filter((building) => building.active).length,
+      currentUsage: current,
+      effectiveLimit: Number.isFinite(limit) ? limit : null,
+      unbounded: !Number.isFinite(limit),
+      limitScope: type === BuildingType.CRYSTAL_CAVE
+        ? 'per-instance-aggregate' as const
+        : 'shared' as const,
+    };
+  });
+  const perInstanceUsage = identities
+    .filter((building) => building.type === BuildingType.CRYSTAL_CAVE)
+    .map((building) => {
+      const { current, limit } = computeRecruitmentBuildingUsage(state, building.type, building.id);
+      return {
+        buildingId: building.id,
+        type: building.type,
+        currentUsage: current,
+        effectiveLimit: Number.isFinite(limit) ? limit : null,
+        unbounded: !Number.isFinite(limit),
+      };
+    });
+
+  return {
+    snapshotStatus: 'observed',
+    population: {
+      ...populationUsage,
+      ...populationCapacity,
+      farmerAvailableCapacity: populationCapacity.farmerCapacity - populationUsage.farmersUsed,
+      nobleAvailableCapacity: populationCapacity.nobleCapacity - populationUsage.noblesUsed,
+    },
+    rosterComposition: [...rosterCounts.values()]
+      .sort((a, b) => a.faction.localeCompare(b.faction) || a.type.localeCompare(b.type)),
+    rosterExemptions: { populationFreeUnits, recruitmentLimitExcludedUnits },
+    overcapacity: {
+      homelessUnits: computeHomelessUnitIds(state).size,
+      untrainedUnits: computeUntrainedUnitIds(state).size,
+    },
+    recruitmentBuildings: { identities, capacityGroups, perInstanceUsage },
+  };
+}
+
 /**
  * Computes the effective iron+wood recruit cost for a unit type, including tech cost mods
  * and the ×0.5 ceil halving applied when POP_DOUBLING_DOCTRINE is active.
@@ -446,7 +577,32 @@ function getActivePlayerBuildingTypes(
   );
 }
 
-export function collectResources(state: Draft<GameState>, events?: GameEvent[]): void {
+export function collectResources(
+  state: Draft<GameState>,
+  events?: GameEvent[],
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+): void {
+  const record = (
+    resource: 'IRON' | 'WOOD' | 'CRYSTALS',
+    amount: number,
+    source: string,
+    entityId: string | null,
+    entityKind: string | null,
+    upkeep?: { due: number; paid: number; unpaid: number },
+  ): void => {
+    resourceTransactions?.push({
+      resource,
+      amount: amount === 0 ? 0 : amount,
+      source,
+      entityId,
+      entityKind,
+      ...(upkeep ? {
+        upkeepDue: upkeep.due,
+        upkeepPaid: upkeep.paid,
+        upkeepUnpaid: upkeep.unpaid,
+      } : {}),
+    });
+  };
   for (const building of Object.values(state.buildings)) {
     // Only player-owned buildings produce resources
     if (building.faction !== Faction.PLAYER) {
@@ -461,22 +617,29 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     // Collect resources based on building type
     if (building.type === BuildingType.MINE) {
       state.resources.iron += RESOURCES.MINE_IRON_PER_TURN;
+      record('IRON', RESOURCES.MINE_IRON_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
       // Additive Charcoal Kiln bonus: each active in-range kiln adds one
       // increment to this mine (base + any KILN_BONUS specialist modifier).
       const kilnBonusCount = getMineKilnBonusCount(state, building);
       if (kilnBonusCount > 0) {
-        state.resources.iron += getKilnIronBonusPerKiln(state) * kilnBonusCount;
+        const bonus = getKilnIronBonusPerKiln(state) * kilnBonusCount;
+        state.resources.iron += bonus;
+        record('IRON', bonus, 'KILN_BONUS', building.id, 'building');
       }
     } else if (building.type === BuildingType.DEEP_MINE) {
       state.resources.iron += RESOURCES.DEEP_MINE_IRON_PER_TURN;
+      record('IRON', RESOURCES.DEEP_MINE_IRON_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
       // Additive Charcoal Kiln bonus: each active in-range kiln adds one
       // increment to this deep mine (base + any KILN_BONUS specialist modifier).
       const kilnBonusCountDeep = getMineKilnBonusCount(state, building);
       if (kilnBonusCountDeep > 0) {
-        state.resources.iron += getKilnIronBonusPerKiln(state) * kilnBonusCountDeep;
+        const bonus = getKilnIronBonusPerKiln(state) * kilnBonusCountDeep;
+        state.resources.iron += bonus;
+        record('IRON', bonus, 'KILN_BONUS', building.id, 'building');
       }
     } else if (building.type === BuildingType.WOODCUTTER) {
       state.resources.wood += RESOURCES.WOODCUTTER_WOOD_PER_TURN;
+      record('WOOD', RESOURCES.WOODCUTTER_WOOD_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
     }
 
     // Apply bonus production from unlocked tech effects (BUILDING_PRODUCTION_MOD)
@@ -484,8 +647,10 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
       if (Math.random() * 100 < mod.chancePercent) {
         if (mod.resource === ResourceType.IRON) {
           state.resources.iron += mod.amount;
+          record('IRON', mod.amount, 'TECH_PRODUCTION', building.id, 'building');
         } else if (mod.resource === ResourceType.WOOD) {
           state.resources.wood += mod.amount;
+          record('WOOD', mod.amount, 'TECH_PRODUCTION', building.id, 'building');
         }
       }
     }
@@ -497,8 +662,10 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     if (playerBuildingTypes.has(mod.requiresBuilding)) {
       if (mod.resource === ResourceType.IRON) {
         state.resources.iron += mod.amount;
+        record('IRON', mod.amount, 'FLAT_INCOME', null, 'tech');
       } else if (mod.resource === ResourceType.WOOD) {
         state.resources.wood += mod.amount;
+        record('WOOD', mod.amount, 'FLAT_INCOME', null, 'tech');
       }
     }
   }
@@ -512,13 +679,25 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     const wood = def.upkeepWood ?? 0;
     if (iron === 0 && wood === 0) continue;
     // Deduct without pushing resources below zero
+    const ironPaid = Math.min(state.resources.iron, iron);
+    const woodPaid = Math.min(state.resources.wood, wood);
     state.resources.iron = Math.max(0, state.resources.iron - iron);
     state.resources.wood = Math.max(0, state.resources.wood - wood);
+    if (iron > 0) record('IRON', -ironPaid, 'BUILDING_UPKEEP', building.id, 'building', { due: iron, paid: ironPaid, unpaid: iron - ironPaid });
+    if (wood > 0) record('WOOD', -woodPaid, 'BUILDING_UPKEEP', building.id, 'building', { due: wood, paid: woodPaid, unpaid: wood - woodPaid });
   }
 
   const unitUpkeep = computeUnitUpkeep(state);
+  const ironUnitPaid = Math.min(state.resources.iron, unitUpkeep.ironUpkeep);
+  const woodUnitPaid = Math.min(state.resources.wood, unitUpkeep.woodUpkeep);
   state.resources.iron = Math.max(0, state.resources.iron - unitUpkeep.ironUpkeep);
   state.resources.wood = Math.max(0, state.resources.wood - unitUpkeep.woodUpkeep);
+  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+    due: unitUpkeep.ironUpkeep, paid: ironUnitPaid, unpaid: unitUpkeep.ironUpkeep - ironUnitPaid,
+  });
+  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+    due: unitUpkeep.woodUpkeep, paid: woodUnitPaid, unpaid: unitUpkeep.woodUpkeep - woodUnitPaid,
+  });
 
   // Read before the tick loop decrements counters so an N-turn Resonance yields N shield ticks.
   const chamberResonatedAtTickStart = isAnyChamberResonating(state);
@@ -546,7 +725,13 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     }
 
     if (building.type === BuildingType.CRYSTAL_CHAMBER && building.isDisabledForTurns <= 0) {
-      grantArcaneCrystals(state, CRYSTAL_CHAMBER_CONFIG.CRYSTALS_PER_CHAMBER_PER_TURN);
+      grantArcaneCrystals(
+        state,
+        CRYSTAL_CHAMBER_CONFIG.CRYSTALS_PER_CHAMBER_PER_TURN,
+        'RESONANCE',
+        resourceTransactions,
+        building.id,
+      );
     }
     building.resonanceTurnsRemaining -= 1;
     if (building.type === BuildingType.CRYSTAL_CHAMBER && building.resonanceTurnsRemaining <= 0) {
@@ -1413,12 +1598,7 @@ export function recruitUnit(
   }
 
   // Validate building is a recruitment building
-  if (!isRecruitmentBuilding(building)) {
-    return;
-  }
-
-  // Validate building is not disabled
-  if (building.isDisabledForTurns > 0) {
+  if (!isRecruitmentBuildingAvailable(building)) {
     return;
   }
 

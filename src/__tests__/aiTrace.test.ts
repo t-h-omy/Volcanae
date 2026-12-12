@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createInitialSpecialists } from '../specialistSystem';
-import { deleteSlot, getSlotMeta, openSaveDb, saveSlot } from '../saveSystem';
+import { deleteSlot, getSlotCheckpoint, getSlotMeta, openSaveDb, saveSlot } from '../saveSystem';
 import { runEnemyTurn, ENEMY_ACTION_TYPES } from '../enemySystem';
-import { AI_TRACE, BUILDING_DEFINITIONS, MAP, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
+import { AI_TRACE, BUILDING_DEFINITIONS, MAP, MAGE, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import {
   ACTION_TABLE,
   AI_ROW_COLUMNS,
+  AiTraceCollector,
+  RESOURCE_LEDGER_SCHEMA_VERSION,
   getStopCode,
   type AiRow,
   type AiTraceChunk,
@@ -15,16 +17,19 @@ import {
 import {
   appendChunk,
   deleteTurnsAfter,
+  getTraceCheckpoint,
   getTraceStatus,
   listSealedRuns,
   pruneSealedRuns,
   readMeta,
   readRun,
+  recordGameplayCommit,
   sealRun,
 } from '../aiTraceStore';
 import {
   BuildingType,
   DestroyBehavior,
+  Difficulty,
   Faction,
   GamePhase,
   TileType,
@@ -34,6 +39,8 @@ import {
 import type { Building, GameState, Tile, Unit } from '../types';
 import * as saveSystem from '../saveSystem';
 import { buildTraceExport } from '../aiTraceExport';
+import { getUnitRecruitCost } from '../resourceSystem';
+import { useAnimationStore } from '../animationStore';
 import { useDevOptionsStore } from '../devOptionsStore';
 import { useGameStore } from '../gameStore';
 import { useMenuStore } from '../menuStore';
@@ -321,6 +328,588 @@ beforeEach(() => {
 });
 
 describe('aiTrace recorder', () => {
+  it('records only an inserted paid recruit and links its actual resource mutations', async () => {
+    const slotId = 'slot_paid_recruitment';
+    const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2);
+    const farm = makeBuilding(BuildingType.FARM, Faction.PLAYER, 4, 2, { populationCount: 10 });
+    const initialState = makeState({ buildings: [barracks, farm], turn: 1 });
+    const cost = getUnitRecruitCost(initialState, UnitType.SPEARMAN)!;
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(initialState);
+
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].isDisabledForTurns = 1;
+      state.resources = { iron: cost.iron, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].isDisabledForTurns = 0;
+      state.resources = { iron: cost.iron - 1, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    useGameStore.setState((state) => {
+      state.buildings[farm.id].populationCount = 0;
+      state.resources = { iron: cost.iron, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    const barracksLimit = BUILDING_DEFINITIONS[BuildingType.BARRACKS]!.unitLimit!;
+    useGameStore.setState((state) => {
+      state.buildings[farm.id].populationCount = 100;
+      for (let index = 0; index < barracksLimit; index += 1) {
+        const existing = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, index, 5);
+        state.units[existing.id] = existing;
+      }
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(barracksLimit);
+
+    useGameStore.setState((state) => {
+      for (const unitId of Object.keys(state.units)) delete state.units[unitId];
+      state.buildings[barracks.id].lastRecruitmentTurn = 1;
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    const blocker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 2, 2);
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].lastRecruitmentTurn = 0;
+      state.units[blocker.id] = blocker;
+      state.grid[2][2].unitId = blocker.id;
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(1);
+    useGameStore.setState((state) => {
+      delete state.units[blocker.id];
+      state.grid[2][2].unitId = null;
+    });
+
+    useGameStore.setState({ resources: { iron: cost.iron, wood: cost.wood } });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgerEvents = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgerEvents).toHaveLength(1);
+    const ledger = ledgerEvents[0].payload;
+    const acquisitions = ledger.acquisitions as Record<string, unknown>[];
+    expect(acquisitions).toHaveLength(1);
+    const acquisition = acquisitions[0];
+    expect(acquisition).toMatchObject({
+      id: expect.any(String),
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      acquisitionKind: 'PAID_RECRUITMENT',
+      turn: 1,
+      phase: 'PLAYER',
+      spawnBuildingId: barracks.id,
+      spawnBuildingKnown: true,
+      sourceBuilding: {
+        applicable: true,
+        known: true,
+        id: barracks.id,
+        type: BuildingType.BARRACKS,
+      },
+      actualCost: { iron: cost.iron, wood: cost.wood, crystals: 0 },
+    });
+    const transactions = ledger.resourceTransactions as Array<Record<string, unknown>>;
+    const transactionIds = acquisition.resourceTransactionIds as string[];
+    expect(transactions.map((transaction) => transaction.id)).toEqual(transactionIds);
+    expect(transactions.map((transaction) => [transaction.resource, transaction.amount])).toEqual([
+      ['IRON', -cost.iron],
+      ['WOOD', -cost.wood],
+    ]);
+    expect(useGameStore.getState().gameStats.unitsRecruited).toBe(1);
+  });
+
+  it('records Crystal Khyron recruitment with the chamber and crystal transaction', async () => {
+    const slotId = 'slot_crystal_recruitment';
+    const chamber = makeBuilding(
+      BuildingType.CRYSTAL_CHAMBER,
+      Faction.PLAYER,
+      2,
+      2,
+      { resonanceTurnsRemaining: 1 },
+    );
+    const initialState = makeState({ buildings: [chamber], turn: 1 });
+    const cost = getUnitRecruitCost(initialState, UnitType.CRYSTAL_KHYRON)!;
+    initialState.resources = { iron: cost.iron, wood: cost.wood };
+    initialState.arcaneCrystals = cost.crystals;
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(initialState);
+
+    useGameStore.getState().recruitUnit(chamber.id, UnitType.CRYSTAL_KHYRON);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const acquisition = (ledger.acquisitions as Record<string, unknown>[])[0];
+    expect(acquisition).toMatchObject({
+      type: UnitType.CRYSTAL_KHYRON,
+      acquisitionKind: 'PAID_RECRUITMENT',
+      turn: 1,
+      phase: 'PLAYER',
+      sourceBuilding: {
+        applicable: true,
+        known: true,
+        id: chamber.id,
+        type: BuildingType.CRYSTAL_CHAMBER,
+      },
+      actualCost: { iron: cost.iron, wood: cost.wood, crystals: cost.crystals },
+    });
+    const transactions = ledger.resourceTransactions as Array<Record<string, unknown>>;
+    const crystalTransaction = transactions.find((transaction) => transaction.resource === 'CRYSTALS');
+    expect(crystalTransaction).toMatchObject({
+      amount: -cost.crystals,
+      source: 'RECRUITMENT',
+      entityId: chamber.id,
+      entityKind: 'building',
+    });
+    expect(acquisition.resourceTransactionIds).toContain(crystalTransaction?.id);
+  });
+
+  it('saves observed opening and terminal roster snapshots from their matching states', async () => {
+    const slotId = 'slot_recruitment_boundary_snapshots';
+    const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2);
+    const guard = makeUnit(UnitType.GUARD, Faction.PLAYER, 3, 3);
+    const khyron = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 4, 3);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [guard, khyron], buildings: [barracks], turn: 1 }));
+
+    useGameStore.getState().saveGame();
+    const openingRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+        .some((boundary) => boundary.checkpointKind === 'TURN_OPENING')).toBe(true);
+      return currentRun;
+    });
+    const openingBoundary = openingRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+      .find((boundary) => boundary.checkpointKind === 'TURN_OPENING')!;
+    expect(openingBoundary.turn).toBe(1);
+    expect(openingBoundary.state.recruitmentSnapshot).toMatchObject({
+      snapshotStatus: 'observed',
+      rosterComposition: [
+        { faction: Faction.PLAYER, type: UnitType.CRYSTAL_KHYRON, count: 1 },
+        { faction: Faction.PLAYER, type: UnitType.GUARD, count: 1 },
+      ],
+    });
+    expect(
+      (openingBoundary.state.recruitmentSnapshot as Record<string, unknown>)
+        .recruitmentBuildings,
+    ).toMatchObject({
+      identities: [{ id: barracks.id, type: BuildingType.BARRACKS }],
+    });
+
+    useGameStore.setState({ turn: 83, phase: GamePhase.GAME_OVER, gameOverCause: 'ENEMY' });
+    useGameStore.getState().saveGame();
+    const terminalRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+        .some((boundary) => boundary.checkpointKind === 'TERMINAL')).toBe(true);
+      return currentRun;
+    });
+    const terminalBoundary = terminalRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+      .find((boundary) => boundary.checkpointKind === 'TERMINAL')!;
+    expect(terminalBoundary.turn).toBe(83);
+    expect(terminalBoundary.state.recruitmentSnapshot).toMatchObject({
+      snapshotStatus: 'observed',
+    });
+  });
+
+  it('records one canonical player attack and death before animation replay, without AI rows', async () => {
+    const slotId = 'slot_canonical_attack';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const defender = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.LAVA_GRUNT], currentHp: 1 },
+    } as Partial<Unit>);
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, defender], buildings, turn: 8 }));
+    const baselineStats = makeGameStats();
+    await recordGameplayCommit({
+      slotId,
+      turn: 8,
+      phase: 'PLAYER',
+      kind: 'RECORDING_STATUS',
+      payload: { enabled: true, recordingBaseline: true, gameStats: baselineStats },
+      commitId: 'ledger-baseline',
+      boundary: {
+        turn: 8,
+        phase: 'PLAYER',
+        gamePhase: 'PLAYER_TURN',
+        stateToken: 'ledger-baseline',
+        lastCommittedEventSequence: 0,
+        state: { gameStats: baselineStats },
+        snapshotRole: 'recording-baseline',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    useGameStore.getState().attackUnit(attacker.id, defender.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgerEvents = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgerEvents).toHaveLength(1);
+    const ledger = ledgerEvents[0].payload;
+    const action = ledger.action as Record<string, unknown>;
+    expect(action).toMatchObject({
+      actionKind: 'ATTACK_UNIT',
+      turn: 8,
+      phase: 'PLAYER',
+      playerInitiated: true,
+    });
+    expect((action.actor as Record<string, unknown>)).toMatchObject({
+      id: attacker.id,
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      entityKind: 'unit',
+    });
+    expect((ledger.exits as Record<string, unknown>[]).filter((exit) => exit.id === defender.id)).toHaveLength(1);
+    expect((ledger.damage as Record<string, unknown>[]).find((hit) =>
+      (hit.target as Record<string, unknown>).id === defender.id,
+    )).toMatchObject({ hpLost: 1, mechanism: 'direct', actualHpDeltaKnown: true });
+
+    const deathEvent = useAnimationStore.getState().eventQueue.find(
+      (event) => event.type === 'UNIT_DEATH' && event.unitId === defender.id,
+    );
+    expect(deathEvent).toBeDefined();
+    useGameStore.getState().applyEvent(deathEvent!);
+    const resolvedState = useAnimationStore.getState().resolvedState;
+    if (resolvedState) {
+      useGameStore.getState().setGameState(resolvedState, { gameplayAlreadyRecorded: true });
+    }
+    const finalStats = useGameStore.getState().gameStats;
+    await recordGameplayCommit({
+      slotId,
+      turn: 8,
+      phase: 'TRANSITION',
+      kind: 'SAVE_BOUNDARY',
+      payload: { gameStats: finalStats },
+      commitId: 'ledger-checkpoint',
+      boundary: {
+        turn: 8,
+        phase: 'TRANSITION',
+        gamePhase: 'ENEMY_TURN',
+        stateToken: 'ledger-checkpoint',
+        lastCommittedEventSequence: 0,
+        state: { gameStats: finalStats },
+        snapshotRole: 'checkpoint',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: true,
+      },
+    });
+    const savedCheckpoint = await getTraceCheckpoint(slotId);
+    await saveSlot({
+      id: slotId,
+      name: 'ledger checkpoint',
+      state: { ...makeState({ turn: 8 }), gameStats: finalStats },
+      checkpoint: savedCheckpoint,
+    });
+
+    const exported = JSON.parse(await (await buildTraceExport(slotId, 'full'))!.blob.text()) as {
+      rows: unknown[];
+      gameplay: {
+        ledgerSummary: {
+          perTurn: Array<Record<string, unknown>>;
+          legacyGameStats: {
+            boundaryDelta: Record<string, number> | null;
+            eventDeltas: Record<string, number> | null;
+          };
+        };
+      };
+    };
+    expect(exported.rows).toHaveLength(0);
+    expect(exported.gameplay.ledgerSummary.perTurn[0]).toMatchObject({
+      playerInitiatedAttackCount: 1,
+      creditedPlayerKills: 1,
+    });
+    expect(exported.gameplay.ledgerSummary.legacyGameStats.boundaryDelta?.unitsKilled).toBe(1);
+    expect(exported.gameplay.ledgerSummary.legacyGameStats.eventDeltas?.unitsKilled).toBe(1);
+  });
+
+  it('records one successful spell cast with cost and excludes a failed cast', async () => {
+    const slotId = 'slot_canonical_spell';
+    const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 7);
+    const target = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 5, 7);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, target],
+        buildings: [
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+        turn: 9,
+      }),
+      unlockedSpells: ['STONE_SKIN'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'STONE_SKIN' },
+    });
+
+    useGameStore.getState().castSpell({ x: target.position.x, y: target.position.y });
+
+    const successfulRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    let actions = successfulRun.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      actionKind: 'CAST_SPELL',
+      spellId: 'STONE_SKIN',
+      playerInitiated: true,
+      cost: MAGE.SPELL_CAST_CRYSTAL_COST,
+    });
+
+    useGameStore.setState({
+      pendingSpellCast: { mageId: mage.id, spellId: 'STONE_SKIN' },
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      unlockedSpells: ['STONE_SKIN'],
+    });
+    useGameStore.getState().castSpell({ x: 0, y: 0 });
+    const failedRun = await readRun(slotId);
+    actions = failedRun.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
+    expect(actions).toHaveLength(1);
+  });
+
+  it('records debug resource grants and both gross legs of a market trade', async () => {
+    const slotId = 'slot_resource_transactions';
+    const trader = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const market = makeBuilding(BuildingType.MARKET, Faction.PLAYER, 4, 7, {
+      marketOffersInitialized: true,
+      marketResourceSlots: [{
+        give: { currency: 'IRON', amount: 3 },
+        gain: { currency: 'WOOD', amount: 2 },
+      }],
+      marketSpecialistSlots: [],
+    });
+    const state = makeState({ units: [trader], buildings: [market] });
+    state.resources = { iron: 10, wood: 1 };
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(state);
+
+    useGameStore.getState().debugAddResources();
+    useGameStore.getState().openMarket(trader.id, market.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      const ledgerEvents = currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+      expect(ledgerEvents.length).toBeGreaterThanOrEqual(2);
+      return currentRun;
+    });
+    const transactions = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[]);
+
+    expect(transactions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ resource: 'IRON', amount: 10, source: 'DEBUG' }),
+      expect.objectContaining({ resource: 'WOOD', amount: 10, source: 'DEBUG' }),
+      expect.objectContaining({ resource: 'IRON', amount: -3, source: 'MARKET', entityId: market.id }),
+      expect.objectContaining({ resource: 'WOOD', amount: 2, source: 'MARKET', entityId: market.id }),
+    ]));
+    const marketTransactions = transactions.filter((entry) => entry.source === 'MARKET');
+    expect(marketTransactions).toHaveLength(2);
+    expect(marketTransactions.every((entry) => typeof entry.actionId === 'string')).toBe(true);
+
+    const exported = JSON.parse(await (await buildTraceExport(slotId, 'full'))!.blob.text()) as {
+      rows: unknown[];
+      gameplay: {
+        ledgerSummary: {
+          resourceLedger: {
+            schemaVersion: number;
+            transactions: Array<Record<string, unknown>>;
+            commitDiscrepancies: unknown[];
+          };
+        };
+      };
+    };
+    expect(exported.rows).toHaveLength(0);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.schemaVersion).toBe(RESOURCE_LEDGER_SCHEMA_VERSION);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.transactions).toHaveLength(4);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.commitDiscrepancies).toHaveLength(0);
+  });
+
+  it('records shield absorption separately from actual HP loss', async () => {
+    const slotId = 'slot_canonical_shield';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const shielded = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6, { arcaneShieldHp: 1000 });
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, shielded], buildings, turn: 10 }));
+    useGameStore.getState().attackUnit(attacker.id, shielded.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const shieldHit = (ledger.damage as Record<string, unknown>[]).find((entry) =>
+      (entry.target as Record<string, unknown>).id === shielded.id,
+    );
+    expect(shieldHit).toMatchObject({ hpLost: 0, actualHpDeltaKnown: true });
+    expect(shieldHit!.shieldAbsorbed).toBeGreaterThan(0);
+  });
+
+  it('records a neutralized watchtower as a distinct building exit', async () => {
+    const slotId = 'slot_watchtower_neutralized';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const watchtower = makeBuilding(BuildingType.WATCHTOWER, Faction.ENEMY, 4, 6, { hp: 1 });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({
+      units: [attacker],
+      buildings: [
+        watchtower,
+        makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+        makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+      ],
+      turn: 13,
+    }));
+
+    useGameStore.getState().attackBuilding(attacker.id, watchtower.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect((ledger.buildingExits as Record<string, unknown>[]).find((exit) => exit.id === watchtower.id))
+      .toMatchObject({ cause: 'neutralization', exitKind: 'neutralization' });
+  });
+
+  it('records an Explode sacrifice as an exit without fabricated damage', async () => {
+    const slotId = 'slot_explode_sacrifice';
+    const mage = makeUnit(UnitType.EMBER_CULTIST, Faction.PLAYER, 4, 7);
+    const sacrifice = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 6);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 6, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.LAVA_GRUNT], currentHp: 1 },
+    } as Partial<Unit>);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, sacrifice, enemy],
+        buildings: [
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+        turn: 11,
+      }),
+      unlockedSpells: ['EXPLODE'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'EXPLODE' },
+    });
+
+    useGameStore.getState().castSpell({ ...sacrifice.position });
+    expect(useGameStore.getState().units[sacrifice.id]).toBeUndefined();
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect((ledger.exits as Record<string, unknown>[]).find((exit) => exit.id === sacrifice.id))
+      .toMatchObject({ cause: 'sacrifice', exitKind: 'death', credited: false });
+    expect((ledger.damage as Record<string, unknown>[]).some((entry) =>
+      (entry.target as Record<string, unknown>).id === sacrifice.id,
+    )).toBe(false);
+    expect((ledger.damage as Record<string, unknown>[]).find((entry) =>
+      (entry.target as Record<string, unknown>).id === enemy.id,
+    )).toMatchObject({ hpLost: 1, mechanism: 'spell' });
+  });
+
+  it('keeps enemy-phase damage and deaths on the turn where the enemy resolution began', async () => {
+    const slotId = 'slot_enemy_lifecycle';
+    const player = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 5, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.SPEARMAN], currentHp: 1 },
+    } as Partial<Unit>);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({
+      units: [player, enemy],
+      buildings: [
+        makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+        makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+      ],
+      turn: 12,
+    }));
+
+    useGameStore.getState().endPlayerTurn();
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER' && event.phase === 'ENEMY')).toBe(true);
+      return currentRun;
+    });
+    const enemyLedgerEvent = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER' && event.phase === 'ENEMY')!;
+    expect(enemyLedgerEvent.id).toContain(':12:');
+    expect((enemyLedgerEvent.payload.exits as Record<string, unknown>[]).find((exit) => exit.id === player.id))
+      .toMatchObject({ exitKind: 'death', cause: 'combat' });
+    expect((enemyLedgerEvent.payload.damage as Record<string, unknown>[]).some((entry) =>
+      (entry.target as Record<string, unknown>).id === player.id,
+    )).toBe(true);
+  });
+
   it('pins ACTION_TABLE to the EnemyActionType order', () => {
     expect(ACTION_TABLE.slice(0, 26)).toEqual([...ENEMY_ACTION_TYPES]);
   });
@@ -506,6 +1095,96 @@ describe('aiTrace recorder', () => {
     expect(secondRows.some((row) => row[2] >= meta!.nextUnitIndex)).toBe(true);
   });
 
+  it('preserves canonical identity when an indexed unit dies the next turn after reload', async () => {
+    const slotId = 'slot_death_after_reload';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4, { level: 2 });
+    const firstCollector = new AiTraceCollector(12, slotId);
+    firstCollector.registerUnit(unit);
+    const firstChunk = firstCollector.finish(makeChunk(slotId, 12, [
+      12, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    await appendChunk(slotId, firstChunk);
+    const persisted = await readMeta(slotId);
+    expect(persisted?.knownUnitRows['0']?.[2]).toBe(UnitType.LAVA_GRUNT);
+
+    const resumedCollector = new AiTraceCollector(13, slotId, {
+      nextUnitIndex: persisted!.nextUnitIndex,
+      nextBuildingIndex: persisted!.nextBuildingIndex,
+      unitIds: persisted!.unitIds,
+      buildingIds: persisted!.buildingIds,
+      knownUnitRows: persisted!.knownUnitRows,
+      unitRegistry: persisted!.unitRegistry,
+      buildingTypes: persisted!.buildingTypes,
+    });
+    resumedCollector.markDeath(unit.id, 'KILLED');
+    const deathChunk = resumedCollector.finish(makeChunk(slotId, 13, [
+      13, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    await appendChunk(slotId, deathChunk);
+
+    expect(deathChunk.rows).toHaveLength(0);
+    expect(deathChunk.units).toEqual([
+      [0, unit.id, UnitType.LAVA_GRUNT, 12, null, 4, 4, 13, 'KILLED', 2],
+    ]);
+  });
+
+  it('records a complete identity when a new unit dies before acting or being indexed', () => {
+    const slotId = 'slot_unindexed_death';
+    const unit = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 6, 8, { level: 3 });
+    const collector = new AiTraceCollector(21, slotId);
+    collector.markDeath(unit.id, 'KILLED', unit);
+    const chunk = collector.finish(makeChunk(slotId, 21, [
+      21, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    expect(chunk.rows).toHaveLength(0);
+    expect(chunk.units[0]).toEqual([0, unit.id, UnitType.SPEARMAN, 21, null, 6, 8, 21, 'KILLED', 3]);
+    expect(chunk.unitRegistry?.[0]).toMatchObject({
+      id: unit.id,
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      exitCause: 'KILLED',
+      exitKind: 'death',
+    });
+  });
+
+  it('separates first observation from a confirmed recruitment turn', () => {
+    const slotId = 'slot_late_first_observation';
+    const guard = makeUnit(UnitType.GUARD, Faction.PLAYER, 7, 9, { recruitedOnTurn: 1 });
+    const collector = new AiTraceCollector(33, slotId);
+    collector.registerUnit(guard);
+    const chunk = collector.finish(makeChunk(slotId, 33, [
+      33, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], guard.id).summary);
+
+    expect(chunk.unitRegistry?.[0]).toMatchObject({
+      id: guard.id,
+      firstObservedTurn: 33,
+      spawnTurn: 1,
+      faction: Faction.PLAYER,
+    });
+  });
+
+  it('registers a living non-acting unit in the traced run roster', () => {
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4);
+    const untouched = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 8, 12);
+    const result = runEnemyTurn(makeState({ units: [enemy, untouched] }), {
+      trace: true,
+      slotId: 'slot_surviving_khyron',
+    });
+    const identity = result.trace?.unitRegistry?.find((entry) => entry.id === untouched.id);
+
+    expect(identity).toMatchObject({
+      type: UnitType.CRYSTAL_KHYRON,
+      faction: Faction.PLAYER,
+      exitTurn: null,
+    });
+    expect(result.trace?.rows.some((row) => row[2] === identity?.uIdx)).toBe(false);
+  });
+
   it('deleteTurnsAfter removes later chunks and leaves earlier ones', async () => {
     const slotId = 'slot_trim';
     await appendChunk(slotId, makeChunk(slotId, 1, [1, 1, 0, 0, 1, null, [0], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0, [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null]));
@@ -514,6 +1193,91 @@ describe('aiTrace recorder', () => {
     await deleteTurnsAfter(slotId, 1);
     const { chunks } = await readRun(slotId);
     expect(chunks.map((chunk) => chunk.turn)).toEqual([1]);
+  });
+
+  it('unseals a terminal run when rollback removes its terminal boundary', async () => {
+    const slotId = 'slot_rollback_terminal_trace';
+    await saveSlot({ id: slotId, name: 'Rollback terminal', state: makeState({ turn: 1 }) });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'SAVE_BOUNDARY',
+      payload: {},
+      commitId: 'player-checkpoint',
+      boundary: {
+        turn: 1,
+        phase: 'PLAYER',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken: 'player-checkpoint',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 2,
+      phase: 'TRANSITION',
+      kind: 'TERMINAL',
+      payload: { cause: 'ENEMY' },
+      commitId: 'terminal-event',
+      boundary: {
+        turn: 2,
+        phase: 'TRANSITION',
+        gamePhase: GamePhase.GAME_OVER,
+        stateToken: 'terminal-checkpoint',
+        lastCommittedEventSequence: 1,
+        state: { units: [], buildings: [] },
+        terminalCause: 'ENEMY',
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await sealRun(slotId, 'DEFEAT', 2);
+
+    await deleteTurnsAfter(slotId, 1, { lastCommittedEventSequence: 1 });
+
+    expect((await readMeta(slotId))?.sealed).toBe(false);
+    expect(await listSealedRuns()).not.toContainEqual(expect.objectContaining({ slotId }));
+  });
+
+  it('rollback removes future death and maximum-level metadata without changing the unit index', async () => {
+    const slotId = 'slot_identity_rollback';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 3, { level: 2 });
+    const firstCollector = new AiTraceCollector(1, slotId);
+    firstCollector.registerUnit(unit);
+    await appendChunk(slotId, firstCollector.finish(makeChunk(slotId, 1, [
+      1, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary));
+    const persisted = await readMeta(slotId);
+    const futureUnit = { ...unit, level: 5 };
+    const futureCollector = new AiTraceCollector(2, slotId, {
+      nextUnitIndex: persisted!.nextUnitIndex,
+      nextBuildingIndex: persisted!.nextBuildingIndex,
+      unitIds: persisted!.unitIds,
+      buildingIds: persisted!.buildingIds,
+      knownUnitRows: persisted!.knownUnitRows,
+      unitRegistry: persisted!.unitRegistry,
+      buildingTypes: persisted!.buildingTypes,
+    });
+    futureCollector.unitIndex(futureUnit);
+    futureCollector.markDeath(unit.id, 'KILLED');
+    await appendChunk(slotId, futureCollector.finish(makeChunk(slotId, 2, [
+      2, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary));
+
+    await deleteTurnsAfter(slotId, 1);
+    const rolledBackMeta = await readMeta(slotId);
+    expect(rolledBackMeta?.unitIds[unit.id]).toBe(0);
+    expect(rolledBackMeta?.knownUnitRows['0']?.[7]).toBe(-1);
+    expect(rolledBackMeta?.knownUnitRows['0']?.[9]).toBe(2);
+    expect(rolledBackMeta?.unitRegistry[unit.id]?.exitTurn).toBeNull();
+    expect(rolledBackMeta?.unitRegistry[unit.id]?.maxLevel).toBe(2);
   });
 
   it('deleteSlot on an unsealed trace clears trace chunks and the meta record', async () => {
@@ -563,8 +1327,409 @@ describe('aiTrace recorder', () => {
   it('sets STOPPED_QUOTA on write failure and does not throw into the caller', async () => {
     const spy = vi.spyOn(saveSystem, 'openSaveDb').mockRejectedValue(new DOMException('quota', 'QuotaExceededError'));
     await expect(appendChunk('slot_quota', makeChunk('slot_quota', 1, [1, 1, 0, 0, 1, null, [0], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0, [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null]))).resolves.toBeUndefined();
+    await expect(recordGameplayCommit({
+      slotId: 'slot_quota',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { committed: true },
+    })).resolves.toBeUndefined();
     expect(getTraceStatus()).toBe('STOPPED_QUOTA');
     spy.mockRestore();
+  });
+
+  it('exports unavailable coverage after a failed write within an otherwise recorded period', async () => {
+    const slotId = 'slot_unavailable_interval';
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 1 },
+      commitId: 'turn-1',
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 3,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 3 },
+      commitId: 'turn-3',
+    });
+    const openSpy = vi.spyOn(saveSystem, 'openSaveDb').mockRejectedValue(
+      new DOMException('quota', 'QuotaExceededError'),
+    );
+    await recordGameplayCommit({
+      slotId,
+      turn: 2,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 2 },
+      commitId: 'turn-2',
+    });
+    openSpy.mockRestore();
+
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      meta: { traceWriteStatus: string };
+      gameplay: { coverageIntervals: Array<{ turn: number; player: string }> };
+    };
+    expect(json.meta.traceWriteStatus).toBe('STOPPED_QUOTA');
+    expect(json.gameplay.coverageIntervals.find((entry) => entry.turn === 2)?.player).toBe('unavailable');
+  });
+
+  it('isolates gameplay streams by slot and marks disabled coverage explicitly', async () => {
+    await recordGameplayCommit({
+      slotId: 'slot_enabled',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { action: 'move' },
+      commitId: 'same-local-id',
+    });
+    await recordGameplayCommit({
+      slotId: 'slot_disabled',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'RECORDING_STATUS',
+      payload: { enabled: false },
+      commitId: 'same-local-id',
+      enabled: false,
+      coverage: 'disabled',
+      coverageReason: 'Recording disabled for this period.',
+    });
+
+    const enabled = await readRun('slot_enabled');
+    const disabled = await readRun('slot_disabled');
+    expect(enabled.gameplaySegments[0].events).toHaveLength(1);
+    expect(enabled.gameplaySegments[0].coverage.player).toBe('partial');
+    expect(disabled.gameplaySegments[0].coverage.enabled).toBe(false);
+    expect(disabled.gameplaySegments[0].coverage.player).toBe('disabled');
+    expect(disabled.gameplaySegments[0].coverage.reasons).toContain('Recording disabled for this period.');
+  });
+
+  it('distinguishes a continuously observed completed phase from a partial phase', async () => {
+    await recordGameplayCommit({
+      slotId: 'slot_complete_coverage',
+      turn: 1,
+      phase: 'ENEMY',
+      kind: 'TURN_BOUNDARY',
+      payload: { boundary: 'ENEMY_START' },
+      commitId: 'enemy-start',
+      completePhases: ['PLAYER'],
+    });
+    await recordGameplayCommit({
+      slotId: 'slot_partial_coverage',
+      turn: 1,
+      phase: 'ENEMY',
+      kind: 'TURN_BOUNDARY',
+      payload: { boundary: 'ENEMY_START' },
+      commitId: 'enemy-start-partial',
+      coverageReason: 'Recording enabled at this point, earlier turns may be missing.',
+      completePhases: ['PLAYER'],
+    });
+
+    expect((await readRun('slot_complete_coverage')).gameplaySegments[0].coverage.player).toBe('complete');
+    expect((await readRun('slot_partial_coverage')).gameplaySegments[0].coverage.player).toBe('partial');
+  });
+
+  it('quantifies gameplay storage for a 175-turn mobile-sized action stream', async () => {
+    const slotId = 'slot_gameplay_mobile_sized';
+    const turns = 175;
+    const actionsPerTurn = 20;
+    for (let turn = 1; turn <= turns; turn += 1) {
+      for (let action = 0; action < actionsPerTurn; action += 1) {
+        await recordGameplayCommit({
+          slotId,
+          turn,
+          phase: 'PLAYER',
+          kind: 'STATE_PATCH',
+          payload: {
+            changes: {
+              [`unit-${action}`]: {
+                position: { x: action % MAP.GRID_WIDTH, y: turn % MAP.GRID_HEIGHT },
+                hp: 10 - (action % 4),
+              },
+            },
+          },
+          commitId: `${turn}-${action}`,
+        });
+      }
+    }
+
+    const { meta, gameplaySegments } = await readRun(slotId);
+    const serializedBytes = gameplaySegments.reduce(
+      (sum, segment) => sum + new TextEncoder().encode(JSON.stringify(segment)).byteLength,
+      0,
+    );
+    expect(meta?.gameplayEventCount).toBe(turns * actionsPerTurn);
+    expect(meta?.gameplayByteEstimate).toBe(serializedBytes);
+    expect(meta?.gameplayByteEstimate).toBeLessThan(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES);
+  });
+
+  it('caps detailed gameplay bytes without dropping a boundary or hiding the coverage gap', async () => {
+    const slotId = 'slot_gameplay_capped';
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'TRANSITION',
+      kind: 'SAVE_BOUNDARY',
+      payload: { details: 'x'.repeat(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES) },
+      commitId: 'over-cap-boundary',
+      boundary: {
+        turn: 1,
+        phase: 'TRANSITION',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken: 'boundary-kept-after-cap',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    const { meta, gameplaySegments } = await readRun(slotId);
+    expect(gameplaySegments[0].events).toHaveLength(0);
+    expect(gameplaySegments[0].boundaries).toHaveLength(1);
+    expect(gameplaySegments[0].coverage.transition).toBe('capped');
+    expect(meta?.gameplayCapped).toBe(true);
+    expect(meta?.gameplayCapBytes).toBe(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES);
+    expect(getTraceStatus()).toBe('CAPPED');
+  });
+
+  it('snapshots commit payloads before asynchronous writes can retain caller references', async () => {
+    const payload = { target: 'unit-before' };
+    const pending = recordGameplayCommit({
+      slotId: 'slot_payload_snapshot',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload,
+      commitId: 'snapshot-payload',
+    });
+    payload.target = 'unit-after';
+    await pending;
+
+    const { gameplaySegments } = await readRun('slot_payload_snapshot');
+    expect(gameplaySegments[0].events[0].payload).toEqual({ target: 'unit-before' });
+  });
+
+  it('uses the exact saved boundary when multiple capped checkpoints share one event sequence', async () => {
+    const slotId = 'slot_capped_same_sequence';
+    const originalCap = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+    (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = 1;
+    try {
+      for (const checkpointId of ['cap-1', 'cap-2', 'cap-3']) {
+        await recordGameplayCommit({
+          slotId,
+          turn: 8,
+          phase: 'PLAYER',
+          kind: 'SAVE_BOUNDARY',
+          payload: { reason: checkpointId },
+          commitId: checkpointId,
+          boundary: {
+            turn: 8,
+            phase: 'PLAYER',
+            gamePhase: GamePhase.PLAYER_TURN,
+            stateToken: checkpointId,
+            lastCommittedEventSequence: 0,
+            state: { checkpointId },
+            terminalCause: null,
+            includesPlayerPhase: true,
+            pendingTransition: false,
+          },
+        });
+      }
+
+      await deleteTurnsAfter(slotId, 8, {
+        checkpointId: 'cap-2',
+        lastCommittedEventSequence: 0,
+      });
+      const { gameplaySegments } = await readRun(slotId);
+      expect(gameplaySegments[0].boundaries.map((boundary) => boundary.stateToken)).toEqual(['cap-1', 'cap-2']);
+    } finally {
+      (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = originalCap;
+    }
+  });
+
+  it('correlates a T176 player checkpoint with a preceding T175 AI summary', async () => {
+    const slotId = 'slot_gameplay_checkpoint';
+    const t175 = makeState({ turn: 175 });
+    await saveSlot({ id: slotId, name: 'checkpoint', state: t175 });
+    const aiChunk = makeChunk(slotId, 175, [
+      175, 1, 0, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    await appendChunk(slotId, aiChunk);
+    const t176Boundary = {
+      turn: 176,
+      phase: 'PLAYER' as const,
+      gamePhase: GamePhase.PLAYER_TURN,
+      stateToken: 'checkpoint-t176',
+      lastCommittedEventSequence: 0,
+      state: { units: [], buildings: [], resources: {} },
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    };
+    await recordGameplayCommit({
+      slotId,
+      turn: 176,
+      phase: 'PLAYER',
+      kind: 'SAVE_BOUNDARY',
+      payload: { savedState: true },
+      commitId: t176Boundary.stateToken,
+      boundary: t176Boundary,
+    });
+    const checkpoint = await getTraceCheckpoint(slotId);
+    const savedT176 = makeState({ turn: 176 });
+    await saveSlot({ id: slotId, name: 'checkpoint', state: savedT176, checkpoint: checkpoint ?? undefined });
+
+    expect((await readRun(slotId)).chunks.map((chunk) => chunk.turn)).toEqual([175]);
+    expect(await getSlotCheckpoint(slotId)).toMatchObject({
+      runId: checkpoint?.runId,
+      turn: 176,
+      phase: GamePhase.PLAYER_TURN,
+      lastCommittedEventSequence: checkpoint?.lastCommittedEventSequence,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+      verified: true,
+    });
+  });
+
+  it('persists terminal enemy cause and a terminal player action without an AI chunk', async () => {
+    const slotId = 'slot_terminal_player';
+    await saveSlot({ id: slotId, name: 'terminal', state: makeState({ turn: 34 }) });
+    const boundary = {
+      turn: 34,
+      phase: 'TRANSITION' as const,
+      gamePhase: GamePhase.GAME_OVER,
+      stateToken: 'terminal-enemy-boundary',
+      lastCommittedEventSequence: 0,
+      state: { units: [], buildings: [] },
+      terminalCause: 'ENEMY',
+      runCompleted: true,
+      runOutcome: 'DEFEAT' as const,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    };
+    await recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'PLAYER',
+      kind: 'COMMITTED_EVENTS',
+      payload: { events: [{ type: 'PLAYER_ATTACK', attackerId: 'player', defenderId: 'last-stronghold' }] },
+      commitId: 'terminal-action',
+      boundary,
+    });
+    const { meta, chunks, gameplaySegments } = await readRun(slotId);
+    expect(meta?.firstTurn).toBe(-1);
+    expect(chunks).toHaveLength(0);
+    expect(gameplaySegments[0].events[0]).toMatchObject({
+      phase: 'PLAYER',
+      kind: 'COMMITTED_EVENTS',
+      sequence: 1,
+    });
+    expect(gameplaySegments[0].boundaries[0]).toMatchObject({
+      turn: 34,
+      gamePhase: GamePhase.GAME_OVER,
+      terminalCause: 'ENEMY',
+      runCompleted: true,
+      runOutcome: 'DEFEAT',
+      includesPlayerPhase: true,
+      pendingTransition: false,
+      lastCommittedEventSequence: 1,
+    });
+    expect(await getTraceCheckpoint(slotId)).toMatchObject({
+      runCompleted: true,
+      runOutcome: 'DEFEAT',
+      terminalCause: 'ENEMY',
+    });
+  });
+
+  it('deduplicates repeated commits and rewinds only events after the same-turn checkpoint', async () => {
+    const slotId = 'slot_gameplay_rollback';
+    await saveSlot({ id: slotId, name: 'rollback', state: makeState({ turn: 34 }) });
+    const write = (commitId: string, stateToken: string) => recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { action: commitId },
+      commitId,
+      boundary: {
+        turn: 34,
+        phase: 'PLAYER',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken,
+        lastCommittedEventSequence: 0,
+        state: { action: commitId },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await write('action-1', 'checkpoint-1');
+    await write('action-1', 'checkpoint-1');
+    await write('action-2', 'checkpoint-2');
+    await deleteTurnsAfter(slotId, 34, { lastCommittedEventSequence: 1 });
+    let timeline = await readRun(slotId);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.commitId)).toEqual(['action-1']);
+    await write('replayed-action-2', 'replay-checkpoint');
+    timeline = await readRun(slotId);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.commitId)).toEqual([
+      'action-1',
+      'replayed-action-2',
+    ]);
+    expect(timeline.meta?.gameplayEventCount).toBe(2);
+    expect(timeline.meta?.gameplayRewindHistory).toEqual([
+      { turn: 34, removedAiChunks: 0, removedGameplayEvents: 1, removedBoundaries: 1 },
+    ]);
+  });
+
+  it('keeps gameplay events independently available beyond the AI-row cap across 175 turns', async () => {
+    const slotId = 'slot_gameplay_175';
+    await saveSlot({ id: slotId, name: 'long run', state: makeState({ turn: 1 }) });
+    for (let turn = 1; turn <= 175; turn += 1) {
+      await recordGameplayCommit({
+        slotId,
+        turn,
+        phase: turn === 175 ? 'PLAYER' : 'TRANSITION',
+        kind: 'STATE_PATCH',
+        payload: { turn },
+        commitId: `turn-${turn}`,
+      });
+    }
+    const aiChunk = makeChunk(slotId, 1, [
+      1, 1, 0, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    aiChunk.rows = Array.from({ length: AI_TRACE.MAX_ROWS }, () => [...aiChunk.rows[0]] as AiRow);
+    await appendChunk(slotId, aiChunk);
+    const oversizedAiChunk = makeChunk(slotId, 2, [
+      2, 1, 1, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    await appendChunk(slotId, oversizedAiChunk);
+    await recordGameplayCommit({
+      slotId,
+      turn: 175,
+      phase: 'TRANSITION',
+      kind: 'FINAL_TRANSITION',
+      payload: { afterAiRowCap: true },
+      commitId: 'after-ai-cap',
+    });
+
+    const { meta, chunks, gameplaySegments } = await readRun(slotId);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].rows).toHaveLength(AI_TRACE.MAX_ROWS);
+    expect(meta?.capped).toBe(true);
+    expect(gameplaySegments.reduce((sum, segment) => sum + segment.events.length, 0)).toBe(176);
+    expect(meta?.gameplayByteEstimate).toBeGreaterThan(0);
+    expect(meta?.firstGameplayTurn).toBe(1);
+    expect(meta?.lastGameplayTurn).toBe(175);
   });
 
   it('caps recording at MAX_ROWS without losing stored rows', async () => {
@@ -692,6 +1857,32 @@ describe('aiTrace recorder', () => {
     const third = await import('../devOptionsStore');
     expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(false);
     expect(third.useDevOptionsStore.getState().showAiScores).toBe(false);
+  });
+
+  it('creates a correlated initial checkpoint and explicit disabled coverage for a new run', async () => {
+    useDevOptionsStore.setState({ showAiScores: false, showRecruitingScores: false, recordAiTrace: false });
+    useMenuStore.setState({ screen: 'MENU', panel: 'ROOT', navDir: 'forward', activeSaveId: null });
+    await useGameStore.getState().newGameInSlot('Telemetry baseline', Difficulty.STANDARD);
+
+    const slotId = useMenuStore.getState().activeSaveId;
+    expect(slotId).toBeTruthy();
+    const checkpoint = await getSlotCheckpoint(slotId!);
+    const { meta, gameplaySegments } = await readRun(slotId!);
+
+    expect(checkpoint).toMatchObject({
+      runId: meta?.runId,
+      turn: 1,
+      phase: GamePhase.PLAYER_TURN,
+      verified: true,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+      runCompleted: false,
+      runOutcome: null,
+    });
+    expect(gameplaySegments[0].coverage.enabled).toBe(false);
+    expect(gameplaySegments[0].coverage.player).toBe('disabled');
+    expect((gameplaySegments[0].boundaries[0].state.units as unknown[]).length).toBeGreaterThan(0);
+    expect(await buildTraceExport(slotId!, 'full')).not.toBeNull();
   });
 
   it('keeps GameState identical with tracing on and off', () => {

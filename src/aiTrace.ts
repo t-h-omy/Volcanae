@@ -71,6 +71,9 @@ export const TERM_CODES = Object.freeze({
   OTHER: TERM_CODE_BY_NAME.get('OTHER') ?? -1,
 } as const);
 
+export const GAMEPLAY_TRACE_SCHEMA_VERSION = 3;
+export const RESOURCE_LEDGER_SCHEMA_VERSION = 1;
+
 export type AiRow = [
   t: number, s: number, uIdx: number, act: number,
   sc: number | null, d2: number | null, cand: number[],
@@ -95,6 +98,24 @@ export type AiUnitRow = [
   deathTurn: number, deathCause: string, maxLevel: number,
 ];
 
+export interface AiTraceUnitIdentity {
+  uIdx: number;
+  id: string;
+  type: string | null;
+  faction: Faction | null;
+  firstObservedTurn: number;
+  spawnTurn: number | null;
+  spawnBuildingId: string | null;
+  spawnBuildingKnown: boolean;
+  spawnPosition: [number, number] | null;
+  exitTurn: number | null;
+  exitCause: string | null;
+  exitKind: 'death' | 'despawn' | null;
+  exitType: string | null;
+  exitFaction: Faction | null;
+  maxLevel: number;
+}
+
 export interface AiThreatEntry {
   /** Enemy building id. */
   b: string;
@@ -113,6 +134,55 @@ export interface AiThreatEntry {
    * building this turn. Filled in at the end of the turn, from the rows.
    */
   def: number;
+}
+
+function cloneUnitIdentity(identity: AiTraceUnitIdentity): AiTraceUnitIdentity {
+  return {
+    ...identity,
+    spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null,
+  };
+}
+
+function createUnitIdentity(turn: number, index: number, unit: Unit): AiTraceUnitIdentity {
+  return {
+    uIdx: index,
+    id: unit.id,
+    type: unit.type,
+    faction: unit.faction,
+    firstObservedTurn: turn,
+    spawnTurn: typeof unit.recruitedOnTurn === 'number' && unit.recruitedOnTurn > 0
+      ? unit.recruitedOnTurn
+      : null,
+    spawnBuildingId: null,
+    spawnBuildingKnown: false,
+    spawnPosition: null,
+    exitTurn: null,
+    exitCause: null,
+    exitKind: null,
+    exitType: null,
+    exitFaction: null,
+    maxLevel: unit.level,
+  };
+}
+
+function identityFromLegacyRow(row: AiUnitRow): AiTraceUnitIdentity {
+  return {
+    uIdx: row[0],
+    id: row[1],
+    type: row[2] || null,
+    faction: null,
+    firstObservedTurn: row[3],
+    spawnTurn: null,
+    spawnBuildingId: row[4],
+    spawnBuildingKnown: false,
+    spawnPosition: null,
+    exitTurn: row[7] >= 0 ? row[7] : null,
+    exitCause: row[8] || null,
+    exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+    exitType: null,
+    exitFaction: null,
+    maxLevel: row[9],
+  };
 }
 
 export interface AiTurnSummary {
@@ -163,8 +233,86 @@ export interface AiTraceChunk {
   turn: number;
   rows: AiRow[];
   units: AiUnitRow[];
+  unitRegistry?: AiTraceUnitIdentity[];
   buildings: Array<[number, string, string]>;
   summary: AiTurnSummary;
+}
+
+export type GameplayTracePhase = 'PLAYER' | 'ENEMY' | 'TRANSITION';
+export type GameplayCoverage = 'complete' | 'partial' | 'missing' | 'unavailable' | 'disabled' | 'capped';
+
+export interface GameplayTraceEvent {
+  id: string;
+  commitId: string;
+  sequence: number;
+  phase: GameplayTracePhase;
+  kind: string;
+  gameVersion: string;
+  payload: Record<string, unknown>;
+}
+
+export interface GameplayResourceTransaction {
+  id: string;
+  resource: 'IRON' | 'WOOD' | 'CRYSTALS';
+  amount: number;
+  source: string;
+  phase: GameplayTracePhase;
+  actionId: string | null;
+  entityId: string | null;
+  entityKind: string | null;
+  upkeepDue?: number;
+  upkeepPaid?: number;
+  upkeepUnpaid?: number;
+}
+
+export interface GameplayBoundarySnapshot {
+  turn: number;
+  phase: GameplayTracePhase;
+  gamePhase: string;
+  stateToken: string;
+  lastCommittedEventSequence: number;
+  state: Record<string, unknown>;
+  snapshotRole?: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
+  checkpointKind?: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY';
+  terminalCause: string | null;
+  runCompleted?: boolean;
+  runOutcome?: 'VICTORY' | 'DEFEAT' | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+}
+
+export interface GameplayTraceSegment {
+  key: string;
+  slotId: string;
+  runId: string;
+  turn: number;
+  schemaVersion: number;
+  gameVersion: string;
+  events: GameplayTraceEvent[];
+  boundaries: GameplayBoundarySnapshot[];
+  commitIds: string[];
+  coverage: {
+    enabled: boolean;
+    player: GameplayCoverage;
+    enemy: GameplayCoverage;
+    transition: GameplayCoverage;
+    reasons: string[];
+  };
+}
+
+export interface TraceCheckpoint {
+  runId: string | null;
+  checkpointId: string | null;
+  turn: number;
+  phase: string;
+  lastCommittedEventSequence: number | null;
+  complete: boolean;
+  terminalCause: string | null;
+  runCompleted?: boolean;
+  runOutcome?: 'VICTORY' | 'DEFEAT' | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+  verified: boolean;
 }
 
 export interface AiTraceIndexSeed {
@@ -172,6 +320,11 @@ export interface AiTraceIndexSeed {
   nextBuildingIndex: number;
   unitIds: Record<string, number>;
   buildingIds: Record<string, number>;
+  knownUnitRows?: Record<string, AiUnitRow>;
+  unitRegistry?: Record<string, AiTraceUnitIdentity>;
+  gameplayLastEventSequence?: number;
+  gameplayByteEstimate?: number;
+  gameplayEventCount?: number;
 }
 
 export interface AiTraceMeta extends AiTraceIndexSeed {
@@ -194,6 +347,22 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   sealedAt: number;
   slotName: string;
   buildingTypes: Record<string, string>;
+  knownUnitRows: Record<string, AiUnitRow>;
+  unitRegistry: Record<string, AiTraceUnitIdentity>;
+  gameplayLastEventSequence: number;
+  gameplayByteEstimate: number;
+  gameplayEventByteEstimate: number;
+  gameplayCapBytes: number;
+  gameplayCapped: boolean;
+  gameplayEventCount: number;
+  firstGameplayTurn: number;
+  lastGameplayTurn: number;
+  gameplayRewindHistory: Array<{
+    turn: number;
+    removedAiChunks: number;
+    removedGameplayEvents: number;
+    removedBoundaries: number;
+  }>;
 }
 
 export interface AiDecisionArgs {
@@ -364,6 +533,8 @@ export class AiTraceCollector {
   private readonly unitIds = new Map<string, number>();
   private readonly buildingIds = new Map<string, number>();
   private readonly knownUnitRows = new Map<number, AiUnitRow>();
+  private readonly unitRegistry = new Map<string, AiTraceUnitIdentity>();
+  private readonly pendingUnitRegistry = new Map<string, AiTraceUnitIdentity>();
   private readonly knownBuildingTypes = new Map<string, string>();
   private nextUnitIndex: number;
   private nextBuildingIndex: number;
@@ -378,6 +549,12 @@ export class AiTraceCollector {
     this.slotId = slotId;
     for (const [id, index] of Object.entries(seed?.unitIds ?? {})) {
       this.unitIds.set(id, index);
+    }
+    for (const [index, row] of Object.entries(seed?.knownUnitRows ?? {})) {
+      this.knownUnitRows.set(Number(index), cloneUnitRow(row));
+    }
+    for (const [id, identity] of Object.entries(seed?.unitRegistry ?? {})) {
+      this.unitRegistry.set(id, cloneUnitIdentity(identity));
     }
     for (const [id, index] of Object.entries(seed?.buildingIds ?? {})) {
       this.buildingIds.set(id, index);
@@ -398,16 +575,40 @@ export class AiTraceCollector {
       const row = createUnitRow(this.turn, index, unit);
       this.knownUnitRows.set(index, row);
       this.pendingUnits.set(index, cloneUnitRow(row));
+      const identity = createUnitIdentity(this.turn, index, unit);
+      this.unitRegistry.set(unit.id, identity);
+      this.pendingUnitRegistry.set(unit.id, identity);
       return index;
     }
 
-    const existing = this.knownUnitRows.get(index) ?? createUnitRow(this.turn, index, unit);
+    const stored = this.knownUnitRows.get(index);
+    const existing = stored ? cloneUnitRow(stored) : createUnitRow(this.turn, index, unit);
+    if (!stored) {
+      this.knownUnitRows.set(index, cloneUnitRow(existing));
+      this.pendingUnits.set(index, cloneUnitRow(existing));
+    }
     if (unit.level > existing[9]) {
       existing[9] = unit.level;
       this.knownUnitRows.set(index, existing);
       this.pendingUnits.set(index, cloneUnitRow(existing));
     }
+    const identity = this.unitRegistry.get(unit.id);
+    if (!identity) {
+      const restoredIdentity = stored
+        ? identityFromLegacyRow(stored)
+        : createUnitIdentity(this.turn, index, unit);
+      this.unitRegistry.set(unit.id, restoredIdentity);
+      this.pendingUnitRegistry.set(unit.id, restoredIdentity);
+    } else if (unit.level > identity.maxLevel) {
+      const updatedIdentity = { ...identity, maxLevel: unit.level };
+      this.unitRegistry.set(unit.id, updatedIdentity);
+      this.pendingUnitRegistry.set(unit.id, updatedIdentity);
+    }
     return index;
+  }
+
+  registerUnit(unit: Unit): number {
+    return this.unitIndex(unit);
   }
 
   buildingIndex(buildingId: string, buildingType = ''): number {
@@ -469,14 +670,26 @@ export class AiTraceCollector {
     ]);
   }
 
-  markDeath(unitId: string, cause: string): void {
-    const index = this.unitIds.get(unitId);
+  markDeath(unitId: string, cause: string, unitSnapshot?: Unit): void {
+    const index = unitSnapshot ? this.registerUnit(unitSnapshot) : this.unitIds.get(unitId);
     if (index === undefined) return;
     const row = cloneUnitRow(this.knownUnitRows.get(index) ?? [index, unitId, '', this.turn, null, -1, -1, -1, '', 0]);
+    if (row[7] >= 0) return;
     row[7] = this.turn;
     row[8] = cause;
     this.knownUnitRows.set(index, row);
     this.pendingUnits.set(index, cloneUnitRow(row));
+    const identity = this.unitRegistry.get(unitId) ?? identityFromLegacyRow(row);
+    const updatedIdentity = {
+      ...identity,
+      exitTurn: this.turn,
+      exitCause: cause,
+      exitKind: cause === 'DESPAWN' ? 'despawn' : 'death',
+      exitType: unitSnapshot?.type ?? identity.exitType,
+      exitFaction: unitSnapshot?.faction ?? identity.exitFaction,
+    } satisfies AiTraceUnitIdentity;
+    this.unitRegistry.set(unitId, updatedIdentity);
+    this.pendingUnitRegistry.set(unitId, updatedIdentity);
   }
 
   finish(summary: AiTurnSummary): AiTraceChunk {
@@ -486,6 +699,9 @@ export class AiTraceCollector {
       turn: this.turn,
       rows: [...this.rows],
       units: [...this.pendingUnits.values()].sort((a, b) => a[0] - b[0]).map(cloneUnitRow),
+      unitRegistry: [...this.pendingUnitRegistry.values()]
+        .sort((a, b) => a.uIdx - b.uIdx)
+        .map(cloneUnitIdentity),
       buildings: [...this.pendingBuildings.values()].sort((a, b) => a[0] - b[0]),
       summary: {
         ...summary,
@@ -504,6 +720,8 @@ export class AiTraceCollector {
       nextBuildingIndex: this.nextBuildingIndex,
       unitIds: Object.fromEntries(this.unitIds.entries()),
       buildingIds: Object.fromEntries(this.buildingIds.entries()),
+      knownUnitRows: Object.fromEntries([...this.knownUnitRows.entries()].map(([index, row]) => [String(index), cloneUnitRow(row)])),
+      unitRegistry: Object.fromEntries([...this.unitRegistry.entries()].map(([id, identity]) => [id, cloneUnitIdentity(identity)])),
       buildingTypes: Object.fromEntries(this.knownBuildingTypes.entries()),
     };
   }
@@ -533,6 +751,17 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     nextBuildingIndex: 0,
     unitIds: {},
     buildingIds: {},
+    knownUnitRows: {},
+    unitRegistry: {},
+    gameplayLastEventSequence: 0,
+    gameplayByteEstimate: 0,
+    gameplayEventByteEstimate: 0,
+    gameplayCapBytes: AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES,
+    gameplayCapped: false,
+    gameplayEventCount: 0,
+    firstGameplayTurn: -1,
+    lastGameplayTurn: -1,
+    gameplayRewindHistory: [],
     buildingTypes: {},
   };
 }

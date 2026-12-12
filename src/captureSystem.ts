@@ -228,7 +228,7 @@ export function initiateCapture(
     if (building.type === BuildingType.STRONGHOLD) {
       updateZonesUnlocked(state);
       increaseEmberOnStrongholdCapture(state, building.position, events);
-      grantArcaneCrystals(state, TECH.CRYSTALS_ON_ZONE_STRONGHOLD);
+      grantArcaneCrystals(state, TECH.CRYSTALS_ON_ZONE_STRONGHOLD, 'STRONGHOLD_CAPTURE', undefined, building.id);
       // SP-21 Pathfinder: capturing a Stronghold reveals its zone, like building one
       if (isSpecialistEffectActive(state, 'STRONGHOLD_ZONE_REVEAL')) revealStrongholdZone(state, building.position);
     }
@@ -487,7 +487,7 @@ export function resolveCaptures(state: Draft<GameState>, events?: GameEvent[]): 
       if (building.type === BuildingType.STRONGHOLD) {
         updateZonesUnlocked(state);
         increaseEmberOnStrongholdCapture(state, building.position, events);
-        grantArcaneCrystals(state, TECH.CRYSTALS_ON_ZONE_STRONGHOLD);
+        grantArcaneCrystals(state, TECH.CRYSTALS_ON_ZONE_STRONGHOLD, 'STRONGHOLD_CAPTURE', undefined, building.id);
       }
 
       capturingUnit.hasCapturedThisTurn = true;

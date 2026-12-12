@@ -22,6 +22,7 @@ import {
   growHousePopulations,
   computeHomelessUnitIds,
   computeUntrainedUnitIds,
+  computeRecruitmentBoundarySnapshot,
   syncOvercapacityTags,
   areOvercapacityTagsInSync,
 } from './resourceSystem';
@@ -46,11 +47,11 @@ import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
 import type { Building, GameState, Position, TechId, SpellId, Unit } from './types';
 import type { GameEvent } from './gameEvents';
-import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS } from './gameConfig';
+import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS, TECH } from './gameConfig';
 import { RENDER } from '../config/render';
 import { ANIMATION } from '../config/animation';
 import { CAVE_SPECIALIST_ROB_REWARD_CRYSTALS } from '../config/specialists';
-import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, saveSeenHintsForSlot } from './saveSystem';
+import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
@@ -75,14 +76,15 @@ import { useHintStore } from './hintStore';
 import { flushDeferredHints, tryTriggerHint } from './hintSystem';
 import { triggerEmberLevelUpVfx } from './emberLevelVfx';
 import { useEmberDisplayStore } from './emberDisplayStore';
-import { useDevOptionsStore } from './devOptionsStore';
+import { registerAiTraceToggleHandler, useDevOptionsStore } from './devOptionsStore';
 import { t } from './i18n/i18n';
 import { resourceName } from './i18n/entityText';
-import { appendChunk, deleteTurnsAfter, getTraceIndexSeed, readMeta as readAiTraceMeta, sealRun } from './aiTraceStore';
-import { applyUnitDamage } from './unitDamage';
+import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, readMeta as readAiTraceMeta, recordGameplayCommit, sealRun } from './aiTraceStore';
+import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
 import { cannotBeHealed } from './unitTraits';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 export function hasQueuedQorkBurst(unitId: string): boolean {
   return useAnimationStore.getState().eventQueue.some((event) =>
@@ -269,7 +271,7 @@ interface GameActions {
   activateCrystalCave: (caveId: string) => void;
   activateCrystalKhyron: (unitId: string) => void;
   /** Replace the entire game state (used by animation engine to apply resolved state) */
-  setGameState: (newState: GameState, options?: { deferAutosave?: boolean }) => void;
+  setGameState: (newState: GameState, options?: { deferAutosave?: boolean; gameplayAlreadyRecorded?: boolean }) => void;
   /** Manually save the current game state to the active IDB slot */
   saveGame: () => void;
   /** Phase-gated autosave of the live store, used by the animation engine after queue-end mutations */
@@ -429,6 +431,1011 @@ function syncCameraToPlayerStronghold(state: GameState): void {
   useAnimationStore.getState().setCameraTarget(northMost.position);
 }
 
+const GAMEPLAY_TRACE_IGNORED_KEYS = new Set([
+  'selectedUnitId',
+  'selectedBuildingId',
+  'selectedTilePos',
+  'pendingHealerId',
+  'pendingSpellCast',
+  'pendingTransposeFirstUnitId',
+  'pendingMagePortalFirstPos',
+  'pendingBridgeBuilderId',
+  'pendingTrapSetterId',
+  'seenHints',
+  'phase',
+]);
+
+interface GameplayActionDescriptor {
+  actionId: string;
+  actionKind: string;
+  turn: number;
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
+  actor: {
+    id: string;
+    type: string;
+    faction: string;
+    entityKind: 'unit' | 'building';
+  };
+  target?: {
+    id: string;
+    type: string;
+    faction: string | null;
+    entityKind: 'unit' | 'building';
+  };
+  targetTile?: Position;
+  spellId?: string;
+  playerInitiated: boolean;
+}
+
+interface GameplayActionCommit {
+  action?: GameplayActionDescriptor;
+  before?: GameState;
+  after?: GameState;
+  events?: GameEvent[];
+  resourceSource?: string;
+  resourceEntityId?: string;
+  resourceEntityKind?: string;
+  resourceActionId?: string;
+  resourceLedgerObserved?: boolean;
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>;
+}
+
+type GameplayActionResolver = () => GameplayActionCommit | null;
+
+function makeSpellGameplayAction(
+  actionId: string,
+  turn: number,
+  mage: Unit,
+  spellId: SpellId,
+  targetUnit: Unit | undefined,
+  targetBuilding: Building | undefined,
+  targetPosition: Position,
+): GameplayActionDescriptor {
+  const action: GameplayActionDescriptor = {
+    actionId,
+    actionKind: 'CAST_SPELL',
+    turn,
+    phase: 'PLAYER',
+    actor: { id: mage.id, type: mage.type, faction: mage.faction, entityKind: 'unit' },
+    targetTile: { ...targetPosition },
+    spellId,
+    playerInitiated: true,
+  };
+  if (targetUnit) {
+    action.target = {
+      id: targetUnit.id,
+      type: targetUnit.type,
+      faction: targetUnit.faction,
+      entityKind: 'unit',
+    };
+  } else if (targetBuilding) {
+    action.target = {
+      id: targetBuilding.id,
+      type: targetBuilding.type,
+      faction: targetBuilding.faction,
+      entityKind: 'building',
+    };
+  }
+  return action;
+}
+
+function recordCommittedGameplayLedger(
+  before: GameState,
+  after: GameState,
+  action: GameplayActionDescriptor | null,
+  phaseOverride?: 'PLAYER' | 'ENEMY' | 'TRANSITION',
+  events: GameEvent[] = [],
+  explicitResourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [],
+  resourceSource?: string,
+  resourceEntityId?: string,
+  resourceEntityKind?: string,
+  resourceActionId?: string,
+  resourceLedgerObserved = false,
+): void {
+  const activeSaveId = useMenuStore.getState().activeSaveId;
+  if (!activeSaveId || !useDevOptionsStore.getState().recordAiTrace) return;
+
+  const phase = action?.phase ?? phaseOverride ?? (before.turn !== after.turn || before.phase !== after.phase
+    ? 'TRANSITION'
+    : before.phase === GamePhase.PLAYER_TURN
+      ? 'PLAYER'
+      : before.phase === GamePhase.ENEMY_TURN
+        ? 'ENEMY'
+        : 'TRANSITION');
+  const ledgerTurn = action?.turn ?? (phase === 'ENEMY' && before.turn !== after.turn ? before.turn : after.turn);
+  const resourceTransactions: GameplayResourceTransaction[] = [];
+  const resourceStockDelta = {
+    IRON: after.resources.iron - before.resources.iron,
+    WOOD: after.resources.wood - before.resources.wood,
+    CRYSTALS: after.arcaneCrystals - before.arcaneCrystals,
+  };
+  const resourceCommitId = crypto.randomUUID();
+  const resourceInputs: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [
+    ...explicitResourceTransactions,
+  ];
+  if (action?.spellId && !resourceInputs.some((transaction) => transaction.source === 'SPELL_CAST')) {
+    resourceInputs.push({
+      resource: 'CRYSTALS',
+      amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+      source: 'SPELL_CAST',
+      entityId: action.actor.id,
+      entityKind: action.actor.entityKind,
+    });
+  }
+  const unitsBefore = before.units ?? {};
+  const unitsAfter = after.units ?? {};
+  let accountedCrystalDelta = resourceInputs
+    .filter((transaction) => transaction.resource === 'CRYSTALS')
+    .reduce((sum, transaction) => sum + transaction.amount, 0);
+  let remainingCrystalDelta = resourceStockDelta.CRYSTALS - accountedCrystalDelta;
+  const addCrystalReward = (amount: number, source: string, entityId: string | null, entityKind: string | null): void => {
+    if (remainingCrystalDelta < amount || amount <= 0) return;
+    resourceInputs.push({
+      resource: 'CRYSTALS',
+      amount,
+      source,
+      entityId,
+      entityKind,
+    });
+    remainingCrystalDelta -= amount;
+    accountedCrystalDelta += amount;
+  };
+  if (remainingCrystalDelta > 0) {
+    for (const event of events) {
+      if (event.type !== 'BUILDING_ATTACK') continue;
+      const tower = before.buildings?.[event.buildingId];
+      const defender = unitsBefore[event.defenderId];
+      if (
+        tower?.type === BuildingType.CRYSTAL_TOWER &&
+        tower.faction === Faction.PLAYER &&
+        defender?.faction === Faction.ENEMY &&
+        !unitsAfter[defender.id]
+      ) {
+        addCrystalReward(MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD, 'CRYSTAL_TOWER_KILL', tower.id, 'building');
+      }
+    }
+    if (
+      action?.actor.faction === Faction.PLAYER &&
+      action.actor.type === BuildingType.CRYSTAL_TOWER &&
+      action.target?.entityKind === 'unit' &&
+      action.target.faction === Faction.ENEMY
+    ) {
+      addCrystalReward(MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD, 'CRYSTAL_TOWER_KILL', action.actor.id, 'building');
+    }
+    for (const unit of Object.values(unitsBefore)) {
+      if (
+        !unitsAfter[unit.id] &&
+        unit.faction === Faction.ENEMY &&
+        unit.type === UnitType.EMBER_DEMON &&
+        (
+          action?.actor.faction === Faction.PLAYER ||
+          after.gameStats.unitsKilled > before.gameStats.unitsKilled ||
+          events.some((event) => event.type === 'EMBER_ROT_TICK' && event.hits.some((hit) => hit.unitId === unit.id))
+        )
+      ) {
+        addCrystalReward(MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD, 'EMBER_DEMON_KILL', unit.id, 'unit');
+      }
+    }
+    for (const building of Object.values(before.buildings ?? {})) {
+      const current = after.buildings?.[building.id];
+      if (
+        building.type === BuildingType.STRONGHOLD &&
+        building.faction !== Faction.PLAYER &&
+        current?.faction === Faction.PLAYER
+      ) {
+        addCrystalReward(TECH.CRYSTALS_ON_ZONE_STRONGHOLD, 'STRONGHOLD_CAPTURE', building.id, 'building');
+      }
+    }
+    if (after.lavaFrontRow < before.lavaFrontRow) {
+      for (const building of Object.values(before.buildings ?? {})) {
+        if (
+          building.faction === Faction.PLAYER &&
+          !after.buildings?.[building.id] &&
+          after.grid[building.position.y]?.[building.position.x]?.isLava
+        ) {
+          addCrystalReward(TECH.CRYSTALS_ON_LAVA_CONSUMPTION, 'LAVA_CONSUMPTION', building.id, 'building');
+        }
+      }
+    }
+  }
+  if (resourceInputs.length === 0) {
+    resourceInputs.push(...(Object.entries(resourceStockDelta) as Array<[GameplayResourceTransaction['resource'], number]>)
+      .filter(([, amount]) => amount !== 0)
+      .map(([resource, amount]) => ({
+        resource,
+        amount,
+        source: resourceSource ?? (amount > 0 ? 'UNCLASSIFIED_SOURCE' : 'UNCLASSIFIED_SINK'),
+        entityId: resourceEntityId ?? action?.actor.id ?? null,
+        entityKind: resourceEntityKind ?? action?.actor.entityKind ?? null,
+      })));
+  }
+  for (const [index, transaction] of resourceInputs.entries()) {
+    if (
+      !Number.isFinite(transaction.amount) ||
+      (transaction.amount === 0 && !transaction.upkeepDue)
+    ) continue;
+    resourceTransactions.push({
+      ...transaction,
+      amount: transaction.amount === 0 ? 0 : transaction.amount,
+      id: `${resourceCommitId}:resource:${index}`,
+      phase,
+      actionId: action?.actionId ?? resourceActionId ?? null,
+    });
+  }
+  const damage: Record<string, unknown>[] = [];
+  const exits: Record<string, unknown>[] = [];
+  const acquisitions: Record<string, unknown>[] = [];
+  const factionChanges: Record<string, unknown>[] = [];
+  const buildingDamage: Record<string, unknown>[] = [];
+  const buildingExits: Record<string, unknown>[] = [];
+  const actionId = action?.actionId ?? null;
+  const isAttack = !!action && action.actionKind.startsWith('ATTACK_');
+  const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
+  const buildingDamageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
+  const eventDamageBuildingIds = new Set<string>();
+  const buildingDamageStateById = new Map<string, number>();
+  const exitProvenance = new Map<string, { cause: string; creditedSource: Record<string, unknown> | null }>();
+  const buildingExitProvenance = new Map<string, string>();
+  const confirmedDeathIds = new Set<string>();
+  const eventDamageUnitIds = new Set<string>();
+  const damageStateByUnitId = new Map<string, Unit>();
+  let latestAttackSource: Record<string, unknown> | null = null;
+  const unitIdentity = (id: string): Record<string, unknown> | null => {
+    const unit = unitsBefore[id] ?? unitsAfter[id];
+    return unit ? { id, type: unit.type, faction: unit.faction, entityKind: 'unit' } : null;
+  };
+  const buildingIdentity = (id: string): Record<string, unknown> | null => {
+    const building = before.buildings?.[id] ?? after.buildings?.[id];
+    return building ? { id, type: building.type, faction: building.faction, entityKind: 'building' } : null;
+  };
+  const recordBuildingHit = (
+    id: string | null,
+    amount: number,
+    source: Record<string, unknown> | null,
+    mechanism: string,
+  ): void => {
+    if (!id || !Number.isFinite(amount) || amount <= 0) return;
+    const target = before.buildings?.[id];
+    if (!target) return;
+    const currentHp = buildingDamageStateById.get(id) ?? target.hp;
+    const hpLost = Math.min(Math.max(0, currentHp), amount);
+    buildingDamageStateById.set(id, Math.max(0, currentHp - amount));
+    eventDamageBuildingIds.add(id);
+    if (hpLost <= 0) return;
+    buildingDamage.push({
+      actionId,
+      source: source ? { ...source } : null,
+      sourceUnknown: !source,
+      target: { id, type: target.type, faction: target.faction, entityKind: 'building' },
+      mechanism,
+      hpLost,
+    });
+  };
+  const trackedDamageState = (id: string): Unit | null => {
+    const initial = unitsBefore[id];
+    if (!initial) return null;
+    let tracked = damageStateByUnitId.get(id);
+    if (!tracked) {
+      tracked = { ...initial, stats: { ...initial.stats }, tags: [...initial.tags] };
+      damageStateByUnitId.set(id, tracked);
+    }
+    return tracked;
+  };
+  const applyUnitHealing = (id: string, amount: number): void => {
+    const tracked = trackedDamageState(id);
+    if (!tracked || !Number.isFinite(amount) || amount <= 0) return;
+    tracked.stats.currentHp = Math.min(tracked.stats.maxHp, tracked.stats.currentHp + amount);
+  };
+  const recordUnitHit = (
+    id: string | null,
+    amount: number,
+    source: Record<string, unknown> | null,
+    mechanism: string,
+  ): void => {
+    if (!id || !Number.isFinite(amount) || amount <= 0) return;
+    eventDamageUnitIds.add(id);
+    const initial = unitsBefore[id];
+    const target = initial ?? unitsAfter[id];
+    if (!target) return;
+    if (!initial) {
+      damage.push({
+        actionId,
+        source: source ? { ...source } : null,
+        sourceUnknown: !source,
+        target: { id, type: target.type, faction: target.faction, entityKind: 'unit' },
+        mechanism,
+        hpLost: null,
+        shieldAbsorbed: null,
+        actualHpDeltaKnown: false,
+      });
+      return;
+    }
+    const tracked = trackedDamageState(id);
+    if (!tracked) return;
+    const previousHp = tracked.stats.currentHp;
+    const outcome = getUnitDamageOutcome(tracked, amount);
+    tracked.stats.currentHp = outcome.currentHp;
+    if (outcome.arcaneShieldHp > 0) tracked.arcaneShieldHp = outcome.arcaneShieldHp;
+    else delete tracked.arcaneShieldHp;
+    if (tracked.tags.includes(UnitTag.STONE_SKIN)) {
+      if (outcome.hasStoneSkin) tracked.stoneSkinHp = outcome.stoneSkinHp;
+      else {
+        tracked.tags = tracked.tags.filter((tag) => tag !== UnitTag.STONE_SKIN);
+        delete tracked.stoneSkinHp;
+      }
+    }
+    damageStateByUnitId.set(id, tracked);
+    const hpLost = Math.max(0, previousHp - outcome.currentHp);
+    damage.push({
+      actionId,
+      source: source ? { ...source } : null,
+      sourceUnknown: !source,
+      target: { id, type: initial.type, faction: initial.faction, entityKind: 'unit' },
+      mechanism,
+      hpLost,
+      shieldAbsorbed: outcome.absorbedByArcaneShield,
+      actualHpDeltaKnown: true,
+    });
+  };
+  for (const event of events) {
+    switch (event.type) {
+      case 'PLAYER_ATTACK':
+      case 'ENEMY_ATTACK': {
+        latestAttackSource = unitIdentity(event.attackerId);
+        recordUnitHit(event.defenderId, event.defenderHpLost, latestAttackSource, 'direct');
+        exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: latestAttackSource });
+        if (event.attackerHpLost > 0) {
+          const counterSource = unitIdentity(event.defenderId);
+          recordUnitHit(event.attackerId, event.attackerHpLost, counterSource, 'counter');
+          exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: counterSource });
+        }
+        break;
+      }
+      case 'BUILDING_ATTACK': {
+        const source = buildingIdentity(event.buildingId);
+        recordUnitHit(event.defenderId, event.defenderHpLost, source, 'direct');
+        exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
+        break;
+      }
+      case 'UNIT_ATTACK_BUILDING':
+        buildingDamageProvenance.set(event.buildingId, {
+          source: unitIdentity(event.attackerId),
+          mechanism: 'direct',
+        });
+        buildingExitProvenance.set(event.buildingId, 'combat');
+        recordBuildingHit(event.buildingId, event.buildingHpLost, unitIdentity(event.attackerId), 'direct');
+        if (event.attackerHpLost > 0) {
+          recordUnitHit(event.attackerId, event.attackerHpLost, buildingIdentity(event.buildingId), 'counter');
+          exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
+        }
+        break;
+      case 'BUILDING_ATTACK_BUILDING':
+        buildingDamageProvenance.set(event.targetBuildingId, {
+          source: buildingIdentity(event.attackingBuildingId),
+          mechanism: 'direct',
+        });
+        buildingExitProvenance.set(event.targetBuildingId, 'combat');
+        recordBuildingHit(
+          event.targetBuildingId,
+          event.targetBuildingHpLost,
+          buildingIdentity(event.attackingBuildingId),
+          'direct',
+        );
+        if (event.attackingBuildingHpLost > 0) {
+          recordBuildingHit(
+            event.attackingBuildingId,
+            event.attackingBuildingHpLost,
+            buildingIdentity(event.targetBuildingId),
+            'counter',
+          );
+        }
+        break;
+      case 'EXPLOSION': {
+        const source = unitIdentity(event.unitId);
+        for (const id of event.damagedUnitIds) {
+          recordUnitHit(id, event.damagePerUnit, source, 'spell');
+          exitProvenance.set(id, { cause: 'spell', creditedSource: source });
+        }
+        break;
+      }
+      case 'SPLASH_DAMAGE': {
+        const source = action?.actor ?? latestAttackSource;
+        recordUnitHit(event.unitId, event.amount, source, 'splash');
+        exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
+        break;
+      }
+      case 'CLEAVE_DAMAGE': {
+        const source = action?.actor ?? latestAttackSource;
+        recordUnitHit(event.unitId, event.amount, source, 'cleave');
+        exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
+        break;
+      }
+      case 'PIERCE_DAMAGE':
+        {
+          const source = action?.actor ?? latestAttackSource;
+          recordUnitHit(event.unitId, event.amount, source, 'pierce');
+          if (event.unitId) exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
+        }
+        if (event.buildingId) {
+          buildingDamageProvenance.set(event.buildingId, {
+            source: action?.actor ?? latestAttackSource,
+            mechanism: 'pierce',
+          });
+          buildingExitProvenance.set(event.buildingId, 'combat');
+          recordBuildingHit(event.buildingId, event.amount, action?.actor ?? latestAttackSource, 'pierce');
+        }
+        break;
+      case 'TILE_DAMAGE': {
+        const mechanism = event.damageSource === 'TRAP'
+          ? 'trap'
+          : event.damageSource === 'BURNING' || event.damageSource === 'TAG'
+            ? 'status'
+            : event.damageSource === 'INFESTED'
+              ? 'infested'
+              : event.damageSource === 'QORK_DRAIN' || event.damageSource === 'QORK_EXPLOSION'
+                ? 'environmental'
+                : 'unknown';
+        recordUnitHit(event.unitId, event.damageAmount ?? event.amount, null, mechanism);
+        if (mechanism !== 'unknown') exitProvenance.set(event.unitId, { cause: mechanism, creditedSource: null });
+        break;
+      }
+      case 'EMBER_ROT_TICK':
+        for (const hit of event.hits) {
+          recordUnitHit(hit.unitId, hit.damageAmount, null, 'status');
+          exitProvenance.set(hit.unitId, { cause: 'status', creditedSource: null });
+        }
+        break;
+      case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY': {
+        const source = unitIdentity(event.mageId);
+        for (const hit of event.hits) {
+          recordUnitHit(hit.unitId, hit.damage, source, 'spell');
+          if (hit.killed) exitProvenance.set(hit.unitId, { cause: 'spell', creditedSource: source });
+        }
+        break;
+      }
+      case 'LAVA_ADVANCE':
+        for (const id of event.destroyedUnitIds) {
+          exitProvenance.set(id, { cause: 'lava', creditedSource: null });
+        }
+        for (const id of event.destroyedBuildingIds) buildingExitProvenance.set(id, 'lava');
+        break;
+      case 'UNIT_KNOCKBACK': {
+        const tile = after.grid[event.toPosition.y]?.[event.toPosition.x];
+        const displacedUnit = unitsBefore[event.unitId] ?? unitsAfter[event.unitId];
+        const hasBridge = tile?.buildingId
+          ? after.buildings[tile.buildingId]?.type === BuildingType.BRIDGE
+          : false;
+        const diedToTerrain = !!tile && !!displacedUnit && (
+          tile.isLava ||
+          (
+            tile.terrainType === TileType.CANYON &&
+            !displacedUnit.tags.includes(UnitTag.FLYING) &&
+            !hasBridge
+          ) ||
+          (
+            tile.terrainType === TileType.WATER &&
+            (tile.status !== TileStatus.FROZEN || displacedUnit.faction === Faction.ENEMY) &&
+            !displacedUnit.tags.includes(UnitTag.FLYING)
+          )
+        );
+        if (
+          !unitsAfter[event.unitId] &&
+          diedToTerrain
+        ) {
+          exitProvenance.set(event.unitId, { cause: 'environmental', creditedSource: null });
+        }
+        break;
+      }
+      case 'UNIT_HEAL':
+        applyUnitHealing(event.unitId, event.amount);
+        break;
+      case 'GRAVE_BLESSING_HEALING':
+      case 'CHAMBER_HEALING':
+        for (const heal of event.heals) applyUnitHealing(heal.unitId, heal.amount);
+        break;
+      case 'UNIT_DEATH':
+        confirmedDeathIds.add(event.unitId);
+        if (event.lostRoostBuildingType) {
+          exitProvenance.set(event.unitId, { cause: 'life-bound', creditedSource: null });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  if (action?.spellId === 'EXPLODE' && action.target?.entityKind === 'unit') {
+    const sacrifice = unitsBefore[action.target.id];
+    if (sacrifice) {
+      const damageAmount = Math.ceil(sacrifice.stats.currentHp * MAGE.EXPLODE_DAMAGE_PERCENT / 100);
+      for (const target of Object.values(unitsBefore)) {
+        const distanceX = Math.abs(target.position.x - sacrifice.position.x);
+        const distanceY = Math.abs(target.position.y - sacrifice.position.y);
+        if (
+          target.faction === Faction.ENEMY &&
+          distanceX <= 1 &&
+          distanceY <= 1 &&
+          (distanceX > 0 || distanceY > 0) &&
+          !eventDamageUnitIds.has(target.id)
+        ) {
+          recordUnitHit(target.id, damageAmount, action.actor, 'spell');
+          exitProvenance.set(target.id, { cause: 'spell', creditedSource: action.actor });
+        }
+      }
+    }
+  }
+
+  for (const id of new Set([...Object.keys(unitsBefore), ...Object.keys(unitsAfter)])) {
+    const previous = unitsBefore[id];
+    const current = unitsAfter[id];
+    if (!previous && current) {
+      const verifiedSpawnTurn = typeof current.recruitedOnTurn === 'number' && current.recruitedOnTurn > 0
+        ? current.recruitedOnTurn
+        : null;
+      const paidRecruitment = resourceSource === 'RECRUITMENT' && current.faction === Faction.PLAYER;
+      const specialistSummon = resourceSource === 'GARGOYLE_RAISE';
+      const acquisitionKind = paidRecruitment
+        ? 'PAID_RECRUITMENT'
+        : action?.spellId
+          ? 'SPELL_SUMMON'
+          : specialistSummon
+            ? 'SPECIALIST_SUMMON'
+            : resourceSource === 'SCRIPTED_GRANT' || resourceSource === 'DEBUG'
+              ? 'SCRIPTED_GRANT'
+              : 'OTHER_SPAWN';
+      const sourceBuilding = paidRecruitment || specialistSummon
+        ? before.buildings?.[resourceEntityId ?? ''] ?? after.buildings?.[resourceEntityId ?? ''] ?? null
+        : null;
+      const recruitmentTransactions = paidRecruitment
+        ? resourceTransactions.filter((transaction) =>
+          transaction.source === 'RECRUITMENT' && transaction.entityId === resourceEntityId)
+        : [];
+      const actualCost = paidRecruitment
+        ? Object.fromEntries(
+          (['IRON', 'WOOD', 'CRYSTALS'] as const).map((resource) => [
+            resource.toLowerCase(),
+            recruitmentTransactions
+              .filter((transaction) => transaction.resource === resource)
+              .reduce((sum, transaction) => sum + Math.max(0, -transaction.amount), 0),
+          ]),
+        )
+        : undefined;
+      acquisitions.push({
+        id,
+        type: current.type,
+        faction: current.faction,
+        acquisitionKind,
+        turn: ledgerTurn,
+        phase,
+        firstObservedTurn: ledgerTurn,
+        spawnTurn: verifiedSpawnTurn,
+        spawnTurnVerified: verifiedSpawnTurn !== null,
+        sourceBuilding: {
+          applicable: paidRecruitment || specialistSummon,
+          known: !(paidRecruitment || specialistSummon) || !!sourceBuilding,
+          id: sourceBuilding?.id ?? null,
+          type: sourceBuilding?.type ?? null,
+        },
+        spawnBuildingId: paidRecruitment ? sourceBuilding?.id ?? null : null,
+        spawnBuildingKnown: paidRecruitment ? !!sourceBuilding : false,
+        position: { ...current.position },
+        spawnPosition: { ...current.position },
+        sourceActionId: actionId,
+        ...(paidRecruitment ? {
+          actualCost,
+          resourceTransactionIds: recruitmentTransactions.map((transaction) => transaction.id),
+        } : {}),
+      });
+      continue;
+    }
+    if (previous && !current) {
+      const isSacrifice = action?.spellId === 'BLOOD_RUSH' && action.target?.id === id;
+      const isExplodeSacrifice = action?.spellId === 'EXPLODE' && action.target?.id === id;
+      const eventExit = exitProvenance.get(id);
+      const creditedSource = isSacrifice || isExplodeSacrifice
+        ? null
+        : eventExit?.cause === 'environmental'
+          ? null
+        : action
+        ? id === action.actor.id
+          ? isAttack ? action.target ?? null : null
+          : action.target?.id === id
+            ? action.actor
+            : isAttack && action.actor.entityKind === 'unit'
+              ? action.actor
+              : damagingSpell
+              ? action.actor
+              : null
+        : eventExit?.creditedSource ?? null;
+      const confirmedActionDeath = isSacrifice || isExplodeSacrifice ||
+        (isAttack && (id === action?.actor.id || id === action?.target?.id || action?.actor.entityKind === 'unit')) ||
+        (damagingSpell && !isExplodeSacrifice);
+      const confirmedDeath = confirmedActionDeath || confirmedDeathIds.has(id) || !!eventExit;
+      exits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: ledgerTurn,
+        phase,
+        cause: isSacrifice || isExplodeSacrifice
+          ? 'sacrifice'
+          : eventExit?.cause === 'environmental'
+            ? eventExit.cause
+          : isAttack && (id === action?.actor.id || id === action?.target?.id)
+            ? 'combat'
+            : isAttack && action?.actor.entityKind === 'unit'
+              ? 'combat'
+            : damagingSpell
+              ? 'spell'
+              : eventExit?.cause ?? (confirmedDeathIds.has(id) ? 'unknown' : 'unknown'),
+        exitKind: confirmedDeath ? 'death' : 'unknown-exit',
+        creditedSource: creditedSource ? { ...creditedSource } : null,
+        actionId,
+        credited: !!creditedSource,
+      });
+      if (
+        !eventDamageUnitIds.has(id) &&
+        !isSacrifice &&
+        !isExplodeSacrifice &&
+        action &&
+        (isAttack || damagingSpell)
+      ) {
+        const source = id === action.actor.id
+          ? action.target ?? null
+          : action.target?.id === id || (isAttack && action.actor.entityKind === 'unit') || damagingSpell
+            ? action.actor
+            : null;
+        damage.push({
+          actionId,
+          source: source ? { ...source } : null,
+          sourceUnknown: !source,
+          target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
+          mechanism: action.spellId ? 'spell' : id === action.actor.id ? 'counter' : id === action.target?.id ? 'direct' : 'secondary',
+          hpLost: null,
+          shieldAbsorbed: null,
+          actualHpDeltaKnown: false,
+        });
+      }
+      continue;
+    }
+    if (!previous || !current) continue;
+
+    if (previous.faction !== current.faction) {
+      factionChanges.push({
+        id,
+        type: previous.type,
+        fromFaction: previous.faction,
+        toFaction: current.faction,
+        acquisitionKind: action?.spellId === 'LAVA_MOLD' ? 'CONVERSION' : 'FACTION_CHANGE',
+        turn: ledgerTurn,
+        phase,
+        cause: action?.spellId === 'LAVA_MOLD' ? 'conversion' : action ? 'action' : 'unknown',
+        actionId,
+      });
+    }
+    if (previous.type !== current.type) {
+      exits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: ledgerTurn,
+        phase,
+        cause: 'replacement',
+        exitKind: 'replacement',
+        replacementType: current.type,
+        actionId,
+        creditedSource: null,
+        credited: false,
+      });
+      acquisitions.push({
+        id,
+        type: current.type,
+        faction: current.faction,
+        acquisitionKind: 'REPLACEMENT',
+        turn: ledgerTurn,
+        phase,
+        firstObservedTurn: ledgerTurn,
+        spawnTurn: null,
+        spawnTurnVerified: false,
+        sourceBuilding: { applicable: false, known: true, id: null, type: null },
+        spawnBuildingId: null,
+        spawnBuildingKnown: false,
+        replacementForType: previous.type,
+        sourceActionId: actionId,
+      });
+      continue;
+    }
+    if (previous.faction !== current.faction || previous.stats.maxHp !== current.stats.maxHp) continue;
+    const hpLost = Math.min(Math.max(0, previous.stats.currentHp), Math.max(0, previous.stats.currentHp - current.stats.currentHp));
+    const shieldAbsorbed = Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0));
+    if (!eventDamageUnitIds.has(id) && (hpLost > 0 || shieldAbsorbed > 0)) {
+      const isCounter = !action?.spellId && !!action?.target && id === action.actor.id;
+      const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
+      const source = isCounter
+        ? action?.target ?? null
+        : isPrimaryTarget
+          ? action?.actor ?? null
+          : damagingSpell
+            ? action?.actor ?? null
+            : null;
+      damage.push({
+        actionId,
+        source,
+        sourceUnknown: !source,
+        target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
+        mechanism: isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown',
+        hpLost,
+        shieldAbsorbed,
+        actualHpDeltaKnown: true,
+      });
+    }
+  }
+
+  const buildingsBefore = before.buildings ?? {};
+  const buildingsAfter = after.buildings ?? {};
+  for (const id of new Set([...Object.keys(buildingsBefore), ...Object.keys(buildingsAfter)])) {
+    const previous = buildingsBefore[id];
+    const current = buildingsAfter[id];
+    if (!previous) continue;
+    const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
+    const isActionActor = action?.actor.entityKind === 'building' && action.actor.id === id;
+    const wasNeutralized = !!current && previous.faction !== null && current.faction === null &&
+      current.hp >= previous.maxHp;
+    if (!current || wasNeutralized) {
+      const source = isActionActor
+        ? action?.target ?? null
+        : isActionTarget
+          ? action?.actor ?? null
+          : buildingDamageProvenance.get(id)?.source ?? null;
+      buildingExits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: ledgerTurn,
+        phase,
+        cause: wasNeutralized
+          ? 'neutralization'
+          : isAttack && (isActionTarget || isActionActor)
+            ? 'combat'
+            : buildingExitProvenance.get(id) ?? 'unknown',
+        exitKind: wasNeutralized ? 'neutralization' : 'building-removal',
+        creditedSource: source ? { ...source } : null,
+        actionId,
+      });
+    }
+    if (eventDamageBuildingIds.has(id)) continue;
+    const hpLost = !current
+      ? isAttack && (isActionTarget || isActionActor) || buildingDamageProvenance.has(id)
+        ? Math.max(0, previous.hp)
+        : 0
+      : previous.maxHp === current.maxHp
+        ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
+        : isAttack && (isActionTarget || isActionActor)
+          ? Math.max(0, previous.hp)
+          : 0;
+    const finalizedBuildingLoss = wasNeutralized
+      ? Math.max(0, previous.hp)
+      : hpLost;
+    if (finalizedBuildingLoss > 0) {
+      const isCounter = isActionActor && !!action?.target;
+      const eventDamage = buildingDamageProvenance.get(id);
+      const source = isCounter
+        ? action?.target ?? null
+        : isActionTarget || isActionActor
+          ? action?.actor ?? null
+          : eventDamage?.source ?? null;
+      buildingDamage.push({
+        actionId,
+        source,
+        sourceUnknown: !source,
+        target: { id, type: previous.type, faction: previous.faction, entityKind: 'building' },
+        mechanism: eventDamage?.mechanism ?? (isCounter ? 'counter' : 'direct'),
+        hpLost: finalizedBuildingLoss,
+      });
+    }
+  }
+
+  const statsDelta = {
+    unitsKilled: after.gameStats.unitsKilled - before.gameStats.unitsKilled,
+    unitsLost: after.gameStats.unitsLost - before.gameStats.unitsLost,
+    damageDealt: after.gameStats.damageDealt - before.gameStats.damageDealt,
+    damageReceived: after.gameStats.damageReceived - before.gameStats.damageReceived,
+  };
+  if (
+    !action && damage.length === 0 && exits.length === 0 && acquisitions.length === 0 &&
+    factionChanges.length === 0 && buildingDamage.length === 0 && buildingExits.length === 0 &&
+    resourceTransactions.length === 0 &&
+    !resourceLedgerObserved &&
+    Object.values(statsDelta).every((value) => value === 0)
+  ) return;
+
+  recordGameplayCommit({
+    slotId: activeSaveId,
+    turn: ledgerTurn,
+    phase,
+    kind: 'GAMEPLAY_LEDGER',
+    payload: {
+      action: action ? {
+        ...action,
+        cost: action.spellId ? Math.max(0, before.arcaneCrystals - after.arcaneCrystals) : null,
+      } : null,
+      damage,
+      buildingDamage,
+      exits,
+      acquisitions,
+      factionChanges,
+      buildingExits,
+      resourceTransactions,
+      resourceStockDelta,
+      resourceLedgerObserved,
+      legacyGameStatsDelta: statsDelta,
+    },
+    commitId: resourceCommitId,
+  }).catch(() => undefined);
+}
+
+const ledgerCapturedResolutionStates = new WeakSet<object>();
+
+let suppressGameplayTraceCapture = false;
+
+function jsonSnapshot(value: unknown): unknown {
+  const serialized = JSON.stringify(value);
+  return serialized === undefined ? { deleted: true } : JSON.parse(serialized) as unknown;
+}
+
+function diffCommittedValue(before: unknown, after: unknown): unknown {
+  if (Object.is(before, after)) return undefined;
+  if (
+    before === null || after === null ||
+    typeof before !== 'object' || typeof after !== 'object' ||
+    Array.isArray(before) !== Array.isArray(after)
+  ) {
+    return jsonSnapshot(after);
+  }
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const changes: Record<string, unknown> = {};
+    const removed: number[] = [];
+    for (let index = 0; index < Math.max(before.length, after.length); index += 1) {
+      if (index >= after.length) {
+        removed.push(index);
+      } else if (index >= before.length) {
+        changes[String(index)] = jsonSnapshot(after[index]);
+      } else {
+        const change = diffCommittedValue(before[index], after[index]);
+        if (change !== undefined) changes[String(index)] = change;
+      }
+    }
+    return { length: after.length, changes, removed };
+  }
+  const beforeObject = before as Record<string, unknown>;
+  const afterObject = after as Record<string, unknown>;
+  const changes: Record<string, unknown> = {};
+  const removed: string[] = [];
+  for (const key of Object.keys(beforeObject)) {
+    if (!(key in afterObject)) removed.push(key);
+    else {
+      const change = diffCommittedValue(beforeObject[key], afterObject[key]);
+      if (change !== undefined) changes[key] = change;
+    }
+  }
+  for (const key of Object.keys(afterObject)) {
+    if (!(key in beforeObject)) changes[key] = jsonSnapshot(afterObject[key]);
+  }
+  return Object.keys(changes).length > 0 || removed.length > 0 ? { changes, removed } : undefined;
+}
+
+function getGameplayStatePatch(before: GameState, after: GameState): Record<string, unknown> {
+  const changes: Record<string, unknown> = {};
+  const beforeRecord = before as unknown as Record<string, unknown>;
+  const afterRecord = after as unknown as Record<string, unknown>;
+  for (const key of Object.keys(afterRecord)) {
+    if (GAMEPLAY_TRACE_IGNORED_KEYS.has(key) || typeof afterRecord[key] === 'function') continue;
+    const diff = diffCommittedValue(beforeRecord[key], afterRecord[key]);
+    if (diff !== undefined) changes[key] = diff;
+  }
+  for (const key of Object.keys(beforeRecord)) {
+    if (!GAMEPLAY_TRACE_IGNORED_KEYS.has(key) && !(key in afterRecord)) changes[key] = { deleted: true };
+  }
+  return changes;
+}
+
+function makeGameplayBoundary(
+  state: GameState,
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION',
+  lastCommittedEventSequence: number | null,
+  snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary' = 'phase-boundary',
+  checkpointKind: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY' = 'PHASE_BOUNDARY',
+): {
+  turn: number;
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
+  gamePhase: string;
+  stateToken: string;
+  lastCommittedEventSequence: number;
+  state: Record<string, unknown>;
+  snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
+  checkpointKind: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY';
+  terminalCause: string | null;
+  runCompleted: boolean;
+  runOutcome: 'VICTORY' | 'DEFEAT' | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+} {
+  return {
+    turn: state.turn,
+    phase,
+    gamePhase: state.phase,
+    stateToken: crypto.randomUUID(),
+    lastCommittedEventSequence: lastCommittedEventSequence ?? 0,
+    state: {
+      units: Object.values(state.units).map((unit) => ({
+        id: unit.id,
+        type: unit.type,
+        faction: unit.faction,
+        position: { ...unit.position },
+        level: unit.level,
+        hp: unit.stats.currentHp,
+      })),
+      buildings: Object.values(state.buildings).map((building) => ({
+        id: building.id,
+        type: building.type,
+        faction: building.faction,
+        position: { ...building.position },
+        hp: building.hp,
+      })),
+      resources: { ...state.resources },
+      arcaneCrystals: state.arcaneCrystals,
+      gameStats: { ...state.gameStats },
+      ember: state.ember,
+      lavaFrontRow: state.lavaFrontRow,
+      turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
+      techFlags: [...state.techFlags],
+      recruitmentSnapshot: computeRecruitmentBoundarySnapshot(state),
+    },
+    snapshotRole,
+    checkpointKind,
+    terminalCause: state.gameOverCause,
+    runCompleted: state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY,
+    runOutcome: state.phase === GamePhase.VICTORY
+      ? 'VICTORY'
+      : state.phase === GamePhase.GAME_OVER
+        ? 'DEFEAT'
+        : null,
+    includesPlayerPhase: state.phase === GamePhase.PLAYER_TURN || phase === 'PLAYER',
+    pendingTransition: state.phase === GamePhase.ENEMY_TURN,
+  };
+}
+
+function enqueueCommittedGameplayEvents(
+  events: GameEvent[],
+  resolvedState: GameState,
+  options?: { followCamera?: boolean },
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
+): void {
+  if (!ledgerCapturedResolutionStates.has(resolvedState)) {
+    recordCommittedGameplayLedger(
+      getSerializableGameStateSnapshot(),
+      resolvedState,
+      null,
+      phase,
+      events,
+    );
+    ledgerCapturedResolutionStates.add(resolvedState);
+  }
+  const activeSaveId = useMenuStore.getState().activeSaveId;
+  if (activeSaveId && useDevOptionsStore.getState().recordAiTrace && events.length > 0) {
+    const stateToken = crypto.randomUUID();
+    recordGameplayCommit({
+      slotId: activeSaveId,
+      turn: resolvedState.turn,
+      phase,
+      kind: 'COMMITTED_EVENTS',
+      payload: { events: jsonSnapshot(events) as unknown[] },
+      commitId: stateToken,
+      coverage: 'partial',
+    }).catch(() => undefined);
+  }
+  useAnimationStore.getState().enqueue(events, resolvedState, options);
+}
+
 function getSerializableGameStateSnapshot(): GameState {
   const fullStore = useGameStore.getState();
   return Object.fromEntries(
@@ -451,8 +1458,68 @@ function autosaveLiveGameState(): void {
   if (!activeSaveId) return;
   getSlotMeta(activeSaveId).then((meta) => {
     const slotName = meta?.name ?? stateForSave.turn.toString();
-    saveSlot({ id: activeSaveId, name: slotName, state: stateForSave }).catch(() => undefined);
+    saveCorrelatedSlot(activeSaveId, slotName, stateForSave).catch(() => undefined);
   }).catch(() => undefined);
+}
+
+const correlatedSaveQueues = new Map<string, Promise<void>>();
+
+function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise<void> {
+  const previous = correlatedSaveQueues.get(id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => saveCorrelatedSlotNow(id, name, state));
+  correlatedSaveQueues.set(id, next.catch(() => undefined));
+  return next;
+}
+
+async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
+  const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+  const previousCheckpoint = await getTraceCheckpoint(id);
+  const phase = state.phase === GamePhase.PLAYER_TURN
+    ? 'PLAYER'
+    : state.phase === GamePhase.ENEMY_TURN
+      ? 'ENEMY'
+      : 'TRANSITION';
+  const stateToken = crypto.randomUUID();
+  await recordGameplayCommit({
+    slotId: id,
+    turn: state.turn,
+    phase,
+    kind: 'SAVE_BOUNDARY',
+    payload: {
+      savedState: true,
+      recordingEnabled,
+      recordingBaseline: recordingEnabled && !previousCheckpoint?.verified,
+      gameStats: { ...state.gameStats },
+    },
+    commitId: stateToken,
+    boundary: {
+      ...makeGameplayBoundary(
+        state,
+        phase,
+        null,
+        recordingEnabled && !previousCheckpoint?.verified ? 'recording-baseline' : 'checkpoint',
+        state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY
+          ? 'TERMINAL'
+          : state.phase === GamePhase.PLAYER_TURN
+            ? 'TURN_OPENING'
+            : state.phase === GamePhase.ENEMY_TURN
+              ? 'PRE_ENEMY'
+              : 'SAVE',
+      ),
+      stateToken,
+    },
+    coverage: recordingEnabled ? 'partial' : 'disabled',
+    enabled: recordingEnabled,
+    coverageReason: recordingEnabled
+      ? undefined
+      : 'Detailed gameplay recording was disabled at this saved checkpoint.',
+  });
+  const traceCheckpoint = await getTraceCheckpoint(id);
+  const checkpoint = traceCheckpoint?.checkpointId === stateToken ? traceCheckpoint : undefined;
+  await saveSlot({ id, name, state, checkpoint });
+  if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) {
+    await sealRun(id, state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT', state.turn);
+  }
 }
 
 // ============================================================================
@@ -496,12 +1563,77 @@ export const useGameStore = create<GameStore>()(
   immer((rawSet, get) => {
     // Single commit point for derived overcapacity tags. Reconcile in a second
     // rawSet so frozen produce() results assigned by the recipe are re-drafted.
-    const set = (recipe: (state: Draft<GameStore>) => void): void => {
+    const set = (
+      recipe: (state: Draft<GameStore>) => void,
+      resolveGameplayAction?: GameplayActionResolver,
+      skipGameplayRecording = false,
+    ): void => {
+      const before = get() as GameState;
       rawSet(recipe);
       if (!areOvercapacityTagsInSync(get())) {
         rawSet((state) => {
           syncOvercapacityTags(state);
         });
+      }
+      const after = get() as GameState;
+      const changes = getGameplayStatePatch(before, after);
+      const activeSaveId = useMenuStore.getState().activeSaveId;
+      const recording = useDevOptionsStore.getState().recordAiTrace;
+      if (!suppressGameplayTraceCapture && !skipGameplayRecording && activeSaveId && recording && Object.keys(changes).length > 0) {
+        const phase = before.turn !== after.turn || before.phase !== after.phase
+          ? 'TRANSITION'
+          : before.phase === GamePhase.PLAYER_TURN
+            ? 'PLAYER'
+            : before.phase === GamePhase.ENEMY_TURN
+              ? 'ENEMY'
+              : null;
+        if (phase) {
+          const stateToken = crypto.randomUUID();
+          recordGameplayCommit({
+            slotId: activeSaveId,
+            turn: after.turn,
+            phase,
+            kind: 'STATE_PATCH',
+            payload: { changes },
+            commitId: stateToken,
+            boundary: after.phase !== before.phase
+              ? {
+                ...makeGameplayBoundary(
+                  after,
+                  phase,
+                  null,
+                  'phase-boundary',
+                  after.phase === GamePhase.GAME_OVER || after.phase === GamePhase.VICTORY
+                    ? 'TERMINAL'
+                    : after.phase === GamePhase.PLAYER_TURN && after.turn > before.turn
+                      ? 'TURN_OPENING'
+                      : after.phase === GamePhase.ENEMY_TURN
+                        ? 'PRE_ENEMY'
+                        : 'PHASE_BOUNDARY',
+                ),
+                stateToken,
+              }
+              : undefined,
+            coverage: 'partial',
+          }).catch(() => undefined);
+        }
+      }
+      if (!suppressGameplayTraceCapture && !skipGameplayRecording) {
+        const actionCommit = resolveGameplayAction?.() ?? null;
+        recordCommittedGameplayLedger(
+          actionCommit?.before ?? before,
+          actionCommit?.after ?? after,
+          actionCommit?.action ?? null,
+          undefined,
+          actionCommit?.events ?? [],
+          actionCommit?.resourceTransactions ?? [],
+          actionCommit?.resourceSource,
+          actionCommit?.resourceEntityId,
+          actionCommit?.resourceEntityKind,
+          actionCommit?.resourceActionId,
+          actionCommit?.resourceLedgerObserved,
+        );
+        if (actionCommit?.after) ledgerCapturedResolutionStates.add(actionCommit.after);
       }
     };
     return ({
@@ -547,11 +1679,13 @@ export const useGameStore = create<GameStore>()(
       // to the menu (e.g. quit mid-animation) can overwrite the new game's
       // state when it eventually finishes, causing a black screen.
       useAnimationStore.getState().clear();
+      suppressGameplayTraceCapture = true;
       set((state) => {
         Object.assign(state, initialState);
       });
+      suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(initialState);
-      await saveSlot({ id, name, state: initialState });
+      await saveCorrelatedSlot(id, name, initialState);
       useMenuStore.getState().enterGame(id);
       useHintStore.getState().reset();
     },
@@ -565,17 +1699,64 @@ export const useGameStore = create<GameStore>()(
     loadIntoGame: async (id: string) => {
       const loaded = await loadSlot(id);
       if (!loaded) return;
-      await deleteTurnsAfter(id, loaded.turn);
+      const checkpoint = await getSlotCheckpoint(id);
+      await deleteTurnsAfter(
+        id,
+        loaded.turn,
+        checkpoint
+          ? {
+            checkpointId: checkpoint.checkpointId,
+            lastCommittedEventSequence: checkpoint.lastCommittedEventSequence,
+          }
+          : undefined,
+      );
       await readAiTraceMeta(id);
       // Clear stale animation state from any previous game before loading.
       useAnimationStore.getState().clear();
+      suppressGameplayTraceCapture = true;
       set((state) => {
         Object.assign(state, loaded);
         applySpecialistEffects(state);
       });
+      suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(loaded);
       useMenuStore.getState().enterGame(id);
       useHintStore.getState().reset();
+      const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+      const resumedState = getSerializableGameStateSnapshot();
+      const resumedPhase = resumedState.phase === GamePhase.PLAYER_TURN
+        ? 'PLAYER'
+        : resumedState.phase === GamePhase.ENEMY_TURN
+          ? 'ENEMY'
+          : 'TRANSITION';
+      recordGameplayCommit({
+        slotId: id,
+        turn: resumedState.turn,
+        phase: resumedPhase,
+        kind: 'RECORDING_STATUS',
+        payload: {
+          enabled: recordingEnabled,
+          resumed: true,
+          recordingBaseline: recordingEnabled,
+          gamePhase: resumedState.phase,
+          gameStats: { ...resumedState.gameStats },
+        },
+        commitId: `${checkpoint?.checkpointId ?? `legacy-${id}-${loaded.turn}`}:resume:${recordingEnabled}`,
+        boundary: {
+          ...makeGameplayBoundary(
+            resumedState,
+            resumedPhase,
+            checkpoint?.lastCommittedEventSequence ?? null,
+            recordingEnabled ? 'recording-baseline' : 'phase-boundary',
+          ),
+          stateToken: checkpoint?.checkpointId ?? crypto.randomUUID(),
+        },
+        coverage: recordingEnabled ? 'partial' : 'disabled',
+        enabled: recordingEnabled,
+        coverageReason: recordingEnabled
+          ? 'Recording resumed at this checkpoint, earlier periods may be missing.'
+          : 'Recording was disabled at this checkpoint.',
+      }).catch(() => undefined);
     },
 
     discardFinishedGame: async () => {
@@ -755,7 +1936,7 @@ export const useGameStore = create<GameStore>()(
         || event.type === 'PORTAL_BLOCKED'
         || event.type === 'PORTAL_CLOSED');
       if (portalMovementEvents.length > 0) {
-        useAnimationStore.getState().enqueue(portalMovementEvents, useGameStore.getState());
+        enqueueCommittedGameplayEvents(portalMovementEvents, useGameStore.getState());
       }
       for (const event of movementEvents) {
         if (event.type === 'QORK_DEATH_BURST' && !hasQueuedQorkBurst(event.unitId)) {
@@ -827,6 +2008,9 @@ export const useGameStore = create<GameStore>()(
       let pendingResolvedState: GameState | null = null;
       let attackerFactionCapture: string | null = null;
       let attackDamage: ReturnType<typeof resolveAttack>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -867,6 +2051,19 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_UNIT',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: { id: attacker.id, type: attacker.type, faction: attackerFaction, entityKind: 'unit' },
+            target: { id: defender.id, type: defender.type, faction: defenderFaction, entityKind: 'unit' },
+            playerInitiated: attackerFaction === Faction.PLAYER,
+          };
+        }
 
         // Compute event fields from the resolved state
         const attackerAfter = resolvedState.units[attackerId];
@@ -971,10 +2168,12 @@ export const useGameStore = create<GameStore>()(
         // during the combat animation.
         state.selectedUnitId = null;
         state.selectedBuildingId = null;
-      });
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
       if (attackerFactionCapture === Faction.PLAYER) {
         tryTriggerHint('H05_ATTACK_ENDS_TURN');
@@ -985,6 +2184,9 @@ export const useGameStore = create<GameStore>()(
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveAttackOnBuilding>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -1006,6 +2208,19 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_BUILDING',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: { id: attacker.id, type: attacker.type, faction: attackerFaction, entityKind: 'unit' },
+            target: { id: building.id, type: building.type, faction: building.faction, entityKind: 'building' },
+            playerInitiated: attackerFaction === Faction.PLAYER,
+          };
+        }
 
         const attackerAfter = resolvedState.units[attackerId];
         const buildingAfter = resolvedState.buildings[buildingId];
@@ -1043,10 +2258,12 @@ export const useGameStore = create<GameStore>()(
         pendingResolvedState = resolvedState;
 
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1054,6 +2271,9 @@ export const useGameStore = create<GameStore>()(
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveBuildingAttack>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const building = state.buildings[buildingId];
@@ -1083,6 +2303,24 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_UNIT_WITH_BUILDING',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: {
+              id: building.id,
+              type: building.type,
+              faction: building.faction,
+              entityKind: 'building',
+            },
+            target: { id: defender.id, type: defender.type, faction: defender.faction, entityKind: 'unit' },
+            playerInitiated: building.faction === Faction.PLAYER,
+          };
+        }
 
         const buildingAfter = resolvedState.buildings[buildingId];
         const defenderAfter = resolvedState.units[targetId];
@@ -1133,16 +2371,21 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
     buildingAttackBuilding: (attackingBuildingId: string, targetBuildingId: string) => {
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
+      let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attackingBuilding = state.buildings[attackingBuildingId];
@@ -1162,6 +2405,27 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
+        gameplayAction = {
+          actionId: crypto.randomUUID(),
+          actionKind: 'ATTACK_BUILDING_WITH_BUILDING',
+          turn: snapshot.turn,
+          phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+          actor: {
+            id: attackingBuilding.id,
+            type: attackingBuilding.type,
+            faction: attackingBuilding.faction,
+            entityKind: 'building',
+          },
+          target: {
+            id: targetBuilding.id,
+            type: targetBuilding.type,
+            faction: targetBuilding.faction,
+            entityKind: 'building',
+          },
+          playerInitiated: attackingBuilding.faction === Faction.PLAYER,
+        };
 
         const attackingAfter = resolvedState.buildings[attackingBuildingId];
         const targetAfter = resolvedState.buildings[targetBuildingId];
@@ -1185,10 +2449,12 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1236,7 +2502,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState);
       } else if (immediateCaptureEvents.length > 0) {
         immediateCaptureEvents.forEach((event) => {
           useGameStore.getState().applyEvent(event);
@@ -1247,7 +2513,12 @@ export const useGameStore = create<GameStore>()(
     recruitUnit: (buildingId: string, unitType: UnitType) => {
       set((state) => {
         recruitUnitLogic(state, buildingId, unitType);
-      });
+      }, () => ({
+        resourceSource: 'RECRUITMENT',
+        resourceEntityId: buildingId,
+        resourceEntityKind: 'building',
+        resourceActionId: crypto.randomUUID(),
+      }));
     },
 
     constructBuilding: (unitId: string, tilePos: Position, buildingType: BuildingType) => {
@@ -1255,7 +2526,12 @@ export const useGameStore = create<GameStore>()(
         constructBuildingLogic(state, unitId, tilePos, buildingType);
         updateDiscovery(state);
         checkGameConditions(state);
-      });
+      }, () => ({
+        resourceSource: 'CONSTRUCTION',
+        resourceEntityId: unitId,
+        resourceEntityKind: 'unit',
+        resourceActionId: crypto.randomUUID(),
+      }));
       if (buildingType === BuildingType.CRYSTAL_CHAMBER) {
         tryTriggerHint('H15_CHAMBER_RESONANCE');
       }
@@ -1534,7 +2810,12 @@ export const useGameStore = create<GameStore>()(
         });
 
         updateDiscovery(state);
-      });
+      }, () => ({
+        resourceSource: 'GARGOYLE_RAISE',
+        resourceEntityId: buildingId,
+        resourceEntityKind: 'building',
+        resourceActionId: crypto.randomUUID(),
+      }));
       if (raised) {
         const unit = raised as { id: string; position: Position; revealed: boolean };
         playUnitRise(unit.id, unit.position, unit.revealed);
@@ -1759,7 +3040,12 @@ export const useGameStore = create<GameStore>()(
           isEnemy: false,
           floaterType: 'revive',
         });
-      });
+      }, () => ({
+        resourceSource: 'CONSTRUCTION',
+        resourceEntityId: unitId,
+        resourceEntityKind: 'unit',
+        resourceActionId: crypto.randomUUID(),
+      }));
     },
 
     startBridgeBuildMode: (unitId: string) => {
@@ -1801,6 +3087,7 @@ export const useGameStore = create<GameStore>()(
 
     placeTrapAt: (x: number, y: number) => {
       let placed = false;
+      let trapResourceEntityId: string | null = null;
       set((state) => {
         const unitId = state.pendingTrapSetterId;
         if (!unitId) return;
@@ -1820,6 +3107,7 @@ export const useGameStore = create<GameStore>()(
         state.resources.iron -= ABILITIES.SCOUT_TRAP_IRON_COST;
 
         const trapId = `scout-trap-${x}-${y}-${state.turn}`;
+        trapResourceEntityId = trapId;
         const buildingDef = BUILDING_DEFINITIONS[BuildingType.SCOUT_TRAP];
         state.buildings[trapId] = {
           id: trapId,
@@ -1857,7 +3145,12 @@ export const useGameStore = create<GameStore>()(
         unit.hasConstructedThisTurn = true;
         state.pendingTrapSetterId = null;
         placed = true;
-      });
+      }, () => ({
+        resourceSource: 'CONSTRUCTION',
+        resourceEntityId: trapResourceEntityId ?? undefined,
+        resourceEntityKind: 'building',
+        resourceActionId: crypto.randomUUID(),
+      }));
       if (placed) {
         useFloaterStore.getState().addFloater({
           value: 0,
@@ -1952,9 +3245,17 @@ export const useGameStore = create<GameStore>()(
       const raisedUnits: Array<{ id: string; position: Position; revealed: boolean }> = [];
       const markedPositions: Position[] = [];
       const graveWisps: Array<{ from: Position; to: Position }> = [];
+      let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
       set((state) => {
         if (!state.pendingSpellCast) return;
         const { mageId, spellId } = state.pendingSpellCast;
+        const actionId = crypto.randomUUID();
+        const targetUnitIdBefore = state.grid[targetPosition.y]?.[targetPosition.x]?.unitId;
+        const targetBuildingIdBefore = state.grid[targetPosition.y]?.[targetPosition.x]?.buildingId;
+        const targetUnitBefore = targetUnitIdBefore ? state.units[targetUnitIdBefore] : undefined;
+        const targetBuildingBefore = targetBuildingIdBefore ? state.buildings[targetBuildingIdBefore] : undefined;
 
         if (spellId === 'CRYSTAL_LIGHTNING') {
           const snapshot: GameState = current(state);
@@ -1975,6 +3276,8 @@ export const useGameStore = create<GameStore>()(
             checkGameConditions(draft);
           });
           if (!committed) return;
+          gameplayBefore = snapshot;
+          gameplayAfter = resolvedState;
 
           state.arcaneCrystals = resolvedState.arcaneCrystals;
           const mage = state.units[mageId];
@@ -1992,6 +3295,18 @@ export const useGameStore = create<GameStore>()(
           state.selectedBuildingId = null;
           state.selectedTilePos = null;
           castSpellId = spellId;
+          const actionMage = snapshot.units[mageId];
+          if (actionMage) {
+            gameplayAction = makeSpellGameplayAction(
+              actionId,
+              snapshot.turn,
+              actionMage,
+              spellId,
+              targetUnitBefore,
+              targetBuildingBefore,
+              targetPosition,
+            );
+          }
           magePosition = mage ? { ...mage.position } : null;
           crystalLightningEvents = events;
           crystalLightningResolvedState = resolvedState;
@@ -2082,6 +3397,18 @@ export const useGameStore = create<GameStore>()(
         }
 
         castSpellId = spellId;
+        const actionMage = unitsBefore[mageId];
+        if (actionMage) {
+          gameplayAction = makeSpellGameplayAction(
+            actionId,
+            state.turn,
+            actionMage,
+            spellId,
+            targetUnitBefore,
+            targetBuildingBefore,
+            targetPosition,
+          );
+        }
         const mageAfter = state.units[mageId];
         if (mageAfter) {
           magePosition = { x: mageAfter.position.x, y: mageAfter.position.y };
@@ -2122,15 +3449,22 @@ export const useGameStore = create<GameStore>()(
         state.pendingMagePortalFirstPos = null;
         updateDiscovery(state);
         checkGameConditions(state);
-      });
+      }, () => gameplayAction
+        ? {
+          action: gameplayAction,
+          before: gameplayBefore ?? undefined,
+          after: gameplayAfter ?? undefined,
+          events: crystalLightningEvents ?? portalEvents,
+        }
+        : null);
       for (const id of createdGravestoneIds) playGravestoneRise(id);
       for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
       for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
       if (crystalLightningEvents !== null && crystalLightningResolvedState !== null) {
-        useAnimationStore.getState().enqueue(crystalLightningEvents, crystalLightningResolvedState);
+        enqueueCommittedGameplayEvents(crystalLightningEvents, crystalLightningResolvedState);
       }
       if (portalEvents.length > 0) {
-        useAnimationStore.getState().enqueue(portalEvents, useGameStore.getState());
+        enqueueCommittedGameplayEvents(portalEvents, useGameStore.getState());
       }
       // Enqueue CAVE_MONSTER_KILLED events for any cave monsters killed by the spell.
       // This triggers the specialist-draw modal via the animation engine, mirroring
@@ -2141,7 +3475,7 @@ export const useGameStore = create<GameStore>()(
           type: 'CAVE_MONSTER_KILLED' as const,
           monsterId,
         }));
-        useAnimationStore.getState().enqueue(caveKillEvents, resolvedState);
+        enqueueCommittedGameplayEvents(caveKillEvents, resolvedState);
       }
 
       // Fire SFX triggers outside the immer mutation (side-effect).
@@ -2370,7 +3704,12 @@ export const useGameStore = create<GameStore>()(
         updateDiscovery(state);
         checkGameConditions(state);
         state.gameStats.buildingsConstructed += 1;
-      });
+      }, () => ({
+        resourceSource: 'CONSTRUCTION',
+        resourceEntityId: unitId,
+        resourceEntityKind: 'unit',
+        resourceActionId: crypto.randomUUID(),
+      }));
     },
 
     hireSpecialist: (specialistId: string) => {
@@ -2405,7 +3744,7 @@ export const useGameStore = create<GameStore>()(
     grantCaveSpecialistRobReward: () => {
       set((state) => {
         state.arcaneCrystals += CAVE_SPECIALIST_ROB_REWARD_CRYSTALS;
-      });
+      }, () => ({ resourceSource: 'CAVE_SPECIALIST_ROBBERY', resourceActionId: crypto.randomUUID() }));
     },
 
     endPlayerTurn: () => {
@@ -2427,7 +3766,29 @@ export const useGameStore = create<GameStore>()(
       let infestedHintPos: Position | null = null;
       let hasBurningPlayerDamage = false;
       const resolveCaptureEvents: GameEvent[] = [];
+      const pendingResourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       let pendingTraceChunk: ReturnType<typeof runEnemyTurn>['trace'] = null;
+      const pendingEnemyStartBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const pendingTurnClosingBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const pendingTurnOpeningBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const activeSaveIdAtStart = useMenuStore.getState().activeSaveId;
+      if (activeSaveIdAtStart && useDevOptionsStore.getState().recordAiTrace) {
+        const openingState = getSerializableGameStateSnapshot();
+        const stateToken = crypto.randomUUID();
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: openingState.turn,
+          phase: 'PLAYER',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'PLAYER_START' },
+          commitId: stateToken,
+          boundary: {
+            ...makeGameplayBoundary(openingState, 'PLAYER', null, 'phase-boundary', 'PHASE_BOUNDARY'),
+            stateToken,
+          },
+          coverage: 'partial',
+        }).catch(() => undefined);
+      }
 
       set((state) => {
         // Auto-deselect when the player ends their turn — no unit, building,
@@ -2507,6 +3868,16 @@ export const useGameStore = create<GameStore>()(
         // Phase 2: Compute enemy turn on snapshot
         const activeSaveId = useMenuStore.getState().activeSaveId;
         const traceEnabled = useDevOptionsStore.getState().recordAiTrace;
+        if (activeSaveId && traceEnabled) {
+          const stateToken = crypto.randomUUID();
+          pendingEnemyStartBoundary.current = {
+            ...makeGameplayBoundary(snapshot, 'ENEMY', null, 'phase-boundary', 'PRE_ENEMY'),
+            stateToken,
+            gamePhase: GamePhase.ENEMY_TURN,
+            includesPlayerPhase: true,
+            pendingTransition: true,
+          };
+        }
         const traceSeed = activeSaveId ? getTraceIndexSeed(activeSaveId) ?? undefined : undefined;
         const { finalState: afterEnemy, events: enemyEvents, trace } = runEnemyTurn(snapshot, {
           trace: traceEnabled && !!activeSaveId,
@@ -2574,6 +3945,13 @@ export const useGameStore = create<GameStore>()(
           checkGameConditions(draft, 'LAVA');
         });
 
+        if (computedState.phase !== GamePhase.GAME_OVER && computedState.phase !== GamePhase.VICTORY) {
+          pendingTurnClosingBoundary.current = {
+            ...makeGameplayBoundary(computedState, 'ENEMY', null, 'phase-boundary', 'TURN_CLOSING'),
+            stateToken: crypto.randomUUID(),
+          };
+        }
+
         if (computedState.phase === GamePhase.GAME_OVER || computedState.phase === GamePhase.VICTORY) {
           if (allEvents.length > 0) {
             pendingEvents = allEvents;
@@ -2592,10 +3970,10 @@ export const useGameStore = create<GameStore>()(
         const tagDamageEvents: GameEvent[] = [];
         computedState = produce(computedState, (draft) => {
           // Collect resources
-          collectResources(draft, resourceEvents);
+          collectResources(draft, resourceEvents, pendingResourceTransactions);
 
           // Deduct specialist upkeep and update dormant status
-          deductSpecialistUpkeep(draft);
+          deductSpecialistUpkeep(draft, pendingResourceTransactions);
 
           // Apply (or revoke) specialist effects based on updated dormancy state
           applySpecialistEffects(draft);
@@ -2798,6 +4176,13 @@ export const useGameStore = create<GameStore>()(
               if (b.type === BuildingType.GRAVESTONE && b.faction === Faction.PLAYER) {
                 if (Math.random() * 100 < MAGE.GRAVE_HARVEST_CRYSTAL_CHANCE) {
                   draft.arcaneCrystals += 1;
+                  pendingResourceTransactions.push({
+                    resource: 'CRYSTALS',
+                    amount: 1,
+                    source: 'GRAVE_HARVEST',
+                    entityId: b.id,
+                    entityKind: 'building',
+                  });
                 }
               }
             }
@@ -2814,6 +4199,13 @@ export const useGameStore = create<GameStore>()(
                 b.resonanceCrystalBonus
               ) {
                 draft.arcaneCrystals += ABILITIES.RESONANCE_BONUS_CRYSTALS;
+                pendingResourceTransactions.push({
+                  resource: 'CRYSTALS',
+                  amount: ABILITIES.RESONANCE_BONUS_CRYSTALS,
+                  source: 'ECHO_WARDEN',
+                  entityId: b.id,
+                  entityKind: 'building',
+                });
               }
             }
           }
@@ -2857,6 +4249,12 @@ export const useGameStore = create<GameStore>()(
           // Set phase to player turn
           draft.phase = GamePhase.PLAYER_TURN;
         });
+        if (computedState.phase === GamePhase.PLAYER_TURN) {
+          pendingTurnOpeningBoundary.current = {
+            ...makeGameplayBoundary(computedState, 'PLAYER', null, 'phase-boundary', 'TURN_OPENING'),
+            stateToken: crypto.randomUUID(),
+          };
+        }
 
         const firstInfestedPlayer = Object.values(computedState.units)
           .filter((unit) => unit.faction === Faction.PLAYER && unit.tags.includes(UnitTag.INFESTED))
@@ -2886,7 +4284,11 @@ export const useGameStore = create<GameStore>()(
           Object.assign(state, computedState);
           pendingStateForSave = computedState;
         }
-      });
+      }, () => ({
+        resourceTransactions: pendingResourceTransactions,
+        resourceLedgerObserved: true,
+        resourceActionId: crypto.randomUUID(),
+      }));
 
       // Stage turn-start hints after the state mutation commits. Homeless and
       // untrained should surface on the next player turn, not during end-turn
@@ -2906,11 +4308,50 @@ export const useGameStore = create<GameStore>()(
           appendChunk(activeSaveId, pendingTraceChunk).catch(() => undefined);
         }
       }
+      if (pendingEnemyStartBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingEnemyStartBoundary.current.turn,
+          phase: 'ENEMY',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'ENEMY_START' },
+          commitId: pendingEnemyStartBoundary.current.stateToken,
+          boundary: pendingEnemyStartBoundary.current,
+          coverage: 'partial',
+          completePhases: ['PLAYER'],
+        }).catch(() => undefined);
+      }
+      if (pendingTurnClosingBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingTurnClosingBoundary.current.turn,
+          phase: 'ENEMY',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'TURN_CLOSING' },
+          commitId: pendingTurnClosingBoundary.current.stateToken,
+          boundary: pendingTurnClosingBoundary.current,
+          coverage: 'partial',
+          completePhases: ['ENEMY'],
+        }).catch(() => undefined);
+      }
+      if (pendingTurnOpeningBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingTurnOpeningBoundary.current.turn,
+          phase: 'TRANSITION',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'TURN_OPENING' },
+          commitId: pendingTurnOpeningBoundary.current.stateToken,
+          boundary: pendingTurnOpeningBoundary.current,
+          coverage: 'partial',
+          completePhases: ['ENEMY'],
+        }).catch(() => undefined);
+      }
 
       // Enqueue outside the immer set so the draft has already committed before
       // the animation engine's subscribe handler fires.
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, undefined, 'ENEMY');
       } else if (pendingResolvedState === null) {
         // No events queued — the final state was applied directly inside the set().
         // Autosave when the new player turn has started, or when the game ends
@@ -2938,15 +4379,8 @@ export const useGameStore = create<GameStore>()(
               // Fire-and-forget autosave — failures must not crash the game.
               getSlotMeta(activeSaveId).then((meta) => {
                 const slotName = meta?.name ?? serializableState.turn.toString();
-                saveSlot({ id: activeSaveId, name: slotName, state: serializableState }).catch(() => undefined);
+                saveCorrelatedSlot(activeSaveId, slotName, serializableState).catch(() => undefined);
               }).catch(() => undefined);
-              if (stateForSave.phase === GamePhase.GAME_OVER || stateForSave.phase === GamePhase.VICTORY) {
-                sealRun(
-                  activeSaveId,
-                  stateForSave.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT',
-                  stateForSave.turn,
-                ).catch(() => undefined);
-              }
             }
           }
         }
@@ -4144,7 +5578,7 @@ export const useGameStore = create<GameStore>()(
           default:
             assertNever(event);
         }
-      });
+      }, undefined, true);
       for (const { position, immune, isEnemy } of stunFeedback) {
         useFloaterStore.getState().addFloater({
           value: 0,
@@ -4231,13 +5665,13 @@ export const useGameStore = create<GameStore>()(
       });
     },
 
-    setGameState: (newState: GameState, options?: { deferAutosave?: boolean }) => {
+    setGameState: (newState: GameState, options?: { deferAutosave?: boolean; gameplayAlreadyRecorded?: boolean }) => {
       set((state) => {
         const incomingSeenHints = Array.isArray(newState.seenHints) ? newState.seenHints : [];
         const currentSeenHints = Array.isArray(state.seenHints) ? state.seenHints : [];
         const mergedSeenHints = Array.from(new Set([...incomingSeenHints, ...currentSeenHints]));
         Object.assign(state, { ...newState, seenHints: mergedSeenHints });
-      });
+      }, undefined, options?.gameplayAlreadyRecorded);
       flushDeferredHints();
       if (!options?.deferAutosave) autosaveLiveGameState();
     },
@@ -4255,7 +5689,7 @@ export const useGameStore = create<GameStore>()(
       if (activeSaveId) {
         getSlotMeta(activeSaveId).then((meta) => {
           const slotName = meta?.name ?? stateSnapshot.turn.toString();
-          saveSlot({ id: activeSaveId, name: slotName, state: stateSnapshot }).catch(() => undefined);
+          saveCorrelatedSlot(activeSaveId, slotName, stateSnapshot).catch(() => undefined);
         }).catch(() => undefined);
       }
     },
@@ -4316,7 +5750,7 @@ export const useGameStore = create<GameStore>()(
       set((state) => {
         state.resources.iron += 10;
         state.resources.wood += 10;
-      });
+      }, () => ({ resourceSource: 'DEBUG', resourceActionId: crypto.randomUUID() }));
     },
 
     debugRevealAll: () => {
@@ -4405,7 +5839,7 @@ export const useGameStore = create<GameStore>()(
     debugAddCrystals: () => {
       set((state) => {
         state.arcaneCrystals += 5;
-      });
+      }, () => ({ resourceSource: 'DEBUG', resourceActionId: crypto.randomUUID() }));
     },
 
     debugAddMarketNearNorthStronghold: () => {
@@ -4465,7 +5899,12 @@ export const useGameStore = create<GameStore>()(
     unlockTech: (techId: TechId) => {
       set((state) => {
         unlockTechLogic(state, techId);
-      });
+      }, () => ({
+        resourceSource: 'TECH',
+        resourceEntityId: techId,
+        resourceEntityKind: 'tech',
+        resourceActionId: crypto.randomUUID(),
+      }));
     },
 
     getAvailableTechs: (): TechId[] => {
@@ -4491,6 +5930,8 @@ export const useGameStore = create<GameStore>()(
     },
 
     buyMarketOffer: (marketId: string, slotIndex: number) => {
+      const marketTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
+      const marketTradeActionId = crypto.randomUUID();
       set((state) => {
         const unit = getMarketTrader(state, marketId);
         if (!unit) return;
@@ -4511,11 +5952,25 @@ export const useGameStore = create<GameStore>()(
         if (give.currency === 'IRON') state.resources.iron -= give.amount;
         else if (give.currency === 'WOOD') state.resources.wood -= give.amount;
         else if (give.currency === 'CRYSTAL') state.arcaneCrystals -= give.amount;
+        marketTransactions.push({
+          resource: give.currency === 'CRYSTAL' ? 'CRYSTALS' : give.currency,
+          amount: -give.amount,
+          source: 'MARKET',
+          entityId: marketId,
+          entityKind: 'building',
+        });
 
         // Grant gain
         if (gain.currency === 'IRON') state.resources.iron += gain.amount;
         else if (gain.currency === 'WOOD') state.resources.wood += gain.amount;
         else if (gain.currency === 'CRYSTAL') state.arcaneCrystals += gain.amount;
+        marketTransactions.push({
+          resource: gain.currency === 'CRYSTAL' ? 'CRYSTALS' : gain.currency,
+          amount: gain.amount,
+          source: 'MARKET',
+          entityId: marketId,
+          entityKind: 'building',
+        });
 
         // Empty the slot
         (market.marketResourceSlots as (typeof offer | null)[])[slotIndex] = null;
@@ -4531,7 +5986,9 @@ export const useGameStore = create<GameStore>()(
           y: unit.position.y,
           isEnemy: false,
         });
-      });
+      }, () => marketTransactions.length > 0
+        ? { resourceTransactions: marketTransactions, resourceActionId: marketTradeActionId }
+        : null);
     },
 
     buyMarketSpecialist: (marketId: string, slotIndex: number, outgoingSpecialistId?: string) => {
@@ -4604,7 +6061,12 @@ export const useGameStore = create<GameStore>()(
           // Storage full, no outgoing provided — open the swap sub-view
           useMarketPanelStore.getState().beginSpecialistSwap(slotIndex);
         }
-      });
+      }, () => ({
+        resourceSource: 'MARKET_SPECIALIST',
+        resourceEntityId: marketId,
+        resourceEntityKind: 'building',
+        resourceActionId: crypto.randomUUID(),
+      }));
     },
 
     restockMarket: (marketId: string) => {
@@ -4629,7 +6091,12 @@ export const useGameStore = create<GameStore>()(
         restockAllSlots(state, market);
         unit.hasTradedThisTurn = true;
         position = { ...unit.position };
-      });
+      }, () => ({
+        resourceSource: 'MARKET_RESTOCK',
+        resourceEntityId: marketId,
+        resourceEntityKind: 'building',
+        resourceActionId: crypto.randomUUID(),
+      }));
       if (position) {
         useMarketPanelStore.getState().markRestocked();
         useFloaterStore.getState().addFloater({ value: 0, label: `🔄 ${t('floater.restocked')}`, ...(position as Position), isEnemy: false, floaterType: 'revive' });
@@ -4661,3 +6128,37 @@ export const useGameStore = create<GameStore>()(
   });
   })
 );
+
+registerAiTraceToggleHandler((enabled) => {
+  const slotId = useMenuStore.getState().activeSaveId;
+  if (!slotId) return;
+  const state = getSerializableGameStateSnapshot();
+  const phase = state.phase === GamePhase.PLAYER_TURN
+    ? 'PLAYER'
+    : state.phase === GamePhase.ENEMY_TURN
+      ? 'ENEMY'
+      : 'TRANSITION';
+  const stateToken = crypto.randomUUID();
+  recordGameplayCommit({
+    slotId,
+    turn: state.turn,
+    phase,
+    kind: 'RECORDING_STATUS',
+    payload: {
+      enabled,
+      turn: state.turn,
+      gamePhase: state.phase,
+      recordingBaseline: enabled,
+      gameStats: { ...state.gameStats },
+      resources: { iron: state.resources.iron, wood: state.resources.wood, crystals: state.arcaneCrystals },
+    },
+    commitId: stateToken,
+    boundary: {
+      ...makeGameplayBoundary(state, phase, null, enabled ? 'recording-baseline' : 'phase-boundary'),
+      stateToken,
+    },
+    coverage: enabled ? 'partial' : 'disabled',
+    enabled,
+    coverageReason: enabled ? 'Recording enabled at this point, earlier turns may be missing.' : 'Recording disabled for this period.',
+  }).catch(() => undefined);
+});

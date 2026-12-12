@@ -3657,13 +3657,13 @@ function decideAndExecute(
   ]);
 
   if (targetUnitBefore && !state.units[targetUnitBefore.id]) {
-    trace.markDeath(targetUnitBefore.id, 'KILLED');
+    trace.markDeath(targetUnitBefore.id, 'KILLED', targetUnitBefore);
   }
   if (targetBuildingBefore && !state.buildings[targetBuildingBefore.id]) {
     targetIndex = trace.buildingIndex(targetBuildingBefore.id, targetBuildingBefore.type);
   }
   if (!actingUnitAfter) {
-    trace.markDeath(unit.id, determineDeathCause(flags));
+    trace.markDeath(unit.id, determineDeathCause(flags), beforeUnit);
   } else {
     trace.unitIndex(actingUnitAfter);
   }
@@ -3997,12 +3997,12 @@ function runCaveMonsterAi(
         const recentEvents = events ? events.slice(eventStart) : [];
         const monsterAfter = state.units[unit.id];
         if (!monsterAfter) {
-          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])));
+          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])), unit);
         } else {
           trace.unitIndex(monsterAfter);
         }
         if (!state.units[directTarget.id]) {
-          trace.markDeath(directTarget.id, 'KILLED');
+          trace.markDeath(directTarget.id, 'KILLED', directTarget);
         }
         trace.pushDecision({
           slot: 1,
@@ -4066,7 +4066,7 @@ function runCaveMonsterAi(
       const movedUnit = state.units[unit.id];
       if (!movedUnit) {
         if (trace && context) {
-          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])));
+          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])), unit);
           trace.pushDecision({
             slot: 1,
             unit,
@@ -4123,12 +4123,12 @@ function runCaveMonsterAi(
         const recentEvents = events ? events.slice(eventStart) : [];
         const monsterAfter = state.units[unit.id];
         if (!monsterAfter) {
-          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])));
+          trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])), unit);
         } else {
           trace.unitIndex(monsterAfter);
         }
         if (attackTarget && !state.units[attackTarget.id]) {
-          trace.markDeath(attackTarget.id, 'KILLED');
+          trace.markDeath(attackTarget.id, 'KILLED', attackTarget);
         }
         trace.pushDecision({
           slot: 1,
@@ -4204,7 +4204,7 @@ function runCaveMonsterAi(
           flags: 0,
           context: buildTraceContext(unit, state, trace, threats),
         });
-        trace.markDeath(unit.id, 'DESPAWN');
+        trace.markDeath(unit.id, 'DESPAWN', unit);
       }
       // Despawn: monster has returned to its mountain with no nearby threat.
       const tile = state.grid[unit.position.y][unit.position.x];
@@ -4267,7 +4267,7 @@ function runCaveMonsterAi(
       const recentEvents = events ? events.slice(eventStart) : [];
       const monsterAfter = state.units[unit.id];
       if (!monsterAfter) {
-        trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])));
+        trace.markDeath(unit.id, determineDeathCause(getOutcomeBitMask(['DIED'])), unit);
       } else {
         trace.unitIndex(monsterAfter);
       }
@@ -4361,6 +4361,9 @@ export function runEnemyTurn(
   const events: GameEvent[] = [];
   const shouldTrace = !!options?.trace && !!options?.slotId;
   const traceCollector = shouldTrace ? new AiTraceCollector(state.turn, options?.slotId ?? '', options?.unitIndexSeed) : null;
+  for (const unit of Object.values(state.units)) {
+    traceCollector?.registerUnit(unit);
+  }
   const startEnemy = summarizeArmy(state, Faction.ENEMY);
   const startPlayer = summarizeArmy(state, Faction.PLAYER);
   const startThreats = shouldTrace ? buildThreatBoard(state as Draft<GameState>) : [];
