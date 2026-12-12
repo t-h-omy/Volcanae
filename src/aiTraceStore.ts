@@ -78,6 +78,7 @@ function cloneMeta(meta: AiTraceMeta): AiTraceMeta {
     gameplayEventCount: meta.gameplayEventCount ?? 0,
     firstGameplayTurn: meta.firstGameplayTurn ?? -1,
     lastGameplayTurn: meta.lastGameplayTurn ?? -1,
+    gameplayRewindHistory: (meta.gameplayRewindHistory ?? []).map((entry) => ({ ...entry })),
   };
 }
 
@@ -200,6 +201,7 @@ function normalizeMeta(slotId: string, meta: AiTraceMeta): AiTraceMeta {
     gameplayEventCount: meta.gameplayEventCount ?? 0,
     firstGameplayTurn: meta.firstGameplayTurn ?? -1,
     lastGameplayTurn: meta.lastGameplayTurn ?? -1,
+    gameplayRewindHistory: (meta.gameplayRewindHistory ?? []).map((entry) => ({ ...entry })),
   };
 }
 
@@ -840,6 +842,13 @@ export async function deleteTurnsAfter(
         };
       })
       .filter((segment) => segment.events.length > 0 || segment.boundaries.length > 0);
+    const removedAiChunks = chunks.length - keptChunks.length;
+    const keptEventCount = keptGameplay.reduce((sum, segment) => sum + segment.events.length, 0);
+    const keptBoundaryCount = keptGameplay.reduce((sum, segment) => sum + segment.boundaries.length, 0);
+    const originalEventCount = gameplaySegments.reduce((sum, segment) => sum + segment.events.length, 0);
+    const originalBoundaryCount = gameplaySegments.reduce((sum, segment) => sum + segment.boundaries.length, 0);
+    const removedGameplayEvents = originalEventCount - keptEventCount;
+    const removedBoundaries = originalBoundaryCount - keptBoundaryCount;
     const hadTerminalBoundary = gameplaySegments.some((segment) =>
       segment.boundaries.some((boundary) =>
         boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
@@ -851,6 +860,12 @@ export async function deleteTurnsAfter(
       ),
     );
     if (rebuiltMeta) {
+      if (removedAiChunks > 0 || removedGameplayEvents > 0 || removedBoundaries > 0) {
+        rebuiltMeta.gameplayRewindHistory = [
+          ...(rebuiltMeta.gameplayRewindHistory ?? []),
+          { turn, removedAiChunks, removedGameplayEvents, removedBoundaries },
+        ].slice(-50);
+      }
       rebuiltMeta.gameplayLastEventSequence = keptGameplay.reduce(
         (max, segment) => segment.events.reduce((innerMax, event) => Math.max(innerMax, event.sequence), max),
         0,

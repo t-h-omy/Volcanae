@@ -357,6 +357,12 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   gameplayEventCount: number;
   firstGameplayTurn: number;
   lastGameplayTurn: number;
+  gameplayRewindHistory: Array<{
+    turn: number;
+    removedAiChunks: number;
+    removedGameplayEvents: number;
+    removedBoundaries: number;
+  }>;
 }
 
 export interface AiDecisionArgs {
@@ -755,6 +761,7 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     gameplayEventCount: 0,
     firstGameplayTurn: -1,
     lastGameplayTurn: -1,
+    gameplayRewindHistory: [],
     buildingTypes: {},
   };
 }
