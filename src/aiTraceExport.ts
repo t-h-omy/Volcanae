@@ -50,6 +50,7 @@ const ANALYSIS_GUIDE = [
   'PLAYER records committed player-phase changes, ENEMY records committed enemy resolution, and TRANSITION records phase boundaries and run transitions',
   'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
   'save checkpoints bind runId, turn, game phase, last committed event sequence, turn completion, run completion and outcome, and pending transition',
+  'only the boundary matching the verified save checkpoint ID is used for legacy interval comparisons; phase boundaries are not saved checkpoints',
   'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
   'complete means the phase ended with continuous recording and all committed changes were observed, partial means only some commits or a boundary were observed, unavailable means storage prevented observation',
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
@@ -160,7 +161,10 @@ function computeActionStats(rows: readonly AiRow[]): ActionStatsRow[] {
   return stats.sort((a, b) => b[1] - a[1]);
 }
 
-function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments']) {
+function buildGameplayLedgerSummary(
+  segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
+  checkpoint: Awaited<ReturnType<typeof getSlotCheckpoint>>,
+) {
   type Stats = { unitsKilled: number; unitsLost: number; damageDealt: number; damageReceived: number };
   type TurnStats = {
     turn: number;
@@ -297,7 +301,9 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
           victimFaction: targetFaction,
           mechanism: damage.mechanism ?? 'unknown',
           hpLost: 0,
+          hpLostKnown: true,
           shieldAbsorbed: 0,
+          shieldAbsorbedKnown: true,
         }, hpLost);
         const damageKey = JSON.stringify([
           turn,
@@ -312,8 +318,12 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
         ]);
         const groupedDamage = damageByActorAndVictim.get(damageKey);
         if (groupedDamage) {
-          groupedDamage.shieldAbsorbed = Number(groupedDamage.shieldAbsorbed ?? 0) +
-            (typeof damage.shieldAbsorbed === 'number' ? damage.shieldAbsorbed : 0);
+          if (typeof damage.hpLost !== 'number') groupedDamage.hpLostKnown = false;
+          if (typeof damage.shieldAbsorbed === 'number') {
+            groupedDamage.shieldAbsorbed = Number(groupedDamage.shieldAbsorbed ?? 0) + damage.shieldAbsorbed;
+          } else {
+            groupedDamage.shieldAbsorbedKnown = false;
+          }
         }
       }
 
@@ -390,8 +400,9 @@ function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>
     .sort((left, right) =>
       left.lastCommittedEventSequence - right.lastCommittedEventSequence || left.turn - right.turn,
     );
-  const savedCheckpoints = boundaries.filter((boundary) => boundary.snapshotRole === 'checkpoint');
-  const latestCheckpoint = savedCheckpoints[savedCheckpoints.length - 1] ?? null;
+  const latestCheckpoint = checkpoint?.verified
+    ? boundaries.find((boundary) => boundary.stateToken === checkpoint.checkpointId) ?? null
+    : null;
   const baseline = [...boundaries]
     .reverse()
     .find((boundary) =>
@@ -781,7 +792,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       };
     })
     : [];
-  const gameplayLedger = buildGameplayLedgerSummary(gameplaySegments);
+  const gameplayLedger = buildGameplayLedgerSummary(gameplaySegments, checkpoint);
   const gameplayEvents = gameplaySegments
     .flatMap((segment) => segment.events.map((event) => ({
       ...event,

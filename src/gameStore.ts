@@ -79,7 +79,7 @@ import { registerAiTraceToggleHandler, useDevOptionsStore } from './devOptionsSt
 import { t } from './i18n/i18n';
 import { resourceName } from './i18n/entityText';
 import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, readMeta as readAiTraceMeta, recordGameplayCommit, sealRun } from './aiTraceStore';
-import { applyUnitDamage } from './unitDamage';
+import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
 import { cannotBeHealed } from './unitTraits';
@@ -469,6 +469,7 @@ interface GameplayActionCommit {
   action: GameplayActionDescriptor;
   before?: GameState;
   after?: GameState;
+  events?: GameEvent[];
 }
 
 type GameplayActionResolver = () => GameplayActionCommit | null;
@@ -539,11 +540,14 @@ function recordCommittedGameplayLedger(
   const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
   const unitsBefore = before.units ?? {};
   const unitsAfter = after.units ?? {};
-  const damageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
   const buildingDamageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
+  const eventDamageBuildingIds = new Set<string>();
+  const buildingDamageStateById = new Map<string, number>();
   const exitProvenance = new Map<string, { cause: string; creditedSource: Record<string, unknown> | null }>();
   const buildingExitProvenance = new Map<string, string>();
   const confirmedDeathIds = new Set<string>();
+  const eventDamageUnitIds = new Set<string>();
+  const damageStateByUnitId = new Map<string, Unit>();
   let latestAttackSource: Record<string, unknown> | null = null;
   const unitIdentity = (id: string): Record<string, unknown> | null => {
     const unit = unitsBefore[id] ?? unitsAfter[id];
@@ -553,61 +557,181 @@ function recordCommittedGameplayLedger(
     const building = before.buildings?.[id] ?? after.buildings?.[id];
     return building ? { id, type: building.type, faction: building.faction, entityKind: 'building' } : null;
   };
-  const addEventDamage = (
+  const recordBuildingHit = (
     id: string | null,
+    amount: number,
     source: Record<string, unknown> | null,
     mechanism: string,
-    entityKind: 'unit' | 'building' = 'unit',
   ): void => {
-    if (entityKind === 'building') {
-      if (id) buildingDamageProvenance.set(id, { source, mechanism });
+    if (!id || !Number.isFinite(amount) || amount <= 0) return;
+    const target = before.buildings?.[id];
+    if (!target) return;
+    const currentHp = buildingDamageStateById.get(id) ?? target.hp;
+    const hpLost = Math.min(Math.max(0, currentHp), amount);
+    buildingDamageStateById.set(id, Math.max(0, currentHp - amount));
+    eventDamageBuildingIds.add(id);
+    if (hpLost <= 0) return;
+    buildingDamage.push({
+      actionId,
+      source: source ? { ...source } : null,
+      sourceUnknown: !source,
+      target: { id, type: target.type, faction: target.faction, entityKind: 'building' },
+      mechanism,
+      hpLost,
+    });
+  };
+  const trackedDamageState = (id: string): Unit | null => {
+    const initial = unitsBefore[id];
+    if (!initial) return null;
+    let tracked = damageStateByUnitId.get(id);
+    if (!tracked) {
+      tracked = { ...initial, stats: { ...initial.stats }, tags: [...initial.tags] };
+      damageStateByUnitId.set(id, tracked);
+    }
+    return tracked;
+  };
+  const applyUnitHealing = (id: string, amount: number): void => {
+    const tracked = trackedDamageState(id);
+    if (!tracked || !Number.isFinite(amount) || amount <= 0) return;
+    tracked.stats.currentHp = Math.min(tracked.stats.maxHp, tracked.stats.currentHp + amount);
+  };
+  const recordUnitHit = (
+    id: string | null,
+    amount: number,
+    source: Record<string, unknown> | null,
+    mechanism: string,
+  ): void => {
+    if (!id || !Number.isFinite(amount) || amount <= 0) return;
+    eventDamageUnitIds.add(id);
+    const initial = unitsBefore[id];
+    const target = initial ?? unitsAfter[id];
+    if (!target) return;
+    if (!initial) {
+      damage.push({
+        actionId,
+        source: source ? { ...source } : null,
+        sourceUnknown: !source,
+        target: { id, type: target.type, faction: target.faction, entityKind: 'unit' },
+        mechanism,
+        hpLost: null,
+        shieldAbsorbed: null,
+        actualHpDeltaKnown: false,
+      });
       return;
     }
-    if (id) damageProvenance.set(id, { source, mechanism });
+    const tracked = trackedDamageState(id);
+    if (!tracked) return;
+    const previousHp = tracked.stats.currentHp;
+    const outcome = getUnitDamageOutcome(tracked, amount);
+    tracked.stats.currentHp = outcome.currentHp;
+    if (outcome.arcaneShieldHp > 0) tracked.arcaneShieldHp = outcome.arcaneShieldHp;
+    else delete tracked.arcaneShieldHp;
+    if (tracked.tags.includes(UnitTag.STONE_SKIN)) {
+      if (outcome.hasStoneSkin) tracked.stoneSkinHp = outcome.stoneSkinHp;
+      else {
+        tracked.tags = tracked.tags.filter((tag) => tag !== UnitTag.STONE_SKIN);
+        delete tracked.stoneSkinHp;
+      }
+    }
+    damageStateByUnitId.set(id, tracked);
+    const hpLost = Math.max(0, previousHp - outcome.currentHp);
+    damage.push({
+      actionId,
+      source: source ? { ...source } : null,
+      sourceUnknown: !source,
+      target: { id, type: initial.type, faction: initial.faction, entityKind: 'unit' },
+      mechanism,
+      hpLost,
+      shieldAbsorbed: outcome.absorbedByArcaneShield,
+      actualHpDeltaKnown: true,
+    });
   };
   for (const event of events) {
     switch (event.type) {
       case 'PLAYER_ATTACK':
       case 'ENEMY_ATTACK': {
         latestAttackSource = unitIdentity(event.attackerId);
-        addEventDamage(event.defenderId, latestAttackSource, 'direct');
+        recordUnitHit(event.defenderId, event.defenderHpLost, latestAttackSource, 'direct');
         exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: latestAttackSource });
         if (event.attackerHpLost > 0) {
           const counterSource = unitIdentity(event.defenderId);
-          addEventDamage(event.attackerId, counterSource, 'counter');
+          recordUnitHit(event.attackerId, event.attackerHpLost, counterSource, 'counter');
           exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: counterSource });
         }
         break;
       }
-      case 'BUILDING_ATTACK':
-        addEventDamage(event.defenderId, buildingIdentity(event.buildingId), 'direct');
+      case 'BUILDING_ATTACK': {
+        const source = buildingIdentity(event.buildingId);
+        recordUnitHit(event.defenderId, event.defenderHpLost, source, 'direct');
         exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
         break;
+      }
       case 'UNIT_ATTACK_BUILDING':
-        addEventDamage(event.buildingId, unitIdentity(event.attackerId), 'direct', 'building');
+        buildingDamageProvenance.set(event.buildingId, {
+          source: unitIdentity(event.attackerId),
+          mechanism: 'direct',
+        });
+        buildingExitProvenance.set(event.buildingId, 'combat');
+        recordBuildingHit(event.buildingId, event.buildingHpLost, unitIdentity(event.attackerId), 'direct');
         if (event.attackerHpLost > 0) {
-          addEventDamage(event.attackerId, buildingIdentity(event.buildingId), 'counter');
+          recordUnitHit(event.attackerId, event.attackerHpLost, buildingIdentity(event.buildingId), 'counter');
           exitProvenance.set(event.attackerId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
         }
         break;
       case 'BUILDING_ATTACK_BUILDING':
-        addEventDamage(event.targetBuildingId, buildingIdentity(event.attackingBuildingId), 'direct', 'building');
+        buildingDamageProvenance.set(event.targetBuildingId, {
+          source: buildingIdentity(event.attackingBuildingId),
+          mechanism: 'direct',
+        });
+        buildingExitProvenance.set(event.targetBuildingId, 'combat');
+        recordBuildingHit(
+          event.targetBuildingId,
+          event.targetBuildingHpLost,
+          buildingIdentity(event.attackingBuildingId),
+          'direct',
+        );
+        if (event.attackingBuildingHpLost > 0) {
+          recordBuildingHit(
+            event.attackingBuildingId,
+            event.attackingBuildingHpLost,
+            buildingIdentity(event.targetBuildingId),
+            'counter',
+          );
+        }
         break;
       case 'EXPLOSION': {
         const source = unitIdentity(event.unitId);
-        for (const id of event.damagedUnitIds) addEventDamage(id, source, 'spell');
+        for (const id of event.damagedUnitIds) {
+          recordUnitHit(id, event.damagePerUnit, source, 'spell');
+          exitProvenance.set(id, { cause: 'spell', creditedSource: source });
+        }
         break;
       }
-      case 'SPLASH_DAMAGE':
-        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'splash');
+      case 'SPLASH_DAMAGE': {
+        const source = action?.actor ?? latestAttackSource;
+        recordUnitHit(event.unitId, event.amount, source, 'splash');
+        exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
         break;
-      case 'CLEAVE_DAMAGE':
-        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'cleave');
+      }
+      case 'CLEAVE_DAMAGE': {
+        const source = action?.actor ?? latestAttackSource;
+        recordUnitHit(event.unitId, event.amount, source, 'cleave');
+        exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
         break;
+      }
       case 'PIERCE_DAMAGE':
-        addEventDamage(event.unitId, action?.actor ?? latestAttackSource, 'pierce');
+        {
+          const source = action?.actor ?? latestAttackSource;
+          recordUnitHit(event.unitId, event.amount, source, 'pierce');
+          if (event.unitId) exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
+        }
         if (event.buildingId) {
-          addEventDamage(event.buildingId, action?.actor ?? latestAttackSource, 'pierce', 'building');
+          buildingDamageProvenance.set(event.buildingId, {
+            source: action?.actor ?? latestAttackSource,
+            mechanism: 'pierce',
+          });
+          buildingExitProvenance.set(event.buildingId, 'combat');
+          recordBuildingHit(event.buildingId, event.amount, action?.actor ?? latestAttackSource, 'pierce');
         }
         break;
       case 'TILE_DAMAGE': {
@@ -620,8 +744,22 @@ function recordCommittedGameplayLedger(
               : event.damageSource === 'QORK_DRAIN' || event.damageSource === 'QORK_EXPLOSION'
                 ? 'environmental'
                 : 'unknown';
-        addEventDamage(event.unitId, null, mechanism);
+        recordUnitHit(event.unitId, event.damageAmount ?? event.amount, null, mechanism);
         if (mechanism !== 'unknown') exitProvenance.set(event.unitId, { cause: mechanism, creditedSource: null });
+        break;
+      }
+      case 'EMBER_ROT_TICK':
+        for (const hit of event.hits) {
+          recordUnitHit(hit.unitId, hit.damageAmount, null, 'status');
+          exitProvenance.set(hit.unitId, { cause: 'status', creditedSource: null });
+        }
+        break;
+      case 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY': {
+        const source = unitIdentity(event.mageId);
+        for (const hit of event.hits) {
+          recordUnitHit(hit.unitId, hit.damage, source, 'spell');
+          if (hit.killed) exitProvenance.set(hit.unitId, { cause: 'spell', creditedSource: source });
+        }
         break;
       }
       case 'LAVA_ADVANCE':
@@ -629,6 +767,40 @@ function recordCommittedGameplayLedger(
           exitProvenance.set(id, { cause: 'lava', creditedSource: null });
         }
         for (const id of event.destroyedBuildingIds) buildingExitProvenance.set(id, 'lava');
+        break;
+      case 'UNIT_KNOCKBACK': {
+        const tile = after.grid[event.toPosition.y]?.[event.toPosition.x];
+        const displacedUnit = unitsBefore[event.unitId] ?? unitsAfter[event.unitId];
+        const hasBridge = tile?.buildingId
+          ? after.buildings[tile.buildingId]?.type === BuildingType.BRIDGE
+          : false;
+        const diedToTerrain = !!tile && !!displacedUnit && (
+          tile.isLava ||
+          (
+            tile.terrainType === TileType.CANYON &&
+            !displacedUnit.tags.includes(UnitTag.FLYING) &&
+            !hasBridge
+          ) ||
+          (
+            tile.terrainType === TileType.WATER &&
+            (tile.status !== TileStatus.FROZEN || displacedUnit.faction === Faction.ENEMY) &&
+            !displacedUnit.tags.includes(UnitTag.FLYING)
+          )
+        );
+        if (
+          !unitsAfter[event.unitId] &&
+          diedToTerrain
+        ) {
+          exitProvenance.set(event.unitId, { cause: 'environmental', creditedSource: null });
+        }
+        break;
+      }
+      case 'UNIT_HEAL':
+        applyUnitHealing(event.unitId, event.amount);
+        break;
+      case 'GRAVE_BLESSING_HEALING':
+      case 'CHAMBER_HEALING':
+        for (const heal of event.heals) applyUnitHealing(heal.unitId, heal.amount);
         break;
       case 'UNIT_DEATH':
         confirmedDeathIds.add(event.unitId);
@@ -638,6 +810,26 @@ function recordCommittedGameplayLedger(
         break;
       default:
         break;
+    }
+  }
+  if (action?.spellId === 'EXPLODE' && action.target?.entityKind === 'unit') {
+    const sacrifice = unitsBefore[action.target.id];
+    if (sacrifice) {
+      const damageAmount = Math.ceil(sacrifice.stats.currentHp * MAGE.EXPLODE_DAMAGE_PERCENT / 100);
+      for (const target of Object.values(unitsBefore)) {
+        const distanceX = Math.abs(target.position.x - sacrifice.position.x);
+        const distanceY = Math.abs(target.position.y - sacrifice.position.y);
+        if (
+          target.faction === Faction.ENEMY &&
+          distanceX <= 1 &&
+          distanceY <= 1 &&
+          (distanceX > 0 || distanceY > 0) &&
+          !eventDamageUnitIds.has(target.id)
+        ) {
+          recordUnitHit(target.id, damageAmount, action.actor, 'spell');
+          exitProvenance.set(target.id, { cause: 'spell', creditedSource: action.actor });
+        }
+      }
     }
   }
 
@@ -670,6 +862,8 @@ function recordCommittedGameplayLedger(
       const eventExit = exitProvenance.get(id);
       const creditedSource = isSacrifice || isExplodeSacrifice
         ? null
+        : eventExit?.cause === 'environmental'
+          ? null
         : action
         ? id === action.actor.id
           ? isAttack ? action.target ?? null : null
@@ -693,6 +887,8 @@ function recordCommittedGameplayLedger(
         phase,
         cause: isSacrifice || isExplodeSacrifice
           ? 'sacrifice'
+          : eventExit?.cause === 'environmental'
+            ? eventExit.cause
           : isAttack && (id === action?.actor.id || id === action?.target?.id)
             ? 'combat'
             : isAttack && action?.actor.entityKind === 'unit'
@@ -705,28 +901,27 @@ function recordCommittedGameplayLedger(
         actionId,
         credited: !!creditedSource,
       });
-      if (!isSacrifice && !isExplodeSacrifice && (isAttack || damagingSpell || damageProvenance.has(id))) {
-        const eventDamage = damageProvenance.get(id);
-        const damageSource = eventDamage
-          ? eventDamage.source
-          : damagingSpell
-            ? action?.actor ?? null
-            : id === action?.actor.id
-              ? action?.target ?? null
-              : action?.target?.id === id || (isAttack && action?.actor.entityKind === 'unit')
-                ? action?.actor ?? null
-                : null;
+      if (
+        !eventDamageUnitIds.has(id) &&
+        !isSacrifice &&
+        !isExplodeSacrifice &&
+        action &&
+        (isAttack || damagingSpell)
+      ) {
+        const source = id === action.actor.id
+          ? action.target ?? null
+          : action.target?.id === id || (isAttack && action.actor.entityKind === 'unit') || damagingSpell
+            ? action.actor
+            : null;
         damage.push({
           actionId,
-          source: damageSource ? { ...damageSource } : null,
-          sourceUnknown: !damageSource,
+          source: source ? { ...source } : null,
+          sourceUnknown: !source,
           target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-          mechanism: eventDamage?.mechanism ?? (isSacrifice || isExplodeSacrifice
-            ? 'unknown'
-            : action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : id === action?.target?.id ? 'direct' : 'secondary'),
-          hpLost: Math.max(0, previous.stats.currentHp),
+          mechanism: action.spellId ? 'spell' : id === action.actor.id ? 'counter' : id === action.target?.id ? 'direct' : 'secondary',
+          hpLost: null,
           shieldAbsorbed: null,
-          actualHpDeltaKnown: true,
+          actualHpDeltaKnown: false,
         });
       }
       continue;
@@ -777,26 +972,22 @@ function recordCommittedGameplayLedger(
     if (previous.faction !== current.faction || previous.stats.maxHp !== current.stats.maxHp) continue;
     const hpLost = Math.min(Math.max(0, previous.stats.currentHp), Math.max(0, previous.stats.currentHp - current.stats.currentHp));
     const shieldAbsorbed = Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0));
-    if (hpLost > 0 || shieldAbsorbed > 0) {
+    if (!eventDamageUnitIds.has(id) && (hpLost > 0 || shieldAbsorbed > 0)) {
       const isCounter = !action?.spellId && !!action?.target && id === action.actor.id;
       const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
-      const eventDamage = damageProvenance.get(id);
-      const source = eventDamage
-        ? eventDamage.source
-        : isCounter
-          ? action?.target ?? null
-          : isPrimaryTarget
+      const source = isCounter
+        ? action?.target ?? null
+        : isPrimaryTarget
+          ? action?.actor ?? null
+          : damagingSpell
             ? action?.actor ?? null
-            : damagingSpell
-              ? action?.actor ?? null
-              : null;
+            : null;
       damage.push({
         actionId,
         source,
         sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-        mechanism: eventDamage?.mechanism ??
-          (isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown'),
+        mechanism: isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown',
         hpLost,
         shieldAbsorbed,
         actualHpDeltaKnown: true,
@@ -812,7 +1003,8 @@ function recordCommittedGameplayLedger(
     if (!previous) continue;
     const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
     const isActionActor = action?.actor.entityKind === 'building' && action.actor.id === id;
-    const wasNeutralized = !!current && previous.faction !== current.faction && current.hp >= previous.maxHp;
+    const wasNeutralized = !!current && previous.faction !== null && current.faction === null &&
+      current.hp >= previous.maxHp;
     if (!current || wasNeutralized) {
       const source = isActionActor
         ? action?.target ?? null
@@ -835,6 +1027,7 @@ function recordCommittedGameplayLedger(
         actionId,
       });
     }
+    if (eventDamageBuildingIds.has(id)) continue;
     const hpLost = !current
       ? isAttack && (isActionTarget || isActionActor) || buildingDamageProvenance.has(id)
         ? Math.max(0, previous.hp)
@@ -969,7 +1162,7 @@ function makeGameplayBoundary(
   state: GameState,
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION',
   lastCommittedEventSequence: number | null,
-  snapshotRole: 'recording-baseline' | 'checkpoint' = 'checkpoint',
+  snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary' = 'phase-boundary',
 ): {
   turn: number;
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
@@ -977,7 +1170,7 @@ function makeGameplayBoundary(
   stateToken: string;
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
-  snapshotRole: 'recording-baseline' | 'checkpoint';
+  snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
   terminalCause: string | null;
   runCompleted: boolean;
   runOutcome: 'VICTORY' | 'DEFEAT' | null;
@@ -1212,7 +1405,7 @@ export const useGameStore = create<GameStore>()(
             payload: { changes },
             commitId: stateToken,
             boundary: after.phase !== before.phase
-              ? { ...makeGameplayBoundary(after, phase, null), stateToken }
+              ? { ...makeGameplayBoundary(after, phase, null, 'phase-boundary'), stateToken }
               : undefined,
             coverage: 'partial',
           }).catch(() => undefined);
@@ -1224,6 +1417,8 @@ export const useGameStore = create<GameStore>()(
           actionCommit?.before ?? before,
           actionCommit?.after ?? after,
           actionCommit?.action ?? null,
+          undefined,
+          actionCommit?.events ?? [],
         );
         if (actionCommit?.after) ledgerCapturedResolutionStates.add(actionCommit.after);
       }
@@ -1339,7 +1534,7 @@ export const useGameStore = create<GameStore>()(
             resumedState,
             resumedPhase,
             checkpoint?.lastCommittedEventSequence ?? null,
-            recordingEnabled ? 'recording-baseline' : 'checkpoint',
+            recordingEnabled ? 'recording-baseline' : 'phase-boundary',
           ),
           stateToken: checkpoint?.checkpointId ?? crypto.randomUUID(),
         },
@@ -1761,7 +1956,7 @@ export const useGameStore = create<GameStore>()(
         state.selectedUnitId = null;
         state.selectedBuildingId = null;
       }, () => gameplayAction && gameplayBefore && gameplayAfter
-        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
         : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
@@ -1851,7 +2046,7 @@ export const useGameStore = create<GameStore>()(
 
         state.phase = GamePhase.ENEMY_TURN;
       }, () => gameplayAction && gameplayBefore && gameplayAfter
-        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
         : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
@@ -1964,7 +2159,7 @@ export const useGameStore = create<GameStore>()(
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
       }, () => gameplayAction && gameplayBefore && gameplayAfter
-        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
         : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
@@ -2042,7 +2237,7 @@ export const useGameStore = create<GameStore>()(
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
       }, () => gameplayAction && gameplayBefore && gameplayAfter
-        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter, events: pendingEvents ?? [] }
         : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
@@ -3015,7 +3210,12 @@ export const useGameStore = create<GameStore>()(
         updateDiscovery(state);
         checkGameConditions(state);
       }, () => gameplayAction
-        ? { action: gameplayAction, before: gameplayBefore ?? undefined, after: gameplayAfter ?? undefined }
+        ? {
+          action: gameplayAction,
+          before: gameplayBefore ?? undefined,
+          after: gameplayAfter ?? undefined,
+          events: crystalLightningEvents ?? portalEvents,
+        }
         : null);
       for (const id of createdGravestoneIds) playGravestoneRise(id);
       for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
@@ -3334,7 +3534,7 @@ export const useGameStore = create<GameStore>()(
           kind: 'TURN_BOUNDARY',
           payload: { boundary: 'PLAYER_START' },
           commitId: stateToken,
-          boundary: { ...makeGameplayBoundary(openingState, 'PLAYER', null), stateToken },
+          boundary: { ...makeGameplayBoundary(openingState, 'PLAYER', null, 'phase-boundary'), stateToken },
           coverage: 'partial',
         }).catch(() => undefined);
       }
@@ -3420,7 +3620,7 @@ export const useGameStore = create<GameStore>()(
         if (activeSaveId && traceEnabled) {
           const stateToken = crypto.randomUUID();
           pendingEnemyStartBoundary.current = {
-            ...makeGameplayBoundary(snapshot, 'ENEMY', null),
+            ...makeGameplayBoundary(snapshot, 'ENEMY', null, 'phase-boundary'),
             stateToken,
             gamePhase: GamePhase.ENEMY_TURN,
             includesPlayerPhase: true,
@@ -5612,7 +5812,7 @@ registerAiTraceToggleHandler((enabled) => {
     },
     commitId: stateToken,
     boundary: {
-      ...makeGameplayBoundary(state, phase, null, enabled ? 'recording-baseline' : 'checkpoint'),
+      ...makeGameplayBoundary(state, phase, null, enabled ? 'recording-baseline' : 'phase-boundary'),
       stateToken,
     },
     coverage: enabled ? 'partial' : 'disabled',

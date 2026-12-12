@@ -257,7 +257,7 @@ export interface GameplayBoundarySnapshot {
   stateToken: string;
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
-  snapshotRole?: 'recording-baseline' | 'checkpoint';
+  snapshotRole?: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
   terminalCause: string | null;
   runCompleted?: boolean;
   runOutcome?: 'VICTORY' | 'DEFEAT' | null;

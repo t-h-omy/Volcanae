@@ -422,6 +422,13 @@ describe('aiTrace recorder', () => {
         pendingTransition: true,
       },
     });
+    const savedCheckpoint = await getTraceCheckpoint(slotId);
+    await saveSlot({
+      id: slotId,
+      name: 'ledger checkpoint',
+      state: { ...makeState({ turn: 8 }), gameStats: finalStats },
+      checkpoint: savedCheckpoint,
+    });
 
     const exported = JSON.parse(await (await buildTraceExport(slotId, 'full'))!.blob.text()) as {
       rows: unknown[];
@@ -557,7 +564,9 @@ describe('aiTrace recorder', () => {
     const slotId = 'slot_explode_sacrifice';
     const mage = makeUnit(UnitType.EMBER_CULTIST, Faction.PLAYER, 4, 7);
     const sacrifice = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 6);
-    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 6);
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 6, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.LAVA_GRUNT], currentHp: 1 },
+    } as Partial<Unit>);
     useDevOptionsStore.setState({ recordAiTrace: true });
     useMenuStore.setState({ activeSaveId: slotId });
     useGameStore.setState({
@@ -590,6 +599,9 @@ describe('aiTrace recorder', () => {
     expect((ledger.damage as Record<string, unknown>[]).some((entry) =>
       (entry.target as Record<string, unknown>).id === sacrifice.id,
     )).toBe(false);
+    expect((ledger.damage as Record<string, unknown>[]).find((entry) =>
+      (entry.target as Record<string, unknown>).id === enemy.id,
+    )).toMatchObject({ hpLost: 1, mechanism: 'spell' });
   });
 
   it('keeps enemy-phase damage and deaths on the turn where the enemy resolution began', async () => {
