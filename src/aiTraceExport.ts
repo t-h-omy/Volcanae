@@ -76,6 +76,7 @@ const ANALYSIS_GUIDE = [
   'Legacy stats checkpoints come from saved state boundaries; compare deltas only within an explicitly observed interval, never lifetime totals against partial telemetry',
   'gameStats.unitsRecruited has one writer: resourceSystem.recruitUnit increments it after a successful player building recruit. Summons, starting roster, conversions, scripted grants, and replacements are not paid recruitment.',
   'paidRecruitments are committed acquisition records created only when a player unit is actually inserted by recruitUnit; resourceTransactionIds reference the existing resourceLedger entries and costs are not added a second time.',
+  'Other acquisitionKind values separate spell summons, specialist summons, scripted grants, replacements, and other spawns. Faction changes such as conversions are reported separately. Units already present at the recording baseline appear in its roster snapshot without an invented creation event.',
   'Recruitment reconciliation compares canonical paidRecruitments with the unitsRecruited boundary delta only for the verified recording-baseline-to-checkpoint interval. Any discrepancy remains explicit.',
   'Boundary recruitmentSnapshot is captured from the same state as the roster and includes full faction/type composition, helper-derived population usage/capacity, current recruitment building identities, and shared/per-instance cap data. Null means unavailable, not zero.',
   'Boundary recruitment building capacity groups report shared limits once per type; CRYSTAL_CAVE per-instance usage is separately identified. Unbounded limits serialize as null with unbounded=true.',
@@ -1100,6 +1101,11 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       boundaries: gameplaySegments
         .flatMap((segment) => segment.boundaries.map((boundary) => ({
           ...boundary,
+          recruitmentSnapshotStatus: boundary.state.recruitmentSnapshot
+            && typeof boundary.state.recruitmentSnapshot === 'object'
+            ? (boundary.state.recruitmentSnapshot as Record<string, unknown>).snapshotStatus ?? 'observed'
+            : 'unavailable',
+          recruitmentSnapshot: boundary.state.recruitmentSnapshot ?? null,
           runId: segment.runId,
           gameVersion: segment.gameVersion,
         })))

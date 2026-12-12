@@ -4,7 +4,7 @@ import { BuildingType, Faction, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Unit } from '../types';
 import { computeRecruitmentBuildingUsage } from '../resourceSystem';
 
-function unit(id: string, type: UnitType, faction = Faction.PLAYER, tags?: UnitTag[]): Unit {
+function unit(id: string, type: UnitType, faction: Faction = Faction.PLAYER, tags?: UnitTag[]): Unit {
   return {
     id,
     type,
@@ -67,7 +67,7 @@ function state(units: Unit[], buildings: Building[]): GameState {
     buildings: Object.fromEntries(buildings.map((entry) => [entry.id, entry])),
     specialists: {},
     globalSpecialistStorage: [],
-  } as GameState;
+  } as unknown as GameState;
 }
 
 describe('computeRecruitmentBoundarySnapshot', () => {
@@ -75,27 +75,41 @@ describe('computeRecruitmentBoundarySnapshot', () => {
     const chamber = building('chamber', BuildingType.CRYSTAL_CHAMBER);
     const caveA = building('cave-a', BuildingType.CRYSTAL_CAVE);
     const caveB = building('cave-b', BuildingType.CRYSTAL_CAVE, { isDisabledForTurns: 1 });
+    const untouchedBarracks = building('untouched-barracks', BuildingType.BARRACKS);
+    const targetedBarracks = building('targeted-barracks', BuildingType.BARRACKS);
     const mage = unit('mage', UnitType.CRYSTAL_MAGE);
     const drake = unit('drake', UnitType.CRYSTAL_DRAKE, Faction.PLAYER, [UnitTag.SUMMONED]);
     drake.roostBuildingId = caveA.id;
+    const guard = unit('guard', UnitType.GUARD);
+    const khyron = unit('khyron', UnitType.CRYSTAL_KHYRON, Faction.PLAYER, [UnitTag.MECH]);
     const enemy = unit('enemy', UnitType.LAVA_GRUNT, Faction.ENEMY);
     const snapshot = computeRecruitmentBoundarySnapshot(
-      state([mage, drake, enemy], [chamber, caveA, caveB]),
+      state(
+        [mage, drake, guard, khyron, enemy],
+        [chamber, caveA, caveB, untouchedBarracks, targetedBarracks],
+      ),
     );
 
     expect(snapshot.snapshotStatus).toBe('observed');
     expect(snapshot.rosterComposition).toEqual([
       { faction: Faction.ENEMY, type: UnitType.LAVA_GRUNT, count: 1 },
       { faction: Faction.PLAYER, type: UnitType.CRYSTAL_DRAKE, count: 1 },
+      { faction: Faction.PLAYER, type: UnitType.CRYSTAL_KHYRON, count: 1 },
       { faction: Faction.PLAYER, type: UnitType.CRYSTAL_MAGE, count: 1 },
+      { faction: Faction.PLAYER, type: UnitType.GUARD, count: 1 },
     ]);
     expect(snapshot.rosterExemptions).toEqual({
-      populationFreeUnits: 1,
+      populationFreeUnits: 2,
       recruitmentLimitExcludedUnits: 1,
     });
+    expect(snapshot.recruitmentBuildings.identities.map((entry) => entry.id)).toContain(untouchedBarracks.id);
+    expect(snapshot.recruitmentBuildings.identities.map((entry) => entry.id)).toContain(targetedBarracks.id);
 
     const chamberUsage = computeRecruitmentBuildingUsage(
-      state([mage, drake, enemy], [chamber, caveA, caveB]),
+      state(
+        [mage, drake, guard, khyron, enemy],
+        [chamber, caveA, caveB, untouchedBarracks, targetedBarracks],
+      ),
       BuildingType.CRYSTAL_CHAMBER,
     );
     expect(snapshot.recruitmentBuildings.capacityGroups.find(
@@ -124,6 +138,9 @@ describe('computeRecruitmentBoundarySnapshot', () => {
       }),
     );
     expect(snapshot.recruitmentBuildings.perInstanceUsage.map((row) => row.currentUsage)).toEqual([1, 0]);
+    expect(snapshot.recruitmentBuildings.capacityGroups.find(
+      (row) => row.type === BuildingType.CRYSTAL_CAVE,
+    )?.limitScope).toBe('per-instance-aggregate');
     expect(snapshot.recruitmentBuildings.identities.find((row) => row.id === caveB.id)?.active).toBe(false);
   });
 

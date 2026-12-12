@@ -353,6 +353,44 @@ describe('aiTrace recorder', () => {
     useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
     expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
 
+    useGameStore.setState((state) => {
+      state.buildings[farm.id].populationCount = 0;
+      state.resources = { iron: cost.iron, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    const barracksLimit = BUILDING_DEFINITIONS[BuildingType.BARRACKS]!.unitLimit!;
+    useGameStore.setState((state) => {
+      state.buildings[farm.id].populationCount = 100;
+      for (let index = 0; index < barracksLimit; index += 1) {
+        const existing = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, index, 5);
+        state.units[existing.id] = existing;
+      }
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(barracksLimit);
+
+    useGameStore.setState((state) => {
+      for (const unitId of Object.keys(state.units)) delete state.units[unitId];
+      state.buildings[barracks.id].lastRecruitmentTurn = 1;
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    const blocker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 2, 2);
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].lastRecruitmentTurn = 0;
+      state.units[blocker.id] = blocker;
+      state.grid[2][2].unitId = blocker.id;
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(1);
+    useGameStore.setState((state) => {
+      delete state.units[blocker.id];
+      state.grid[2][2].unitId = null;
+    });
+
     useGameStore.setState({ resources: { iron: cost.iron, wood: cost.wood } });
     useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
 
@@ -393,6 +431,109 @@ describe('aiTrace recorder', () => {
       ['IRON', -cost.iron],
       ['WOOD', -cost.wood],
     ]);
+    expect(useGameStore.getState().gameStats.unitsRecruited).toBe(1);
+  });
+
+  it('records Crystal Khyron recruitment with the chamber and crystal transaction', async () => {
+    const slotId = 'slot_crystal_recruitment';
+    const chamber = makeBuilding(
+      BuildingType.CRYSTAL_CHAMBER,
+      Faction.PLAYER,
+      2,
+      2,
+      { resonanceTurnsRemaining: 1 },
+    );
+    const initialState = makeState({ buildings: [chamber], turn: 1 });
+    const cost = getUnitRecruitCost(initialState, UnitType.CRYSTAL_KHYRON)!;
+    initialState.resources = { iron: cost.iron, wood: cost.wood };
+    initialState.arcaneCrystals = cost.crystals;
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(initialState);
+
+    useGameStore.getState().recruitUnit(chamber.id, UnitType.CRYSTAL_KHYRON);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const acquisition = (ledger.acquisitions as Record<string, unknown>[])[0];
+    expect(acquisition).toMatchObject({
+      type: UnitType.CRYSTAL_KHYRON,
+      acquisitionKind: 'PAID_RECRUITMENT',
+      turn: 1,
+      phase: 'PLAYER',
+      sourceBuilding: {
+        applicable: true,
+        known: true,
+        id: chamber.id,
+        type: BuildingType.CRYSTAL_CHAMBER,
+      },
+      actualCost: { iron: cost.iron, wood: cost.wood, crystals: cost.crystals },
+    });
+    const transactions = ledger.resourceTransactions as Array<Record<string, unknown>>;
+    const crystalTransaction = transactions.find((transaction) => transaction.resource === 'CRYSTALS');
+    expect(crystalTransaction).toMatchObject({
+      amount: -cost.crystals,
+      source: 'RECRUITMENT',
+      entityId: chamber.id,
+      entityKind: 'building',
+    });
+    expect(acquisition.resourceTransactionIds).toContain(crystalTransaction?.id);
+  });
+
+  it('saves observed opening and terminal roster snapshots from their matching states', async () => {
+    const slotId = 'slot_recruitment_boundary_snapshots';
+    const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2);
+    const guard = makeUnit(UnitType.GUARD, Faction.PLAYER, 3, 3);
+    const khyron = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 4, 3);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [guard, khyron], buildings: [barracks], turn: 1 }));
+
+    useGameStore.getState().saveGame();
+    const openingRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+        .some((boundary) => boundary.checkpointKind === 'TURN_OPENING')).toBe(true);
+      return currentRun;
+    });
+    const openingBoundary = openingRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+      .find((boundary) => boundary.checkpointKind === 'TURN_OPENING')!;
+    expect(openingBoundary.turn).toBe(1);
+    expect(openingBoundary.state.recruitmentSnapshot).toMatchObject({
+      snapshotStatus: 'observed',
+      rosterComposition: [
+        { faction: Faction.PLAYER, type: UnitType.CRYSTAL_KHYRON, count: 1 },
+        { faction: Faction.PLAYER, type: UnitType.GUARD, count: 1 },
+      ],
+    });
+    expect(
+      (openingBoundary.state.recruitmentSnapshot as Record<string, unknown>)
+        .recruitmentBuildings,
+    ).toMatchObject({
+      identities: [{ id: barracks.id, type: BuildingType.BARRACKS }],
+    });
+
+    useGameStore.setState({ turn: 83, phase: GamePhase.GAME_OVER, gameOverCause: 'ENEMY' });
+    useGameStore.getState().saveGame();
+    const terminalRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+        .some((boundary) => boundary.checkpointKind === 'TERMINAL')).toBe(true);
+      return currentRun;
+    });
+    const terminalBoundary = terminalRun.gameplaySegments.flatMap((segment) => segment.boundaries)
+      .find((boundary) => boundary.checkpointKind === 'TERMINAL')!;
+    expect(terminalBoundary.turn).toBe(83);
+    expect(terminalBoundary.state.recruitmentSnapshot).toMatchObject({
+      snapshotStatus: 'observed',
+    });
   });
 
   it('records one canonical player attack and death before animation replay, without AI rows', async () => {
