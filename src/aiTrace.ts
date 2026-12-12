@@ -71,6 +71,8 @@ export const TERM_CODES = Object.freeze({
   OTHER: TERM_CODE_BY_NAME.get('OTHER') ?? -1,
 } as const);
 
+export const GAMEPLAY_TRACE_SCHEMA_VERSION = 1;
+
 export type AiRow = [
   t: number, s: number, uIdx: number, act: number,
   sc: number | null, d2: number | null, cand: number[],
@@ -235,6 +237,62 @@ export interface AiTraceChunk {
   summary: AiTurnSummary;
 }
 
+export type GameplayTracePhase = 'PLAYER' | 'ENEMY' | 'TRANSITION';
+export type GameplayCoverage = 'complete' | 'partial' | 'missing' | 'disabled' | 'capped';
+
+export interface GameplayTraceEvent {
+  id: string;
+  commitId: string;
+  sequence: number;
+  phase: GameplayTracePhase;
+  kind: string;
+  payload: Record<string, unknown>;
+}
+
+export interface GameplayBoundarySnapshot {
+  turn: number;
+  phase: GameplayTracePhase;
+  gamePhase: string;
+  stateToken: string;
+  lastCommittedEventSequence: number;
+  state: Record<string, unknown>;
+  terminalCause: string | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+}
+
+export interface GameplayTraceSegment {
+  key: string;
+  slotId: string;
+  runId: string;
+  turn: number;
+  schemaVersion: number;
+  gameVersion: string;
+  events: GameplayTraceEvent[];
+  boundaries: GameplayBoundarySnapshot[];
+  commitIds: string[];
+  coverage: {
+    enabled: boolean;
+    player: GameplayCoverage;
+    enemy: GameplayCoverage;
+    transition: GameplayCoverage;
+    reasons: string[];
+  };
+}
+
+export interface TraceCheckpoint {
+  runId: string | null;
+  checkpointId: string | null;
+  turn: number;
+  phase: string;
+  lastCommittedEventSequence: number;
+  complete: boolean;
+  terminalCause: string | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+  verified: boolean;
+}
+
 export interface AiTraceIndexSeed {
   nextUnitIndex: number;
   nextBuildingIndex: number;
@@ -242,6 +300,9 @@ export interface AiTraceIndexSeed {
   buildingIds: Record<string, number>;
   knownUnitRows?: Record<string, AiUnitRow>;
   unitRegistry?: Record<string, AiTraceUnitIdentity>;
+  gameplayLastEventSequence?: number;
+  gameplayByteEstimate?: number;
+  gameplayEventCount?: number;
 }
 
 export interface AiTraceMeta extends AiTraceIndexSeed {
@@ -266,6 +327,9 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   buildingTypes: Record<string, string>;
   knownUnitRows: Record<string, AiUnitRow>;
   unitRegistry: Record<string, AiTraceUnitIdentity>;
+  gameplayLastEventSequence: number;
+  gameplayByteEstimate: number;
+  gameplayEventCount: number;
 }
 
 export interface AiDecisionArgs {
@@ -656,6 +720,9 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     buildingIds: {},
     knownUnitRows: {},
     unitRegistry: {},
+    gameplayLastEventSequence: 0,
+    gameplayByteEstimate: 0,
+    gameplayEventCount: 0,
     buildingTypes: {},
   };
 }

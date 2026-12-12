@@ -9,6 +9,11 @@ import {
   type AiTraceIndexSeed,
   type AiTraceUnitIdentity,
   type AiUnitRow,
+  type GameplayBoundarySnapshot,
+  type GameplayCoverage,
+  type GameplayTraceEvent,
+  type GameplayTracePhase,
+  type GameplayTraceSegment,
 } from './aiTrace';
 
 export type AiTraceStatus = 'OK' | 'STOPPED_QUOTA' | 'CAPPED';
@@ -22,6 +27,7 @@ export const useAiTraceStatusStore = create<AiTraceStatusState>()(() => ({
 }));
 
 const metaCache = new Map<string, AiTraceMeta>();
+const gameplayWriteQueues = new Map<string, Promise<void>>();
 
 function setStatus(status: AiTraceStatus): void {
   useAiTraceStatusStore.setState({ status });
@@ -50,6 +56,9 @@ function cloneMeta(meta: AiTraceMeta): AiTraceMeta {
         { ...identity, spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null },
       ]),
     ),
+    gameplayLastEventSequence: meta.gameplayLastEventSequence ?? 0,
+    gameplayByteEstimate: meta.gameplayByteEstimate ?? 0,
+    gameplayEventCount: meta.gameplayEventCount ?? 0,
   };
 }
 
@@ -164,6 +173,9 @@ function normalizeMeta(slotId: string, meta: AiTraceMeta): AiTraceMeta {
     slotName: meta.slotName ?? '',
     knownUnitRows: meta.knownUnitRows ?? {},
     unitRegistry: meta.unitRegistry ?? {},
+    gameplayLastEventSequence: meta.gameplayLastEventSequence ?? 0,
+    gameplayByteEstimate: meta.gameplayByteEstimate ?? 0,
+    gameplayEventCount: meta.gameplayEventCount ?? 0,
   };
 }
 
@@ -247,6 +259,115 @@ export function getTraceIndexSeed(slotId: string): (AiTraceIndexSeed & { buildin
   };
 }
 
+function cloneBoundary(boundary: GameplayBoundarySnapshot): GameplayBoundarySnapshot {
+  return JSON.parse(JSON.stringify(boundary)) as GameplayBoundarySnapshot;
+}
+
+function serializedGameplayWrite<T>(slotId: string, write: () => Promise<T>): Promise<T> {
+  const previous = gameplayWriteQueues.get(slotId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(write);
+  gameplayWriteQueues.set(slotId, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+export function recordGameplayCommit(args: {
+  slotId: string;
+  turn: number;
+  phase: GameplayTracePhase;
+  kind: string;
+  payload: Record<string, unknown>;
+  boundary?: GameplayBoundarySnapshot;
+  commitId?: string;
+  coverage?: GameplayCoverage;
+}): Promise<void> {
+  const commitId = args.commitId ?? crypto.randomUUID();
+  return serializedGameplayWrite(args.slotId, async () => {
+    if (!idbAvailable()) return;
+    try {
+      const db = await openSaveDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
+        const store = tx.objectStore(SAVE.STORE_TRACE);
+        const metaKey = getTraceMetaKey(args.slotId);
+        const segmentKey = `${args.slotId}:gameplay:${String(args.turn).padStart(6, '0')}`;
+        const metaReq = store.get(metaKey);
+        const segmentReq = store.get(segmentKey);
+        let nextMeta: AiTraceMeta | null = null;
+        metaReq.onsuccess = () => {
+          const meta = normalizeMeta(
+            args.slotId,
+            (metaReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(args.slotId),
+          );
+          nextMeta = cloneMeta(meta);
+        };
+        segmentReq.onsuccess = () => {
+          if (!nextMeta) return;
+          const segment = (segmentReq.result as GameplayTraceSegment | undefined) ?? {
+            key: segmentKey,
+            slotId: args.slotId,
+            runId: nextMeta.runId,
+            turn: args.turn,
+            schemaVersion: 1,
+            gameVersion: __APP_VERSION__,
+            events: [],
+            boundaries: [],
+            commitIds: [],
+            coverage: {
+              enabled: true,
+              player: 'missing' as const,
+              enemy: 'missing' as const,
+              transition: 'missing' as const,
+              reasons: [],
+            },
+          };
+          if (segment.commitIds.includes(commitId)) return;
+          const sequence = nextMeta.gameplayLastEventSequence + 1;
+          const safePayload = JSON.parse(JSON.stringify(args.payload)) as Record<string, unknown>;
+          const event: GameplayTraceEvent = {
+            id: `${segment.runId}:${args.turn}:${sequence}`,
+            commitId,
+            sequence,
+            phase: args.phase,
+            kind: args.kind,
+            payload: safePayload,
+          };
+          const priorBytes = JSON.stringify(segment).length;
+          segment.events.push(event);
+          segment.commitIds.push(commitId);
+          if (args.boundary) {
+            const boundary = cloneBoundary(args.boundary);
+            if (!segment.boundaries.some((entry) => entry.stateToken === boundary.stateToken)) {
+              segment.boundaries.push(boundary);
+            }
+          }
+          segment.coverage[args.phase.toLowerCase() as 'player' | 'enemy' | 'transition'] =
+            args.coverage ?? 'partial';
+          segment.gameVersion = __APP_VERSION__;
+          segment.schemaVersion = 1;
+          nextMeta.gameplayLastEventSequence = sequence;
+          nextMeta.gameplayEventCount += 1;
+          nextMeta.gameplayByteEstimate += JSON.stringify(segment).length - priorBytes;
+          store.put(segment);
+          store.put(nextMeta);
+        };
+        metaReq.onerror = () => reject(metaReq.error);
+        segmentReq.onerror = () => reject(segmentReq.error);
+        tx.oncomplete = () => {
+          if (nextMeta) {
+            metaCache.set(args.slotId, cloneMeta(nextMeta));
+            setStatus('OK');
+          }
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    } catch {
+      setStatus('STOPPED_QUOTA');
+    }
+  });
+}
+
 export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<void> {
   if (!idbAvailable()) return;
   try {
@@ -301,8 +422,12 @@ export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<
   }
 }
 
-export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | null; chunks: AiTraceChunk[] }> {
-  if (!idbAvailable()) return { meta: null, chunks: [] };
+export async function readRun(slotId: string): Promise<{
+  meta: AiTraceMeta | null;
+  chunks: AiTraceChunk[];
+  gameplaySegments: GameplayTraceSegment[];
+}> {
+  if (!idbAvailable()) return { meta: null, chunks: [], gameplaySegments: [] };
   try {
     const db = await openSaveDb();
     return await new Promise<{ meta: AiTraceMeta | null; chunks: AiTraceChunk[] }>((resolve, reject) => {
@@ -310,6 +435,7 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
       const store = tx.objectStore(SAVE.STORE_TRACE);
       const range = IDBKeyRange.bound(`${slotId}:`, `${slotId}:\uffff`);
       const chunks: AiTraceChunk[] = [];
+      const gameplaySegments: GameplayTraceSegment[] = [];
       let meta: AiTraceMeta | null = null;
       const req = store.openCursor(range);
       req.onsuccess = () => {
@@ -317,6 +443,8 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
         if (!cursor) return;
         if (cursor.key === getTraceMetaKey(slotId)) {
           meta = normalizeMeta(slotId, (cursor.value as AiTraceMeta) ?? createEmptyTraceMeta(slotId));
+        } else if (String(cursor.key).startsWith(`${slotId}:gameplay:`)) {
+          gameplaySegments.push(cursor.value as GameplayTraceSegment);
         } else {
           chunks.push(cursor.value as AiTraceChunk);
         }
@@ -325,8 +453,17 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
       req.onerror = () => reject(req.error);
       tx.oncomplete = () => {
         chunks.sort((a, b) => a.turn - b.turn);
+        gameplaySegments.sort((a, b) => a.turn - b.turn);
         const rebuilt = rebuildMeta(slotId, meta, chunks);
         if (rebuilt) meta = rebuilt;
+        if (meta) {
+          meta.gameplayLastEventSequence = gameplaySegments.reduce(
+            (max, segment) => segment.events.reduce((innerMax, event) => Math.max(innerMax, event.sequence), max),
+            0,
+          );
+          meta.gameplayEventCount = gameplaySegments.reduce((sum, segment) => sum + segment.events.length, 0);
+          meta.gameplayByteEstimate = gameplaySegments.reduce((sum, segment) => sum + JSON.stringify(segment).length, 0);
+        }
         if (meta) {
           metaCache.set(slotId, cloneMeta(meta));
           setStatus(meta.capped ? 'CAPPED' : 'OK');
@@ -334,12 +471,12 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
           metaCache.delete(slotId);
           setStatus('OK');
         }
-        resolve({ meta, chunks });
+        resolve({ meta, chunks, gameplaySegments });
       };
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    return { meta: null, chunks: [] };
+    return { meta: null, chunks: [], gameplaySegments: [] };
   }
 }
 
