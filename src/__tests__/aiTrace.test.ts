@@ -1684,6 +1684,9 @@ describe('aiTrace recorder', () => {
       'replayed-action-2',
     ]);
     expect(timeline.meta?.gameplayEventCount).toBe(2);
+    expect(timeline.meta?.gameplayRewindHistory).toEqual([
+      { turn: 34, removedAiChunks: 0, removedGameplayEvents: 1, removedBoundaries: 1 },
+    ]);
   });
 
   it('keeps gameplay events independently available beyond the AI-row cap across 175 turns', async () => {

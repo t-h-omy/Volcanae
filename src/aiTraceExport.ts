@@ -82,19 +82,35 @@ const ANALYSIS_GUIDE = [
   'Boundary recruitmentSnapshot is captured from the same state as the roster and includes full faction/type composition, helper-derived population usage/capacity, current recruitment building identities, and shared/per-instance cap data. Null means unavailable, not zero.',
   'Boundary recruitment building capacity groups report shared limits once per type; CRYSTAL_CAVE per-instance usage is separately identified. Unbounded limits serialize as null with unbounded=true.',
   'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
-  'validation.status is complete only for checks whose required boundaries and phases were observed. Unknown, incomplete, capped, rewound, or unaligned periods remain explicitly unavailable.',
+  'validation.status describes validation coverage and hard reconciliation failures. Per-check status distinguishes unavailable evidence from a confirmed discrepancy.',
   'validation.roster compares unit IDs, type, and faction across adjacent complete boundary snapshots. Acquisitions, exits, replacements, and faction changes are matched independently of death counters.',
+  'validation.roster.terminalRoster is the authoritative roster snapshot at game over when one exists. activeRosterIdentityGaps lists malformed or unresolved active snapshot entries.',
   'validation.lifecycleIdentity checks only new gameplay schema exits. Historical AI unit rows may have blank type or unknown faction and remain unknown rather than being repaired from assumptions.',
   'validation.actions counts committed GAMEPLAY_LEDGER actions by actionKind. Attack and spell counts do not include AI decision candidates or playback events.',
   'validation.damage counts hpLost only when actualHpDeltaKnown is true. Null damage is not zero. Gross hit loss is not compared with net boundary HP when healing or max-HP changes may intervene.',
   'validation.resources reports signed committed transactions, observed stock residuals, and transaction-to-stock-delta discrepancies. It does not infer a missing transaction to force balance.',
+  'validation.recordingStorage reports serialized event and boundary bytes as a storage-overhead measure. Runtime CPU overhead is measured by the integration test and is not inferred by an export.',
+  'validation.partialExport identifies filtered AI rows by export mode. Gameplay ledgers and boundaries remain available in full, noTerms, and flaggedOnly modes.',
   'validation.recruitment counts PAID_RECRUITMENT acquisitions only. Summons, conversions, scripted grants, replacements, and other spawns are separate categories.',
   'validation.legacyCounters reports canonical event totals beside observed gameStats deltas. Semantic differences are reported, not required to equal AI summary kills or losses.',
-  'Example for blank death identities: deaths = pd.DataFrame(d["gameplay"]["ledgerSummary"]["exitsByVictim"]); deaths[deaths["exitKind"] == "death"][["id", "type", "faction", "cause"]]',
-  'Example for historical death overwrites: units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"]); units[(units["deathTurn"] >= 0) & (units["type"] == "")]',
-  'Example for unregistered survivors: roster_ids = {u["id"] for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", [])}; registered_ids = set(registry["id"]); roster_ids - registered_ids',
-  'Example for non-AI-visible roster coverage: player_units = [u for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", []) if u["faction"] == "PLAYER"]; len(player_units)',
-  'Example for absent phases and unknown checkpoint alignment: gaps = pd.DataFrame(d["gameplay"]["coverageIntervals"]); gaps[(gaps["player"] != "complete") | (gaps["enemy"] != "complete") | (gaps["transition"] != "complete")]',
+  'Example for new death identity: deaths = [x for e in d["gameplay"]["events"] if e["kind"] == "GAMEPLAY_LEDGER" for x in e["payload"].get("exits", []) if x.get("exitKind") == "death"]',
+  'deaths = pd.DataFrame(deaths)',
+  'deaths[["id", "type", "faction", "cause"]]',
+  'Example for historical blank-type death rows: units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"])',
+  'units = units[(units["deathTurn"] >= 0) & (units["type"] == "")]',
+  'Example for historical rows without recorded death: legacy_no_death_candidates = units[units["deathTurn"] < 0]',
+  'Old traces lack complete per-turn rosters, so these rows cannot prove absence or survival at a particular checkpoint.',
+  'Example for historical unregistered survivors: roster_ids = {u["id"] for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", [])}',
+  'registered_ids = set(registry["id"])',
+  'roster_ids - registered_ids reports missing AI observations only. It does not prove a gameplay roster defect.',
+  'Example for non-AI-visible units and buildings: player_units = [u for b in d["gameplay"]["boundaries"] for u in b["state"].get("units", []) if u["faction"] == "PLAYER"]',
+  'player_buildings = [v for b in d["gameplay"]["boundaries"] for v in b["state"].get("buildings", []) if v["faction"] == "PLAYER"]',
+  'Example for absent phases and unknown checkpoint alignment: gaps = pd.DataFrame(d["gameplay"]["coverageIntervals"])',
+  'gaps = gaps[(gaps["player"] != "complete") | (gaps["enemy"] != "complete") | (gaps["transition"] != "complete")]',
+  'Example for the Campaign 83 sample boundary: summary_enemy_count = turns["eu"].iloc[-1]',
+  'saved_enemy_count = sum(u["faction"] == "ENEMY" for u in matching_boundary["state"]["units"])',
+  'A result of 32 versus 33 is a sampling-boundary discrepancy, not an automatic gameplay bug.',
+  'Example for all player buildings versus AI references: gameplay buildings come from boundary state, while d["buildings"]["rows"] contains only buildings referenced by AI decisions.',
   'Known limitations: old schema-1 traces and version-29 saves do not contain historical per-turn gameplay events or trusted checkpoint IDs. Their exact checkpoint alignment is unknown and legacy stats are available only as saved cumulative values.',
   'Known limitations: legacy AI rows are decision observations, not the full game roster. Missing AI observations do not imply unit death or absence, and legacy death counts are not a roster-conservation source.',
   'Known limitations: the Campaign 83 last AI summary samples 32 enemy units while its save contains 33. Treat this as a sampling-boundary discrepancy unless independent gameplay evidence establishes a defect.',
@@ -721,6 +737,20 @@ function buildGameplayValidation(
     all.findIndex((entry) => entry.stateToken === boundary.stateToken) === index,
   );
   const rosterComparisons: Array<Record<string, unknown>> = [];
+  const activeRosterIdentityGaps = uniqueRosterBoundaries.flatMap((boundary) =>
+    (boundary.state.units as Array<Record<string, unknown>>).flatMap((unit, index) =>
+      typeof unit.id !== 'string' || typeof unit.type !== 'string' || typeof unit.faction !== 'string'
+        ? [{
+          turn: boundary.turn,
+          stateToken: boundary.stateToken,
+          index,
+          idKnown: typeof unit.id === 'string',
+          typeKnown: typeof unit.type === 'string' && unit.type.length > 0,
+          factionKnown: typeof unit.faction === 'string' && unit.faction.length > 0,
+        }]
+        : [],
+    ),
+  );
   for (let index = 1; index < uniqueRosterBoundaries.length; index += 1) {
     const previous = uniqueRosterBoundaries[index - 1];
     const current = uniqueRosterBoundaries[index];
@@ -803,11 +833,11 @@ function buildGameplayValidation(
       transition: interval.transition,
       reasons: interval.reasons,
     }));
-  const recruitmentCosts = paidRecruitments.reduce((total, acquisition) => {
+  const recruitmentCosts = paidRecruitments.reduce<{ iron: number; wood: number; crystals: number }>((total, acquisition) => {
     const actualCost = acquisition.actualCost && typeof acquisition.actualCost === 'object'
       ? acquisition.actualCost as Record<string, unknown>
       : {};
-    for (const resource of ['iron', 'wood', 'crystals']) {
+    for (const resource of ['iron', 'wood', 'crystals'] as const) {
       if (typeof actualCost[resource] === 'number') total[resource] += actualCost[resource] as number;
     }
     return total;
@@ -868,19 +898,37 @@ function buildGameplayValidation(
   const terminalBoundary = [...uniqueRosterBoundaries].reverse().find((boundary) =>
     boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
   );
+  const checkpointMatched = !!checkpointBoundary &&
+    checkpointBoundary.turn === checkpoint?.turn &&
+    checkpointBoundary.lastCommittedEventSequence === checkpoint?.lastCommittedEventSequence;
+  const completeCoverageObserved = coverageIntervals.length > 0 &&
+    incompleteCoverageTurns.length === 0 &&
+    segments.length > 0 &&
+    segments.every((segment) => segment.schemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION) &&
+    rosterComparisons.length > 0 &&
+    rosterComparisons.every((comparison) => comparison.status !== 'unavailable-incomplete-coverage');
+  const hasHardDiscrepancy =
+    rosterComparisons.some((comparison) => comparison.status === 'discrepancy') ||
+    unresolvedNewDeaths.length > 0 ||
+    activeRosterIdentityGaps.length > 0 ||
+    [...actionsById.values()].some((count) => count > 1) ||
+    exits.some((exit) => !['death', 'despawn', 'replacement'].includes(String(exit.exitKind))) ||
+    ledgerSummary.resourceLedger.commitDiscrepancies.length > 0 ||
+    boundaryResourceResiduals.some((residual) => residual.status === 'discrepancy') ||
+    ledgerSummary.recruitmentLedger.reconciliation.status === 'discrepancy';
 
   return {
     schemaVersion: 1,
-    status: incompleteCoverageTurns.length === 0 && checkpoint?.verified ? 'observed' : 'partial-or-unavailable',
+    status: !completeCoverageObserved || !checkpointMatched
+      ? 'partial-or-unavailable'
+      : hasHardDiscrepancy ? 'discrepancy' : 'matched',
     coverage: {
       completeTurns: completeCoverageTurns,
       incompleteTurns: incompleteCoverageTurns,
       terminalTurn: checkpoint?.runCompleted ? checkpoint.turn : null,
       terminalOutcome: checkpoint?.runOutcome ?? null,
       checkpointVerified: checkpoint?.verified ?? false,
-      checkpointMatched: !!checkpointBoundary &&
-        checkpointBoundary.turn === checkpoint?.turn &&
-        checkpointBoundary.lastCommittedEventSequence === checkpoint?.lastCommittedEventSequence,
+      checkpointMatched,
       recordingTruncated: meta.gameplayCapped || incompleteCoverageTurns.some((entry) =>
         entry.player === 'capped' || entry.enemy === 'capped' || entry.transition === 'capped',
       ),
@@ -905,6 +953,14 @@ function buildGameplayValidation(
       terminalRosterCount: terminalBoundary?.state.units
         ? (terminalBoundary.state.units as unknown[]).length
         : null,
+      terminalRoster: terminalBoundary?.state.units
+        ? (terminalBoundary.state.units as Array<Record<string, unknown>>).map((unit) => ({
+          id: unit.id ?? null,
+          type: unit.type ?? null,
+          faction: unit.faction ?? null,
+        }))
+        : null,
+      activeRosterIdentityGaps,
       deathCountsAreNotUsedForConservation: true,
     },
     lifecycleIdentity: {
@@ -933,7 +989,12 @@ function buildGameplayValidation(
     deaths: {
       classifiedDeathCount: deaths.length,
       creditedDeathCount: deaths.filter((exit) => exit.credited === true).length,
-      classifiedExitCount: exits.filter((exit) => exit.exitKind !== 'unknown-exit').length,
+      classifiedExitCount: exits.filter((exit) =>
+        ['death', 'despawn', 'replacement'].includes(String(exit.exitKind)),
+      ).length,
+      unclassifiedExitCount: exits.filter((exit) =>
+        !['death', 'despawn', 'replacement'].includes(String(exit.exitKind)),
+      ).length,
       exitsByCause: Object.fromEntries([...new Set(exits.map((exit) => String(exit.cause ?? 'unknown')))]
         .map((cause) => [cause, exits.filter((exit) => String(exit.cause ?? 'unknown') === cause).length])),
     },
@@ -965,6 +1026,21 @@ function buildGameplayValidation(
       aiSummaryKillLossEqualityRequired: false,
     },
     exportSizeBytes: 0,
+    partialExport: {
+      mode,
+      aiRowsFiltered: mode === 'flaggedOnly',
+      gameplayLedgerRetained: true,
+    },
+    recordingStorage: {
+      gameplayEventCount: meta.gameplayEventCount,
+      gameplayEventBytes: meta.gameplayEventByteEstimate,
+      gameplaySegmentAndBoundaryBytes: Math.max(0, meta.gameplayByteEstimate - meta.gameplayEventByteEstimate),
+      gameplayCapBytes: meta.gameplayCapBytes,
+      averageEventBytes: meta.gameplayEventCount > 0
+        ? meta.gameplayEventByteEstimate / meta.gameplayEventCount
+        : null,
+      runtimeOverheadMeasured: false,
+    },
   };
 }
 
