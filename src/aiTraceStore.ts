@@ -7,6 +7,8 @@ import {
   type AiTraceChunk,
   type AiTraceMeta,
   type AiTraceIndexSeed,
+  type AiTraceUnitIdentity,
+  type AiUnitRow,
 } from './aiTrace';
 
 export type AiTraceStatus = 'OK' | 'STOPPED_QUOTA' | 'CAPPED';
@@ -39,6 +41,73 @@ function cloneMeta(meta: AiTraceMeta): AiTraceMeta {
     unitIds: { ...meta.unitIds },
     buildingIds: { ...meta.buildingIds },
     buildingTypes: { ...meta.buildingTypes },
+    knownUnitRows: Object.fromEntries(
+      Object.entries(meta.knownUnitRows ?? {}).map(([index, row]) => [index, [...row] as AiUnitRow]),
+    ),
+    unitRegistry: Object.fromEntries(
+      Object.entries(meta.unitRegistry ?? {}).map(([id, identity]) => [
+        id,
+        { ...identity, spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null },
+      ]),
+    ),
+  };
+}
+
+function mergeUnitRows(previous: AiUnitRow | undefined, incoming: AiUnitRow): AiUnitRow {
+  if (!previous) return [...incoming] as AiUnitRow;
+  const merged = [...previous] as AiUnitRow;
+  if (!merged[2] && incoming[2]) merged[2] = incoming[2];
+  if (merged[3] < 0 && incoming[3] >= 0) merged[3] = incoming[3];
+  if (merged[4] === null && incoming[4] !== null) merged[4] = incoming[4];
+  if (merged[5] < 0 && incoming[5] >= 0) merged[5] = incoming[5];
+  if (merged[6] < 0 && incoming[6] >= 0) merged[6] = incoming[6];
+  if (merged[7] < 0 && incoming[7] >= 0) {
+    merged[7] = incoming[7];
+    merged[8] = incoming[8];
+  } else if (merged[7] >= 0 && !merged[8] && incoming[8]) {
+    merged[8] = incoming[8];
+  }
+  merged[9] = Math.max(merged[9], incoming[9]);
+  return merged;
+}
+
+function mergeUnitIdentity(
+  previous: AiTraceUnitIdentity | undefined,
+  incoming: AiTraceUnitIdentity,
+): AiTraceUnitIdentity {
+  if (!previous) {
+    return { ...incoming, spawnPosition: incoming.spawnPosition ? [...incoming.spawnPosition] : null };
+  }
+  return {
+    ...previous,
+    type: previous.type ?? incoming.type,
+    faction: previous.faction ?? incoming.faction,
+    spawnTurn: previous.spawnTurn ?? incoming.spawnTurn,
+    spawnBuildingId: previous.spawnBuildingId ?? incoming.spawnBuildingId,
+    spawnBuildingKnown: previous.spawnBuildingKnown || incoming.spawnBuildingKnown,
+    spawnPosition: previous.spawnPosition ?? (incoming.spawnPosition ? [...incoming.spawnPosition] : null),
+    exitTurn: previous.exitTurn ?? incoming.exitTurn,
+    exitCause: previous.exitCause ?? incoming.exitCause,
+    exitKind: previous.exitKind ?? incoming.exitKind,
+    maxLevel: Math.max(previous.maxLevel, incoming.maxLevel),
+  };
+}
+
+function legacyIdentityFromRow(row: AiUnitRow): AiTraceUnitIdentity {
+  return {
+    uIdx: row[0],
+    id: row[1],
+    type: row[2] || null,
+    faction: null,
+    firstObservedTurn: row[3],
+    spawnTurn: null,
+    spawnBuildingId: row[4],
+    spawnBuildingKnown: row[4] !== null,
+    spawnPosition: null,
+    exitTurn: row[7] >= 0 ? row[7] : null,
+    exitCause: row[8] || null,
+    exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+    maxLevel: row[9],
   };
 }
 
@@ -51,9 +120,20 @@ function applyChunkToMeta(base: AiTraceMeta, chunk: AiTraceChunk): AiTraceMeta {
 
   for (const row of chunk.units) {
     next.unitIds[row[1]] = row[0];
+    next.knownUnitRows[String(row[0])] = mergeUnitRows(next.knownUnitRows[String(row[0])], row);
+    next.unitRegistry[row[1]] = mergeUnitIdentity(
+      next.unitRegistry[row[1]],
+      legacyIdentityFromRow(row),
+    );
     if (row[0] >= next.nextUnitIndex) {
       next.nextUnitIndex = row[0] + 1;
     }
+  }
+
+  for (const identity of chunk.unitRegistry ?? []) {
+    next.unitRegistry[identity.id] = mergeUnitIdentity(next.unitRegistry[identity.id], identity);
+    next.unitIds[identity.id] = identity.uIdx;
+    if (identity.uIdx >= next.nextUnitIndex) next.nextUnitIndex = identity.uIdx + 1;
   }
 
   for (const [index, id, type] of chunk.buildings) {
@@ -78,6 +158,8 @@ function normalizeMeta(slotId: string, meta: AiTraceMeta): AiTraceMeta {
     endTurn: meta.endTurn ?? -1,
     sealedAt: meta.sealedAt ?? 0,
     slotName: meta.slotName ?? '',
+    knownUnitRows: meta.knownUnitRows ?? {},
+    unitRegistry: meta.unitRegistry ?? {},
   };
 }
 
@@ -94,6 +176,8 @@ function rebuildMeta(slotId: string, priorMeta: AiTraceMeta | null, chunks: AiTr
   base.nextUnitIndex = 0;
   base.nextBuildingIndex = 0;
   base.unitIds = {};
+  base.knownUnitRows = {};
+  base.unitRegistry = {};
   base.buildingIds = {};
   base.buildingTypes = {};
 
@@ -107,6 +191,8 @@ function rebuildMeta(slotId: string, priorMeta: AiTraceMeta | null, chunks: AiTr
     base.nextUnitIndex = merged.nextUnitIndex;
     base.nextBuildingIndex = merged.nextBuildingIndex;
     base.unitIds = merged.unitIds;
+    base.knownUnitRows = merged.knownUnitRows;
+    base.unitRegistry = merged.unitRegistry;
     base.buildingIds = merged.buildingIds;
     base.buildingTypes = merged.buildingTypes;
   }
@@ -144,6 +230,15 @@ export function getTraceIndexSeed(slotId: string): (AiTraceIndexSeed & { buildin
     nextBuildingIndex: meta.nextBuildingIndex,
     unitIds: { ...meta.unitIds },
     buildingIds: { ...meta.buildingIds },
+    knownUnitRows: Object.fromEntries(
+      Object.entries(meta.knownUnitRows ?? {}).map(([index, row]) => [index, [...row] as AiUnitRow]),
+    ),
+    unitRegistry: Object.fromEntries(
+      Object.entries(meta.unitRegistry ?? {}).map(([id, identity]) => [
+        id,
+        { ...identity, spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null },
+      ]),
+    ),
     buildingTypes: { ...meta.buildingTypes },
   };
 }
@@ -176,7 +271,7 @@ export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<
       getReq.onsuccess = () => {
         const base = normalizeMeta(
           slotId,
-          ((getReq.result as AiTraceMeta | undefined) ?? existingMeta ?? createEmptyTraceMeta(slotId)),
+          (existingMeta ?? (getReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(slotId)),
         );
         base.difficulty = base.difficulty || slotMeta?.difficulty || '';
         base.gridWidth = base.gridWidth || MAP.GRID_WIDTH;
@@ -187,13 +282,15 @@ export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<
         const nextMeta = applyChunkToMeta(base, chunk);
         store.put(chunk);
         store.put(nextMeta);
-        metaCache.set(slotId, cloneMeta(nextMeta));
-        setStatus(nextMeta.capped ? 'CAPPED' : 'OK');
+          tx.oncomplete = () => {
+            metaCache.set(slotId, cloneMeta(nextMeta));
+            setStatus(nextMeta.capped ? 'CAPPED' : 'OK');
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
       };
       getReq.onerror = () => reject(getReq.error);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
     });
   } catch {
     setStatus('STOPPED_QUOTA');
@@ -224,6 +321,8 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
       req.onerror = () => reject(req.error);
       tx.oncomplete = () => {
         chunks.sort((a, b) => a.turn - b.turn);
+        const rebuilt = rebuildMeta(slotId, meta, chunks);
+        if (rebuilt) meta = rebuilt;
         if (meta) {
           metaCache.set(slotId, cloneMeta(meta));
           setStatus(meta.capped ? 'CAPPED' : 'OK');
@@ -241,7 +340,7 @@ export async function readRun(slotId: string): Promise<{ meta: AiTraceMeta | nul
 }
 
 export async function readMeta(slotId: string): Promise<AiTraceMeta | null> {
-  const meta = await loadMetaRecord(slotId);
+  const { meta } = await readRun(slotId);
   if (meta) {
     metaCache.set(slotId, cloneMeta(meta));
     setStatus(meta.capped ? 'CAPPED' : 'OK');

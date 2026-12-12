@@ -1,7 +1,7 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
 import { getSlotMeta } from './saveSystem';
 import { readRun } from './aiTraceStore';
-import { ACTION_TABLE, AI_ROW_COLUMNS, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiUnitRow } from './aiTrace';
+import { ACTION_TABLE, AI_ROW_COLUMNS, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
 
 export type TraceExportMode = 'full' | 'noTerms' | 'flaggedOnly';
@@ -145,10 +145,92 @@ function foldUnits(chunks: readonly AiTraceChunk[]): FoldedUnitRow[] {
   const byIndex = new Map<number, FoldedUnitRow>();
   for (const chunk of chunks) {
     for (const row of chunk.units) {
-      byIndex.set(row[0], [...row] as FoldedUnitRow);
+      const previous = byIndex.get(row[0]);
+      if (!previous) {
+        byIndex.set(row[0], [...row] as FoldedUnitRow);
+        continue;
+      }
+      const merged = [...previous] as FoldedUnitRow;
+      if (!merged[2] && row[2]) merged[2] = row[2];
+      if (merged[3] < 0 && row[3] >= 0) merged[3] = row[3];
+      if (merged[4] === null && row[4] !== null) merged[4] = row[4];
+      if (merged[5] < 0 && row[5] >= 0) merged[5] = row[5];
+      if (merged[6] < 0 && row[6] >= 0) merged[6] = row[6];
+      if (merged[7] < 0 && row[7] >= 0) {
+        merged[7] = row[7];
+        merged[8] = row[8];
+      } else if (merged[7] >= 0 && !merged[8] && row[8]) {
+        merged[8] = row[8];
+      }
+      merged[9] = Math.max(merged[9], row[9]);
+      byIndex.set(row[0], merged);
     }
   }
   return [...byIndex.values()].sort((a, b) => a[0] - b[0]);
+}
+
+function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[] {
+  const byId = new Map<string, AiTraceUnitIdentity>();
+  for (const chunk of chunks) {
+    const identities = new Map(
+      (chunk.unitRegistry ?? []).map((identity) => [identity.id, identity]),
+    );
+    for (const identity of chunk.unitRegistry ?? []) {
+      const previous = byId.get(identity.id);
+      if (!previous) {
+        byId.set(identity.id, {
+          ...identity,
+          spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null,
+        });
+        continue;
+      }
+      byId.set(identity.id, {
+        ...previous,
+        type: previous.type ?? identity.type,
+        faction: previous.faction ?? identity.faction,
+        spawnTurn: previous.spawnTurn ?? identity.spawnTurn,
+        spawnBuildingId: previous.spawnBuildingId ?? identity.spawnBuildingId,
+        spawnBuildingKnown: previous.spawnBuildingKnown || identity.spawnBuildingKnown,
+        spawnPosition: previous.spawnPosition ?? (identity.spawnPosition ? [...identity.spawnPosition] : null),
+        exitTurn: previous.exitTurn ?? identity.exitTurn,
+        exitCause: previous.exitCause ?? identity.exitCause,
+        exitKind: previous.exitKind ?? identity.exitKind,
+        maxLevel: Math.max(previous.maxLevel, identity.maxLevel),
+      });
+    }
+    for (const row of chunk.units) {
+      if (identities.has(row[1])) continue;
+      const legacy: AiTraceUnitIdentity = {
+        uIdx: row[0],
+        id: row[1],
+        type: row[2] || null,
+        faction: null,
+        firstObservedTurn: row[3],
+        spawnTurn: null,
+        spawnBuildingId: row[4],
+        spawnBuildingKnown: row[4] !== null,
+        spawnPosition: null,
+        exitTurn: row[7] >= 0 ? row[7] : null,
+        exitCause: row[8] || null,
+        exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+        maxLevel: row[9],
+      };
+      const previous = byId.get(legacy.id);
+      if (!previous) {
+        byId.set(legacy.id, legacy);
+      } else {
+        byId.set(legacy.id, {
+          ...previous,
+          type: previous.type ?? legacy.type,
+          exitTurn: previous.exitTurn ?? legacy.exitTurn,
+          exitCause: previous.exitCause ?? legacy.exitCause,
+          exitKind: previous.exitKind ?? legacy.exitKind,
+          maxLevel: Math.max(previous.maxLevel, legacy.maxLevel),
+        });
+      }
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.uIdx - b.uIdx);
 }
 
 function foldBuildings(chunks: readonly AiTraceChunk[]): Array<[number, string, string]> {
@@ -350,6 +432,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
 
   const rows = chunks.flatMap((chunk) => chunk.rows);
   const units = foldUnits(chunks);
+  const unitRegistry = foldUnitRegistry(chunks);
   const buildings = foldBuildings(chunks);
   const summaries = buildSummaries(chunks);
   const actionStats = computeActionStats(rows);
@@ -395,6 +478,27 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     units: {
       columns: [...UNIT_COLUMNS],
       rows: units.map((row) => [...row]),
+    },
+    unitRegistry: {
+      columns: [
+        'uIdx', 'id', 'type', 'faction', 'firstObservedTurn', 'spawnTurn', 'spawnBuildingId',
+        'spawnBuildingKnown', 'spawnPosition', 'exitTurn', 'exitCause', 'exitKind', 'maxLevel',
+      ],
+      rows: unitRegistry.map((identity) => [
+        identity.uIdx,
+        identity.id,
+        identity.type,
+        identity.faction,
+        identity.firstObservedTurn,
+        identity.spawnTurn,
+        identity.spawnBuildingId,
+        identity.spawnBuildingKnown,
+        identity.spawnPosition ? [...identity.spawnPosition] : null,
+        identity.exitTurn,
+        identity.exitCause,
+        identity.exitKind,
+        identity.maxLevel,
+      ]),
     },
     buildings: {
       columns: ['idx', 'id', 'type'],

@@ -95,6 +95,22 @@ export type AiUnitRow = [
   deathTurn: number, deathCause: string, maxLevel: number,
 ];
 
+export interface AiTraceUnitIdentity {
+  uIdx: number;
+  id: string;
+  type: string | null;
+  faction: Faction | null;
+  firstObservedTurn: number;
+  spawnTurn: number | null;
+  spawnBuildingId: string | null;
+  spawnBuildingKnown: boolean;
+  spawnPosition: [number, number] | null;
+  exitTurn: number | null;
+  exitCause: string | null;
+  exitKind: 'death' | 'despawn' | null;
+  maxLevel: number;
+}
+
 export interface AiThreatEntry {
   /** Enemy building id. */
   b: string;
@@ -113,6 +129,51 @@ export interface AiThreatEntry {
    * building this turn. Filled in at the end of the turn, from the rows.
    */
   def: number;
+}
+
+function cloneUnitIdentity(identity: AiTraceUnitIdentity): AiTraceUnitIdentity {
+  return {
+    ...identity,
+    spawnPosition: identity.spawnPosition ? [...identity.spawnPosition] : null,
+  };
+}
+
+function createUnitIdentity(turn: number, index: number, unit: Unit): AiTraceUnitIdentity {
+  return {
+    uIdx: index,
+    id: unit.id,
+    type: unit.type,
+    faction: unit.faction,
+    firstObservedTurn: turn,
+    spawnTurn: typeof unit.recruitedOnTurn === 'number' && unit.recruitedOnTurn > 0
+      ? unit.recruitedOnTurn
+      : null,
+    spawnBuildingId: unit.roostBuildingId ?? null,
+    spawnBuildingKnown: false,
+    spawnPosition: null,
+    exitTurn: null,
+    exitCause: null,
+    exitKind: null,
+    maxLevel: unit.level,
+  };
+}
+
+function identityFromLegacyRow(row: AiUnitRow): AiTraceUnitIdentity {
+  return {
+    uIdx: row[0],
+    id: row[1],
+    type: row[2] || null,
+    faction: null,
+    firstObservedTurn: row[3],
+    spawnTurn: null,
+    spawnBuildingId: row[4],
+    spawnBuildingKnown: false,
+    spawnPosition: null,
+    exitTurn: row[7] >= 0 ? row[7] : null,
+    exitCause: row[8] || null,
+    exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+    maxLevel: row[9],
+  };
 }
 
 export interface AiTurnSummary {
@@ -163,6 +224,7 @@ export interface AiTraceChunk {
   turn: number;
   rows: AiRow[];
   units: AiUnitRow[];
+  unitRegistry?: AiTraceUnitIdentity[];
   buildings: Array<[number, string, string]>;
   summary: AiTurnSummary;
 }
@@ -172,6 +234,8 @@ export interface AiTraceIndexSeed {
   nextBuildingIndex: number;
   unitIds: Record<string, number>;
   buildingIds: Record<string, number>;
+  knownUnitRows?: Record<string, AiUnitRow>;
+  unitRegistry?: Record<string, AiTraceUnitIdentity>;
 }
 
 export interface AiTraceMeta extends AiTraceIndexSeed {
@@ -194,6 +258,8 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   sealedAt: number;
   slotName: string;
   buildingTypes: Record<string, string>;
+  knownUnitRows: Record<string, AiUnitRow>;
+  unitRegistry: Record<string, AiTraceUnitIdentity>;
 }
 
 export interface AiDecisionArgs {
@@ -364,6 +430,7 @@ export class AiTraceCollector {
   private readonly unitIds = new Map<string, number>();
   private readonly buildingIds = new Map<string, number>();
   private readonly knownUnitRows = new Map<number, AiUnitRow>();
+  private readonly unitRegistry = new Map<string, AiTraceUnitIdentity>();
   private readonly knownBuildingTypes = new Map<string, string>();
   private nextUnitIndex: number;
   private nextBuildingIndex: number;
@@ -378,6 +445,12 @@ export class AiTraceCollector {
     this.slotId = slotId;
     for (const [id, index] of Object.entries(seed?.unitIds ?? {})) {
       this.unitIds.set(id, index);
+    }
+    for (const [index, row] of Object.entries(seed?.knownUnitRows ?? {})) {
+      this.knownUnitRows.set(Number(index), cloneUnitRow(row));
+    }
+    for (const [id, identity] of Object.entries(seed?.unitRegistry ?? {})) {
+      this.unitRegistry.set(id, cloneUnitIdentity(identity));
     }
     for (const [id, index] of Object.entries(seed?.buildingIds ?? {})) {
       this.buildingIds.set(id, index);
@@ -398,15 +471,36 @@ export class AiTraceCollector {
       const row = createUnitRow(this.turn, index, unit);
       this.knownUnitRows.set(index, row);
       this.pendingUnits.set(index, cloneUnitRow(row));
+      this.unitRegistry.set(unit.id, createUnitIdentity(this.turn, index, unit));
       return index;
     }
 
-    const existing = this.knownUnitRows.get(index) ?? createUnitRow(this.turn, index, unit);
+    const stored = this.knownUnitRows.get(index);
+    const existing = stored ? cloneUnitRow(stored) : createUnitRow(this.turn, index, unit);
+    if (!stored) {
+      this.knownUnitRows.set(index, cloneUnitRow(existing));
+      this.pendingUnits.set(index, cloneUnitRow(existing));
+    }
     if (unit.level > existing[9]) {
       existing[9] = unit.level;
       this.knownUnitRows.set(index, existing);
       this.pendingUnits.set(index, cloneUnitRow(existing));
     }
+    const identity = this.unitRegistry.get(unit.id);
+    if (!identity) {
+      this.unitRegistry.set(unit.id, stored
+        ? identityFromLegacyRow(stored)
+        : createUnitIdentity(this.turn, index, unit));
+    } else if (unit.level > identity.maxLevel) {
+      this.unitRegistry.set(unit.id, { ...identity, maxLevel: unit.level });
+    }
+    return index;
+  }
+
+  registerUnit(unit: Unit): number {
+    const index = this.unitIndex(unit);
+    const row = this.knownUnitRows.get(index);
+    if (row) this.pendingUnits.set(index, cloneUnitRow(row));
     return index;
   }
 
@@ -469,14 +563,22 @@ export class AiTraceCollector {
     ]);
   }
 
-  markDeath(unitId: string, cause: string): void {
-    const index = this.unitIds.get(unitId);
+  markDeath(unitId: string, cause: string, unitSnapshot?: Unit): void {
+    const index = unitSnapshot ? this.registerUnit(unitSnapshot) : this.unitIds.get(unitId);
     if (index === undefined) return;
     const row = cloneUnitRow(this.knownUnitRows.get(index) ?? [index, unitId, '', this.turn, null, -1, -1, -1, '', 0]);
+    if (row[7] >= 0) return;
     row[7] = this.turn;
     row[8] = cause;
     this.knownUnitRows.set(index, row);
     this.pendingUnits.set(index, cloneUnitRow(row));
+    const identity = this.unitRegistry.get(unitId) ?? identityFromLegacyRow(row);
+    this.unitRegistry.set(unitId, {
+      ...identity,
+      exitTurn: this.turn,
+      exitCause: cause,
+      exitKind: cause === 'DESPAWN' ? 'despawn' : 'death',
+    });
   }
 
   finish(summary: AiTurnSummary): AiTraceChunk {
@@ -486,6 +588,9 @@ export class AiTraceCollector {
       turn: this.turn,
       rows: [...this.rows],
       units: [...this.pendingUnits.values()].sort((a, b) => a[0] - b[0]).map(cloneUnitRow),
+      unitRegistry: [...this.unitRegistry.values()]
+        .sort((a, b) => a.uIdx - b.uIdx)
+        .map(cloneUnitIdentity),
       buildings: [...this.pendingBuildings.values()].sort((a, b) => a[0] - b[0]),
       summary: {
         ...summary,
@@ -504,6 +609,8 @@ export class AiTraceCollector {
       nextBuildingIndex: this.nextBuildingIndex,
       unitIds: Object.fromEntries(this.unitIds.entries()),
       buildingIds: Object.fromEntries(this.buildingIds.entries()),
+      knownUnitRows: Object.fromEntries([...this.knownUnitRows.entries()].map(([index, row]) => [String(index), cloneUnitRow(row)])),
+      unitRegistry: Object.fromEntries([...this.unitRegistry.entries()].map(([id, identity]) => [id, cloneUnitIdentity(identity)])),
       buildingTypes: Object.fromEntries(this.knownBuildingTypes.entries()),
     };
   }
@@ -533,6 +640,8 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     nextBuildingIndex: 0,
     unitIds: {},
     buildingIds: {},
+    knownUnitRows: {},
+    unitRegistry: {},
     buildingTypes: {},
   };
 }

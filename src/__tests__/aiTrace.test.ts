@@ -8,6 +8,7 @@ import { AI_TRACE, BUILDING_DEFINITIONS, MAP, SAVE, UNIT_DEFINITIONS } from '../
 import {
   ACTION_TABLE,
   AI_ROW_COLUMNS,
+  AiTraceCollector,
   getStopCode,
   type AiRow,
   type AiTraceChunk,
@@ -506,6 +507,96 @@ describe('aiTrace recorder', () => {
     expect(secondRows.some((row) => row[2] >= meta!.nextUnitIndex)).toBe(true);
   });
 
+  it('preserves canonical identity when an indexed unit dies the next turn after reload', async () => {
+    const slotId = 'slot_death_after_reload';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4, { level: 2 });
+    const firstCollector = new AiTraceCollector(12, slotId);
+    firstCollector.registerUnit(unit);
+    const firstChunk = firstCollector.finish(makeChunk(slotId, 12, [
+      12, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    await appendChunk(slotId, firstChunk);
+    const persisted = await readMeta(slotId);
+    expect(persisted?.knownUnitRows['0']?.[2]).toBe(UnitType.LAVA_GRUNT);
+
+    const resumedCollector = new AiTraceCollector(13, slotId, {
+      nextUnitIndex: persisted!.nextUnitIndex,
+      nextBuildingIndex: persisted!.nextBuildingIndex,
+      unitIds: persisted!.unitIds,
+      buildingIds: persisted!.buildingIds,
+      knownUnitRows: persisted!.knownUnitRows,
+      unitRegistry: persisted!.unitRegistry,
+      buildingTypes: persisted!.buildingTypes,
+    });
+    resumedCollector.markDeath(unit.id, 'KILLED');
+    const deathChunk = resumedCollector.finish(makeChunk(slotId, 13, [
+      13, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    await appendChunk(slotId, deathChunk);
+
+    expect(deathChunk.rows).toHaveLength(0);
+    expect(deathChunk.units).toEqual([
+      [0, unit.id, UnitType.LAVA_GRUNT, 12, null, 4, 4, 13, 'KILLED', 2],
+    ]);
+  });
+
+  it('records a complete identity when a new unit dies before acting or being indexed', () => {
+    const slotId = 'slot_unindexed_death';
+    const unit = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 6, 8, { level: 3 });
+    const collector = new AiTraceCollector(21, slotId);
+    collector.markDeath(unit.id, 'KILLED', unit);
+    const chunk = collector.finish(makeChunk(slotId, 21, [
+      21, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary);
+    expect(chunk.rows).toHaveLength(0);
+    expect(chunk.units[0]).toEqual([0, unit.id, UnitType.SPEARMAN, 21, null, 6, 8, 21, 'KILLED', 3]);
+    expect(chunk.unitRegistry?.[0]).toMatchObject({
+      id: unit.id,
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      exitCause: 'KILLED',
+      exitKind: 'death',
+    });
+  });
+
+  it('separates first observation from a confirmed recruitment turn', () => {
+    const slotId = 'slot_late_first_observation';
+    const guard = makeUnit(UnitType.GUARD, Faction.PLAYER, 7, 9, { recruitedOnTurn: 1 });
+    const collector = new AiTraceCollector(33, slotId);
+    collector.registerUnit(guard);
+    const chunk = collector.finish(makeChunk(slotId, 33, [
+      33, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], guard.id).summary);
+
+    expect(chunk.unitRegistry?.[0]).toMatchObject({
+      id: guard.id,
+      firstObservedTurn: 33,
+      spawnTurn: 1,
+      faction: Faction.PLAYER,
+    });
+  });
+
+  it('registers a living non-acting unit in the traced run roster', () => {
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4);
+    const untouched = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 9, 12);
+    const result = runEnemyTurn(makeState({ units: [enemy, untouched] }), {
+      trace: true,
+      slotId: 'slot_surviving_khyron',
+    });
+    const identity = result.trace?.unitRegistry?.find((entry) => entry.id === untouched.id);
+
+    expect(identity).toMatchObject({
+      type: UnitType.CRYSTAL_KHYRON,
+      faction: Faction.PLAYER,
+      exitTurn: null,
+    });
+    expect(result.trace?.rows.some((row) => row[2] === identity?.uIdx)).toBe(false);
+  });
+
   it('deleteTurnsAfter removes later chunks and leaves earlier ones', async () => {
     const slotId = 'slot_trim';
     await appendChunk(slotId, makeChunk(slotId, 1, [1, 1, 0, 0, 1, null, [0], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0, [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null]));
@@ -514,6 +605,42 @@ describe('aiTrace recorder', () => {
     await deleteTurnsAfter(slotId, 1);
     const { chunks } = await readRun(slotId);
     expect(chunks.map((chunk) => chunk.turn)).toEqual([1]);
+  });
+
+  it('rollback removes future death and maximum-level metadata without changing the unit index', async () => {
+    const slotId = 'slot_identity_rollback';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 3, { level: 2 });
+    const firstCollector = new AiTraceCollector(1, slotId);
+    firstCollector.registerUnit(unit);
+    await appendChunk(slotId, firstCollector.finish(makeChunk(slotId, 1, [
+      1, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary));
+    const persisted = await readMeta(slotId);
+    const futureUnit = { ...unit, level: 5 };
+    const futureCollector = new AiTraceCollector(2, slotId, {
+      nextUnitIndex: persisted!.nextUnitIndex,
+      nextBuildingIndex: persisted!.nextBuildingIndex,
+      unitIds: persisted!.unitIds,
+      buildingIds: persisted!.buildingIds,
+      knownUnitRows: persisted!.knownUnitRows,
+      unitRegistry: persisted!.unitRegistry,
+      buildingTypes: persisted!.buildingTypes,
+    });
+    futureCollector.unitIndex(futureUnit);
+    futureCollector.markDeath(unit.id, 'KILLED');
+    await appendChunk(slotId, futureCollector.finish(makeChunk(slotId, 2, [
+      2, 1, 0, 0, null, null, [], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ], unit.id).summary));
+
+    await deleteTurnsAfter(slotId, 1);
+    const rolledBackMeta = await readMeta(slotId);
+    expect(rolledBackMeta?.unitIds[unit.id]).toBe(0);
+    expect(rolledBackMeta?.knownUnitRows['0']?.[7]).toBe(-1);
+    expect(rolledBackMeta?.knownUnitRows['0']?.[9]).toBe(2);
+    expect(rolledBackMeta?.unitRegistry[unit.id]?.exitTurn).toBeNull();
+    expect(rolledBackMeta?.unitRegistry[unit.id]?.maxLevel).toBe(2);
   });
 
   it('deleteSlot on an unsealed trace clears trace chunks and the meta record', async () => {

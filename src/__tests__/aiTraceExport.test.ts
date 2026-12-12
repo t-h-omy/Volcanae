@@ -273,6 +273,43 @@ describe('aiTrace export', () => {
     expect(json.unitDefs.map((entry) => entry.type).sort()).toEqual(['LAVA_ARCHER', 'LAVA_GRUNT']);
   });
 
+  it('folds a sparse legacy death row without erasing earlier unit identity', async () => {
+    const slotId = 'slot_legacy_sparse_death';
+    const openingChunk = buildChunks(slotId, [row({ 0: 1, 2: 42 })])[0];
+    await appendChunk(slotId, openingChunk);
+    const deathChunk = buildChunks(slotId, [row({ 0: 2, 2: 42 })])[0];
+    deathChunk.units = [[42, 'u42', '', 2, null, -1, -1, 2, 'KILLED', 0]];
+    deathChunk.rows = [];
+    deathChunk.summary = summaryForTurn(2);
+    await appendChunk(slotId, deathChunk);
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      units: { rows: unknown[][] };
+      unitRegistry: { columns: string[]; rows: unknown[][] };
+    };
+
+    expect(json.units.rows[0]).toEqual([42, 'u42', 'LAVA_ARCHER', 1, null, 0, 0, 2, 'KILLED', 1]);
+    expect(json.unitRegistry.rows[0][2]).toBe('LAVA_ARCHER');
+    expect(json.unitRegistry.rows[0][5]).toBeNull();
+  });
+
+  it('keeps unknown legacy identity fields unknown during export', async () => {
+    const slotId = 'slot_legacy_unknown';
+    const unknownChunk = buildChunks(slotId, [row({ 0: 5, 2: 55 })])[0];
+    unknownChunk.units = [[55, 'u55', '', 5, null, -1, -1, -1, '', 0]];
+    await appendChunk(slotId, unknownChunk);
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      units: { rows: unknown[][] };
+      unitRegistry: { rows: unknown[][] };
+    };
+
+    expect(json.units.rows[0]).toEqual([55, 'u55', '', 5, null, -1, -1, -1, '', 0]);
+    expect(json.unitRegistry.rows[0][2]).toBeNull();
+    expect(json.unitRegistry.rows[0][5]).toBeNull();
+    expect(json.unitRegistry.rows[0][8]).toBeNull();
+  });
+
   it('returns null for an empty trace', async () => {
     await expect(buildTraceExport('missing_slot', 'full')).resolves.toBeNull();
   });
