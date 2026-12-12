@@ -28,6 +28,7 @@ import {
 import {
   BuildingType,
   DestroyBehavior,
+  Difficulty,
   Faction,
   GamePhase,
   TileType,
@@ -847,6 +848,61 @@ describe('aiTrace recorder', () => {
     expect(getTraceStatus()).toBe('CAPPED');
   });
 
+  it('snapshots commit payloads before asynchronous writes can retain caller references', async () => {
+    const payload = { target: 'unit-before' };
+    const pending = recordGameplayCommit({
+      slotId: 'slot_payload_snapshot',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload,
+      commitId: 'snapshot-payload',
+    });
+    payload.target = 'unit-after';
+    await pending;
+
+    const { gameplaySegments } = await readRun('slot_payload_snapshot');
+    expect(gameplaySegments[0].events[0].payload).toEqual({ target: 'unit-before' });
+  });
+
+  it('uses the exact saved boundary when multiple capped checkpoints share one event sequence', async () => {
+    const slotId = 'slot_capped_same_sequence';
+    const originalCap = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+    (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = 1;
+    try {
+      for (const checkpointId of ['cap-1', 'cap-2', 'cap-3']) {
+        await recordGameplayCommit({
+          slotId,
+          turn: 8,
+          phase: 'PLAYER',
+          kind: 'SAVE_BOUNDARY',
+          payload: { reason: checkpointId },
+          commitId: checkpointId,
+          boundary: {
+            turn: 8,
+            phase: 'PLAYER',
+            gamePhase: GamePhase.PLAYER_TURN,
+            stateToken: checkpointId,
+            lastCommittedEventSequence: 0,
+            state: { checkpointId },
+            terminalCause: null,
+            includesPlayerPhase: true,
+            pendingTransition: false,
+          },
+        });
+      }
+
+      await deleteTurnsAfter(slotId, 8, {
+        checkpointId: 'cap-2',
+        lastCommittedEventSequence: 0,
+      });
+      const { gameplaySegments } = await readRun(slotId);
+      expect(gameplaySegments[0].boundaries.map((boundary) => boundary.stateToken)).toEqual(['cap-1', 'cap-2']);
+    } finally {
+      (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = originalCap;
+    }
+  });
+
   it('correlates a T176 player checkpoint with a preceding T175 AI summary', async () => {
     const slotId = 'slot_gameplay_checkpoint';
     const t175 = makeState({ turn: 175 });
@@ -1139,6 +1195,30 @@ describe('aiTrace recorder', () => {
     const third = await import('../devOptionsStore');
     expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(false);
     expect(third.useDevOptionsStore.getState().showAiScores).toBe(false);
+  });
+
+  it('creates a correlated initial checkpoint and explicit disabled coverage for a new run', async () => {
+    useDevOptionsStore.setState({ showAiScores: false, showRecruitingScores: false, recordAiTrace: false });
+    useMenuStore.setState({ screen: 'MENU', panel: 'ROOT', navDir: 'forward', activeSaveId: null });
+    await useGameStore.getState().newGameInSlot('Telemetry baseline', Difficulty.STANDARD);
+
+    const slotId = useMenuStore.getState().activeSaveId;
+    expect(slotId).toBeTruthy();
+    const checkpoint = await getSlotCheckpoint(slotId!);
+    const { meta, gameplaySegments } = await readRun(slotId!);
+
+    expect(checkpoint).toMatchObject({
+      runId: meta?.runId,
+      turn: 1,
+      phase: GamePhase.PLAYER_TURN,
+      verified: true,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    });
+    expect(gameplaySegments[0].coverage.enabled).toBe(false);
+    expect(gameplaySegments[0].coverage.player).toBe('disabled');
+    expect((gameplaySegments[0].boundaries[0].state.units as unknown[]).length).toBeGreaterThan(0);
+    expect(await buildTraceExport(slotId!, 'full')).not.toBeNull();
   });
 
   it('keeps GameState identical with tracing on and off', () => {

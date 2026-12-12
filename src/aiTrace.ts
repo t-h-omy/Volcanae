@@ -238,7 +238,7 @@ export interface AiTraceChunk {
 }
 
 export type GameplayTracePhase = 'PLAYER' | 'ENEMY' | 'TRANSITION';
-export type GameplayCoverage = 'complete' | 'partial' | 'missing' | 'disabled' | 'capped';
+export type GameplayCoverage = 'complete' | 'partial' | 'missing' | 'unavailable' | 'disabled' | 'capped';
 
 export interface GameplayTraceEvent {
   id: string;
@@ -246,6 +246,7 @@ export interface GameplayTraceEvent {
   sequence: number;
   phase: GameplayTracePhase;
   kind: string;
+  gameVersion: string;
   payload: Record<string, unknown>;
 }
 

@@ -614,28 +614,29 @@ function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise
 }
 
 async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
-  let expectedCheckpointId: string | null = null;
-  if (useDevOptionsStore.getState().recordAiTrace) {
-    const phase = state.phase === GamePhase.PLAYER_TURN
-      ? 'PLAYER'
-      : state.phase === GamePhase.ENEMY_TURN
-        ? 'ENEMY'
-        : 'TRANSITION';
-    const stateToken = crypto.randomUUID();
-    expectedCheckpointId = stateToken;
-    await recordGameplayCommit({
-      slotId: id,
-      turn: state.turn,
-      phase,
-      kind: 'SAVE_BOUNDARY',
-      payload: { savedState: true },
-      commitId: stateToken,
-      boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
-      coverage: 'partial',
-    });
-  }
-  const traceCheckpoint = expectedCheckpointId ? await getTraceCheckpoint(id) : null;
-  const checkpoint = traceCheckpoint?.checkpointId === expectedCheckpointId ? traceCheckpoint : undefined;
+  const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+  const phase = state.phase === GamePhase.PLAYER_TURN
+    ? 'PLAYER'
+    : state.phase === GamePhase.ENEMY_TURN
+      ? 'ENEMY'
+      : 'TRANSITION';
+  const stateToken = crypto.randomUUID();
+  await recordGameplayCommit({
+    slotId: id,
+    turn: state.turn,
+    phase,
+    kind: 'SAVE_BOUNDARY',
+    payload: { savedState: true, recordingEnabled },
+    commitId: stateToken,
+    boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
+    coverage: recordingEnabled ? 'partial' : 'disabled',
+    enabled: recordingEnabled,
+    coverageReason: recordingEnabled
+      ? undefined
+      : 'Detailed gameplay recording was disabled at this saved checkpoint.',
+  });
+  const traceCheckpoint = await getTraceCheckpoint(id);
+  const checkpoint = traceCheckpoint?.checkpointId === stateToken ? traceCheckpoint : undefined;
   await saveSlot({ id, name, state, checkpoint });
   if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) {
     await sealRun(id, state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT', state.turn);
@@ -696,13 +697,13 @@ export const useGameStore = create<GameStore>()(
       const activeSaveId = useMenuStore.getState().activeSaveId;
       const recording = useDevOptionsStore.getState().recordAiTrace;
       if (!suppressGameplayTraceCapture && activeSaveId && recording && Object.keys(changes).length > 0) {
-        const phase = before.turn !== after.turn
+        const phase = before.turn !== after.turn || before.phase !== after.phase
           ? 'TRANSITION'
           : before.phase === GamePhase.PLAYER_TURN
             ? 'PLAYER'
-          : after.phase !== before.phase
-            ? 'TRANSITION'
-            : null;
+            : before.phase === GamePhase.ENEMY_TURN
+              ? 'ENEMY'
+              : null;
         if (phase) {
           const stateToken = crypto.randomUUID();
           recordGameplayCommit({
@@ -769,7 +770,7 @@ export const useGameStore = create<GameStore>()(
       });
       suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(initialState);
-      await saveSlot({ id, name, state: initialState });
+      await saveCorrelatedSlot(id, name, initialState);
       useMenuStore.getState().enterGame(id);
       useHintStore.getState().reset();
     },
@@ -787,7 +788,12 @@ export const useGameStore = create<GameStore>()(
       await deleteTurnsAfter(
         id,
         loaded.turn,
-        checkpoint ? { lastCommittedEventSequence: checkpoint.lastCommittedEventSequence } : undefined,
+        checkpoint
+          ? {
+            checkpointId: checkpoint.checkpointId,
+            lastCommittedEventSequence: checkpoint.lastCommittedEventSequence,
+          }
+          : undefined,
       );
       await readAiTraceMeta(id);
       // Clear stale animation state from any previous game before loading.

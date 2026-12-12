@@ -1,7 +1,7 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
 import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
 import { getTraceStatus, readRun } from './aiTraceStore';
-import { ACTION_TABLE, AI_ROW_COLUMNS, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
+import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
 
 export type TraceExportMode = 'full' | 'noTerms' | 'flaggedOnly';
@@ -45,8 +45,15 @@ const ANALYSIS_GUIDE = [
   'turns = pd.DataFrame(d["summaries"]["rows"], columns=d["summaries"]["columns"])',
   'units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"])',
   'gameplay = d["gameplay"]',
-  'gameplay events use runId:turn:sequence IDs and PLAYER, ENEMY, or TRANSITION phases',
-  'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified',
+  'gameplay schema version is independent of the legacy AI trace schema version',
+  'gameplay events use runId:turn:sequence IDs, monotonic by commit order, with stable commit IDs for idempotent writes',
+  'PLAYER records committed player-phase changes, ENEMY records committed enemy resolution, and TRANSITION records phase boundaries and run transitions',
+  'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
+  'save checkpoints bind runId, turn, game phase, last committed event sequence, completion status, outcome, and pending transition',
+  'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
+  'complete means observed for the phase, partial means only some commits or a boundary were observed, unavailable means storage or recording prevented observation',
+  'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
+  'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
 
@@ -482,10 +489,12 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
         gameVersion: null,
         schemaVersion: null,
         enabled: null,
-        player: 'missing',
-        enemy: 'missing',
-        transition: 'missing',
-        reasons: ['No gameplay segment was persisted for this turn.'],
+        player: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        enemy: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        transition: getTraceStatus() === 'STOPPED_QUOTA' ? 'unavailable' : 'missing',
+        reasons: [getTraceStatus() === 'STOPPED_QUOTA'
+          ? 'Gameplay telemetry could not be persisted because storage was unavailable.'
+          : 'No gameplay segment was persisted for this turn.'],
       };
     })
     : [];
@@ -533,7 +542,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     legend: {
       ...buildLegend(modeColumns),
       gameplay: {
-        schemaVersion: 1,
+        schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
         phases: ['PLAYER', 'ENEMY', 'TRANSITION'],
         eventId: 'runId:turn:sequence. Sequence is monotonic within a run.',
         boundaryId: 'stateToken uniquely identifies a saved or recorded state boundary.',
@@ -579,12 +588,12 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       ]),
     },
     gameplay: {
-      schemaVersion: 1,
+      schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
       coverageIntervals,
       events: gameplaySegments
         .flatMap((segment) => segment.events.map((event) => ({
           ...event,
-          gameVersion: segment.gameVersion,
+          gameVersion: event.gameVersion ?? segment.gameVersion,
           saveBoundaryStatus: !checkpoint?.verified || checkpoint.lastCommittedEventSequence === null
             ? 'unverified'
             : event.sequence <= checkpoint.lastCommittedEventSequence

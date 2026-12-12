@@ -3,6 +3,7 @@ import { AI_TRACE, MAP, SAVE } from './gameConfig';
 import { getSlotCheckpoint, getSlotMeta, idbAvailable, openSaveDb } from './saveSystem';
 import {
   createEmptyTraceMeta,
+  GAMEPLAY_TRACE_SCHEMA_VERSION,
   getTraceMetaKey,
   type AiTraceChunk,
   type AiTraceMeta,
@@ -305,16 +306,26 @@ export function recordGameplayCommit(args: {
   coverageReason?: string;
 }): Promise<void> {
   const commitId = args.commitId ?? crypto.randomUUID();
-  return serializedGameplayWrite(args.slotId, async () => {
+  let safePayload: Record<string, unknown>;
+  let safeBoundary: GameplayBoundarySnapshot | undefined;
+  try {
+    safePayload = JSON.parse(JSON.stringify(args.payload)) as Record<string, unknown>;
+    safeBoundary = args.boundary ? cloneBoundary(args.boundary) : undefined;
+  } catch {
+    setStatus('STOPPED_QUOTA');
+    return Promise.resolve();
+  }
+  const safeArgs = { ...args, payload: safePayload, boundary: safeBoundary, commitId };
+  return serializedGameplayWrite(safeArgs.slotId, async () => {
     if (!idbAvailable()) return;
     try {
-      const savedCheckpoint = await getSlotCheckpoint(args.slotId);
+      const savedCheckpoint = await getSlotCheckpoint(safeArgs.slotId);
       const db = await openSaveDb();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
         const store = tx.objectStore(SAVE.STORE_TRACE);
-        const metaKey = getTraceMetaKey(args.slotId);
-        const segmentKey = `${args.slotId}:gameplay:${String(args.turn).padStart(6, '0')}`;
+        const metaKey = getTraceMetaKey(safeArgs.slotId);
+        const segmentKey = `${safeArgs.slotId}:gameplay:${String(safeArgs.turn).padStart(6, '0')}`;
         const metaReq = store.get(metaKey);
         const segmentReq = store.get(segmentKey);
         let nextMeta: AiTraceMeta | null = null;
@@ -331,10 +342,10 @@ export function recordGameplayCommit(args: {
           }
           const segment = priorSegment ?? {
             key: segmentKey,
-            slotId: args.slotId,
+            slotId: safeArgs.slotId,
             runId: meta.runId,
-            turn: args.turn,
-            schemaVersion: 1,
+            turn: safeArgs.turn,
+            schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
             gameVersion: __APP_VERSION__,
             events: [],
             boundaries: [],
@@ -349,33 +360,33 @@ export function recordGameplayCommit(args: {
           };
           if (segment.commitIds.includes(commitId)) return;
           const sequence = meta.gameplayLastEventSequence + 1;
-          const safePayload = JSON.parse(JSON.stringify(args.payload)) as Record<string, unknown>;
           const event: GameplayTraceEvent = {
-            id: `${segment.runId}:${args.turn}:${sequence}`,
+            id: `${segment.runId}:${safeArgs.turn}:${sequence}`,
             commitId,
             sequence,
-            phase: args.phase,
-            kind: args.kind,
+            phase: safeArgs.phase,
+            kind: safeArgs.kind,
+            gameVersion: __APP_VERSION__,
             payload: safePayload,
           };
           const priorBytes = estimateSerializedBytes(segment);
           const eventBytes = estimateSerializedBytes(event);
           if (meta.gameplayCapped || meta.gameplayEventByteEstimate + eventBytes > AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES) {
-            const phaseCoverage = args.phase.toLowerCase() as 'player' | 'enemy' | 'transition';
+            const phaseCoverage = safeArgs.phase.toLowerCase() as 'player' | 'enemy' | 'transition';
             const coverageChanged = segment.coverage[phaseCoverage] !== 'capped';
             segment.coverage[phaseCoverage] = 'capped';
             const capReason = `Detailed gameplay events reached the ${AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES}-byte per-run cap.`;
             if (!segment.coverage.reasons.includes(capReason)) segment.coverage.reasons.push(capReason);
-            if (args.boundary) {
+            if (safeArgs.boundary) {
               const boundary = cloneBoundary({
-                ...args.boundary,
+                ...safeArgs.boundary,
                 lastCommittedEventSequence: meta.gameplayLastEventSequence,
               });
               if (!segment.boundaries.some((entry) => entry.stateToken === boundary.stateToken)) {
                 segment.boundaries.push(boundary);
               }
             }
-            if (coverageChanged || args.boundary) {
+            if (coverageChanged || safeArgs.boundary) {
               segment.gameVersion = __APP_VERSION__;
               store.put(segment);
               meta.gameplayByteEstimate += estimateSerializedBytes(segment) - priorBytes;
@@ -387,38 +398,38 @@ export function recordGameplayCommit(args: {
           }
           segment.events.push(event);
           segment.commitIds.push(commitId);
-          if (args.boundary) {
+          if (safeArgs.boundary) {
             const boundary = cloneBoundary({
-              ...args.boundary,
+              ...safeArgs.boundary,
               lastCommittedEventSequence: sequence,
             });
             if (!segment.boundaries.some((entry) => entry.stateToken === boundary.stateToken)) {
               segment.boundaries.push(boundary);
             }
           }
-          segment.coverage[args.phase.toLowerCase() as 'player' | 'enemy' | 'transition'] =
-            args.coverage ?? 'partial';
-          if (args.enabled !== undefined) segment.coverage.enabled = args.enabled;
-          if (args.coverageReason && !segment.coverage.reasons.includes(args.coverageReason)) {
-            segment.coverage.reasons.push(args.coverageReason);
+          segment.coverage[safeArgs.phase.toLowerCase() as 'player' | 'enemy' | 'transition'] =
+            safeArgs.coverage ?? 'partial';
+          if (safeArgs.enabled !== undefined) segment.coverage.enabled = safeArgs.enabled;
+          if (safeArgs.coverageReason && !segment.coverage.reasons.includes(safeArgs.coverageReason)) {
+            segment.coverage.reasons.push(safeArgs.coverageReason);
           }
           segment.gameVersion = __APP_VERSION__;
-          segment.schemaVersion = 1;
+          segment.schemaVersion = GAMEPLAY_TRACE_SCHEMA_VERSION;
           meta.gameplayLastEventSequence = sequence;
           meta.gameplayEventCount += 1;
           meta.gameplayEventByteEstimate += eventBytes;
           meta.gameplayByteEstimate += estimateSerializedBytes(segment) - priorBytes;
           meta.firstGameplayTurn = meta.firstGameplayTurn < 0
-            ? args.turn
-            : Math.min(meta.firstGameplayTurn, args.turn);
-          meta.lastGameplayTurn = Math.max(meta.lastGameplayTurn, args.turn);
+            ? safeArgs.turn
+            : Math.min(meta.firstGameplayTurn, safeArgs.turn);
+          meta.lastGameplayTurn = Math.max(meta.lastGameplayTurn, safeArgs.turn);
           store.put(segment);
           store.put(meta);
         };
         metaReq.onsuccess = () => {
           const meta = normalizeMeta(
-            args.slotId,
-            (metaReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(args.slotId),
+            safeArgs.slotId,
+            (metaReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(safeArgs.slotId),
           );
           nextMeta = cloneMeta(meta);
           metaReady = true;
@@ -433,7 +444,7 @@ export function recordGameplayCommit(args: {
         segmentReq.onerror = () => reject(segmentReq.error);
         tx.oncomplete = () => {
           if (nextMeta) {
-            metaCache.set(args.slotId, cloneMeta(nextMeta));
+            metaCache.set(safeArgs.slotId, cloneMeta(nextMeta));
             setStatusFromMeta(nextMeta);
           }
           resolve();
@@ -761,7 +772,7 @@ export async function deleteRun(slotId: string): Promise<void> {
 export async function deleteTurnsAfter(
   slotId: string,
   turn: number,
-  checkpoint?: { lastCommittedEventSequence: number | null },
+  checkpoint?: { checkpointId?: string | null; lastCommittedEventSequence: number | null },
 ): Promise<void> {
   if (!idbAvailable()) return;
   try {
@@ -774,14 +785,30 @@ export async function deleteTurnsAfter(
       .map((segment) => {
         if (segment.turn !== turn || checkpoint?.lastCommittedEventSequence == null) return segment;
         const events = segment.events.filter((event) => event.sequence <= checkpoint.lastCommittedEventSequence!);
+        const checkpointBoundaryIndex = checkpoint.checkpointId
+          ? segment.boundaries.findIndex((boundary) => boundary.stateToken === checkpoint.checkpointId)
+          : -1;
+        const boundaries = segment.boundaries.filter((boundary, index) =>
+          boundary.lastCommittedEventSequence < checkpoint.lastCommittedEventSequence! ||
+          (
+            boundary.lastCommittedEventSequence === checkpoint.lastCommittedEventSequence &&
+            (checkpointBoundaryIndex < 0 || index <= checkpointBoundaryIndex)
+          ),
+        );
+        const removedEvents = segment.events.filter((event) => event.sequence > checkpoint.lastCommittedEventSequence!);
+        const coverage = { ...segment.coverage };
+        for (const phase of ['PLAYER', 'ENEMY', 'TRANSITION'] as const) {
+          if (!removedEvents.some((event) => event.phase === phase)) continue;
+          const key = phase.toLowerCase() as 'player' | 'enemy' | 'transition';
+          coverage[key] = events.some((event) => event.phase === phase) ? 'partial' : 'missing';
+        }
         const retainedIds = new Set(events.map((event) => event.commitId));
         return {
           ...segment,
           events,
           commitIds: segment.commitIds.filter((id) => retainedIds.has(id)),
-          boundaries: segment.boundaries.filter(
-            (boundary) => boundary.lastCommittedEventSequence <= checkpoint.lastCommittedEventSequence!,
-          ),
+          boundaries,
+          coverage,
         };
       })
       .filter((segment) => segment.events.length > 0 || segment.boundaries.length > 0);
