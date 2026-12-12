@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.2",
+    "date": "2026-12-11",
+    "category": "fixed",
+    "title": "Building defense",
+    "text": "Outposts and other combat buildings now defend and retaliate normally against Puncture attacks."
+  },
+  {
     "version": "0.137.1",
     "date": "2026-12-10",
     "category": "fixed",

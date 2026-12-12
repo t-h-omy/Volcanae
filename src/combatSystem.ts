@@ -2193,13 +2193,6 @@ function resolveAttackOnBuildingInner(
     tags: building.tags,
   };
 
-  // PUNCTURE: bypass building defense — treat building.combatStats.defense as 0 for damage
-  // computation only. Suppressed on CORRUPTED tile.
-  // NOTE: buildings do not have pinnedUntilTurn, so the stun side-effect is intentionally omitted.
-  if (attacker.tags.includes(UnitTag.PUNCTURE) && !isUnitTagSuppressed(state, attacker, UnitTag.PUNCTURE)) {
-    defenderStats.defense = 0;
-  }
-
   const combatResult = calculateCombatFromStats(attackerCombatant, defenderStats);
 
   // ASSASSIN: no retaliation damage when ability is activated (building at full HP).
