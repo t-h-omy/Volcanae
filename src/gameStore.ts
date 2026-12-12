@@ -269,7 +269,7 @@ interface GameActions {
   activateCrystalCave: (caveId: string) => void;
   activateCrystalKhyron: (unitId: string) => void;
   /** Replace the entire game state (used by animation engine to apply resolved state) */
-  setGameState: (newState: GameState, options?: { deferAutosave?: boolean }) => void;
+  setGameState: (newState: GameState, options?: { deferAutosave?: boolean; gameplayAlreadyRecorded?: boolean }) => void;
   /** Manually save the current game state to the active IDB slot */
   saveGame: () => void;
   /** Phase-gated autosave of the live store, used by the animation engine after queue-end mutations */
@@ -465,7 +465,13 @@ interface GameplayActionDescriptor {
   playerInitiated: boolean;
 }
 
-type GameplayActionResolver = () => GameplayActionDescriptor | null;
+interface GameplayActionCommit {
+  action: GameplayActionDescriptor;
+  before?: GameState;
+  after?: GameState;
+}
+
+type GameplayActionResolver = () => GameplayActionCommit | null;
 
 function makeSpellGameplayAction(
   actionId: string,
@@ -508,11 +514,12 @@ function recordCommittedGameplayLedger(
   before: GameState,
   after: GameState,
   action: GameplayActionDescriptor | null,
+  phaseOverride?: 'PLAYER' | 'ENEMY' | 'TRANSITION',
 ): void {
   const activeSaveId = useMenuStore.getState().activeSaveId;
   if (!activeSaveId || !useDevOptionsStore.getState().recordAiTrace) return;
 
-  const phase = action?.phase ?? (before.turn !== after.turn || before.phase !== after.phase
+  const phase = action?.phase ?? phaseOverride ?? (before.turn !== after.turn || before.phase !== after.phase
     ? 'TRANSITION'
     : before.phase === GamePhase.PLAYER_TURN
       ? 'PLAYER'
@@ -524,6 +531,7 @@ function recordCommittedGameplayLedger(
   const acquisitions: Record<string, unknown>[] = [];
   const factionChanges: Record<string, unknown>[] = [];
   const buildingDamage: Record<string, unknown>[] = [];
+  const buildingExits: Record<string, unknown>[] = [];
   const actionId = action?.actionId ?? null;
   const isAttack = !!action && action.actionKind.startsWith('ATTACK_');
   const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
@@ -534,28 +542,35 @@ function recordCommittedGameplayLedger(
     const previous = unitsBefore[id];
     const current = unitsAfter[id];
     if (!previous && current) {
+      const verifiedSpawnTurn = typeof current.recruitedOnTurn === 'number' && current.recruitedOnTurn > 0
+        ? current.recruitedOnTurn
+        : null;
       acquisitions.push({
         id,
         type: current.type,
         faction: current.faction,
         turn: after.turn,
         firstObservedTurn: after.turn,
-        spawnTurn: typeof current.recruitedOnTurn === 'number' ? current.recruitedOnTurn : null,
-        spawnTurnVerified: typeof current.recruitedOnTurn === 'number',
+        spawnTurn: verifiedSpawnTurn,
+        spawnTurnVerified: verifiedSpawnTurn !== null,
         spawnBuildingId: null,
-        spawnBuildingKnown: false,
+        spawnBuildingKnown: !!action?.spellId || current.tags.includes(UnitTag.SUMMONED),
         position: { ...current.position },
+        spawnPosition: { ...current.position },
         sourceActionId: actionId,
       });
       continue;
     }
     if (previous && !current) {
+      const isSacrifice = action?.spellId === 'BLOOD_RUSH' && action.target?.id === id;
       const creditedSource = action
         ? id === action.actor.id
-          ? action.target ?? null
+          ? isAttack ? action.target ?? null : null
           : action.target?.id === id
             ? action.actor
-            : null
+            : damagingSpell
+              ? action.actor
+              : null
         : null;
       exits.push({
         id,
@@ -567,22 +582,30 @@ function recordCommittedGameplayLedger(
           ? 'sacrifice'
           : isAttack && (id === action.actor.id || id === action.target?.id)
             ? 'combat'
-            : damagingSpell && action.target?.id === id
+            : damagingSpell
               ? 'spell'
               : 'unknown',
-        creditedSource: action && (isAttack || damagingSpell) && creditedSource
+        exitKind: isSacrifice || isAttack || damagingSpell ? 'death' : 'unknown-exit',
+        creditedSource: creditedSource && action && (isAttack || damagingSpell)
           ? { ...creditedSource }
           : null,
         actionId,
         credited: !!creditedSource && !!action && (isAttack || damagingSpell),
       });
       if (isAttack || damagingSpell) {
+        const damageSource = damagingSpell
+          ? action?.actor ?? null
+          : id === action?.actor.id
+            ? action?.target ?? null
+            : action?.target?.id === id
+            ? action?.actor ?? null
+            : null;
         damage.push({
           actionId,
-          source: action ? { ...action.actor } : null,
-          sourceUnknown: !action,
+          source: damageSource ? { ...damageSource } : null,
+          sourceUnknown: !damageSource,
           target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-          mechanism: action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : 'direct',
+          mechanism: action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : id === action?.target?.id ? 'direct' : 'unknown',
           hpLost: Math.max(0, previous.stats.currentHp),
           shieldAbsorbed: Math.max(0, previous.arcaneShieldHp ?? 0),
           actualHpDeltaKnown: true,
@@ -612,6 +635,7 @@ function recordCommittedGameplayLedger(
         turn: after.turn,
         phase,
         cause: 'replacement',
+        exitKind: 'replacement',
         replacementType: current.type,
         actionId,
         creditedSource: null,
@@ -634,12 +658,15 @@ function recordCommittedGameplayLedger(
     }
     if (previous.faction !== current.faction || previous.stats.maxHp !== current.stats.maxHp) continue;
     const hpLost = Math.min(Math.max(0, previous.stats.currentHp), Math.max(0, previous.stats.currentHp - current.stats.currentHp));
-    if (hpLost > 0) {
-      const isCounter = !!action?.target && id === action.actor.id;
+    const shieldAbsorbed = Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0));
+    if (hpLost > 0 || shieldAbsorbed > 0) {
+      const isCounter = !action?.spellId && !!action?.target && id === action.actor.id;
       const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
       const source = isCounter
         ? action?.target ?? null
         : isPrimaryTarget
+          ? action?.actor ?? null
+        : damagingSpell
           ? action?.actor ?? null
           : null;
       damage.push({
@@ -647,9 +674,9 @@ function recordCommittedGameplayLedger(
         source,
         sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-        mechanism: isCounter ? 'counter' : isPrimaryTarget ? action?.spellId ? 'spell' : 'direct' : 'unknown',
+        mechanism: isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown',
         hpLost,
-        shieldAbsorbed: Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0)),
+        shieldAbsorbed,
         actualHpDeltaKnown: true,
       });
     }
@@ -662,22 +689,43 @@ function recordCommittedGameplayLedger(
     const current = buildingsAfter[id];
     if (!previous) continue;
     const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
+    const isActionActor = action?.actor.entityKind === 'building' && action.actor.id === id;
+    if (!current) {
+      const source = isActionActor
+        ? action?.target ?? null
+        : isActionTarget
+          ? action?.actor ?? null
+          : null;
+      buildingExits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: after.turn,
+        phase,
+        cause: isAttack && (isActionTarget || isActionActor) ? 'combat' : 'unknown',
+        exitKind: 'building-removal',
+        creditedSource: source ? { ...source } : null,
+        actionId,
+      });
+    }
     const wasNeutralized = !!current && previous.faction !== current.faction && current.hp >= previous.maxHp;
-    const hpLost = current
+    const hpLost = current && previous.maxHp === current.maxHp
       ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
-      : isAttack && isActionTarget
+      : isAttack && (isActionTarget || isActionActor)
         ? Math.max(0, previous.hp)
         : 0;
-    const finalizedBuildingLoss = wasNeutralized && isActionTarget && isAttack
+    const finalizedBuildingLoss = wasNeutralized && (isActionTarget || isActionActor) && isAttack
       ? Math.max(0, previous.hp)
       : hpLost;
     if (finalizedBuildingLoss > 0) {
+      const isCounter = isActionActor && !!action?.target;
+      const source = isCounter ? action?.target ?? null : action?.actor ?? null;
       buildingDamage.push({
         actionId,
-        source: action?.actor ?? null,
-        sourceUnknown: !action,
+        source,
+        sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'building' },
-        mechanism: 'direct',
+        mechanism: isCounter ? 'counter' : 'direct',
         hpLost: finalizedBuildingLoss,
       });
     }
@@ -691,7 +739,7 @@ function recordCommittedGameplayLedger(
   };
   if (
     !action && damage.length === 0 && exits.length === 0 && acquisitions.length === 0 &&
-    factionChanges.length === 0 && buildingDamage.length === 0 &&
+    factionChanges.length === 0 && buildingDamage.length === 0 && buildingExits.length === 0 &&
     Object.values(statsDelta).every((value) => value === 0)
   ) return;
 
@@ -710,11 +758,14 @@ function recordCommittedGameplayLedger(
       exits,
       acquisitions,
       factionChanges,
+      buildingExits,
       legacyGameStatsDelta: statsDelta,
     },
     commitId: crypto.randomUUID(),
   }).catch(() => undefined);
 }
+
+const ledgerCapturedResolutionStates = new WeakSet<object>();
 
 let suppressGameplayTraceCapture = false;
 
@@ -783,6 +834,7 @@ function makeGameplayBoundary(
   state: GameState,
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION',
   lastCommittedEventSequence: number | null,
+  snapshotRole: 'recording-baseline' | 'checkpoint' = 'checkpoint',
 ): {
   turn: number;
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
@@ -790,6 +842,7 @@ function makeGameplayBoundary(
   stateToken: string;
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
+  snapshotRole: 'recording-baseline' | 'checkpoint';
   terminalCause: string | null;
   runCompleted: boolean;
   runOutcome: 'VICTORY' | 'DEFEAT' | null;
@@ -825,6 +878,7 @@ function makeGameplayBoundary(
       turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
       techFlags: [...state.techFlags],
     },
+    snapshotRole,
     terminalCause: state.gameOverCause,
     runCompleted: state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY,
     runOutcome: state.phase === GamePhase.VICTORY
@@ -843,6 +897,15 @@ function enqueueCommittedGameplayEvents(
   options?: { followCamera?: boolean },
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
 ): void {
+  if (!ledgerCapturedResolutionStates.has(resolvedState)) {
+    recordCommittedGameplayLedger(
+      getSerializableGameStateSnapshot(),
+      resolvedState,
+      null,
+      phase,
+    );
+    ledgerCapturedResolutionStates.add(resolvedState);
+  }
   const activeSaveId = useMenuStore.getState().activeSaveId;
   if (activeSaveId && useDevOptionsStore.getState().recordAiTrace && events.length > 0) {
     const stateToken = crypto.randomUUID();
@@ -896,6 +959,7 @@ function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise
 
 async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
   const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+  const previousCheckpoint = await getTraceCheckpoint(id);
   const phase = state.phase === GamePhase.PLAYER_TURN
     ? 'PLAYER'
     : state.phase === GamePhase.ENEMY_TURN
@@ -907,9 +971,22 @@ async function saveCorrelatedSlotNow(id: string, name: string, state: GameState)
     turn: state.turn,
     phase,
     kind: 'SAVE_BOUNDARY',
-    payload: { savedState: true, recordingEnabled },
+    payload: {
+      savedState: true,
+      recordingEnabled,
+      recordingBaseline: recordingEnabled && !previousCheckpoint?.verified,
+      gameStats: { ...state.gameStats },
+    },
     commitId: stateToken,
-    boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
+    boundary: {
+      ...makeGameplayBoundary(
+        state,
+        phase,
+        null,
+        recordingEnabled && !previousCheckpoint?.verified ? 'recording-baseline' : 'checkpoint',
+      ),
+      stateToken,
+    },
     coverage: recordingEnabled ? 'partial' : 'disabled',
     enabled: recordingEnabled,
     coverageReason: recordingEnabled
@@ -968,6 +1045,7 @@ export const useGameStore = create<GameStore>()(
     const set = (
       recipe: (state: Draft<GameStore>) => void,
       resolveGameplayAction?: GameplayActionResolver,
+      skipGameplayRecording = false,
     ): void => {
       const before = get() as GameState;
       rawSet(recipe);
@@ -980,7 +1058,7 @@ export const useGameStore = create<GameStore>()(
       const changes = getGameplayStatePatch(before, after);
       const activeSaveId = useMenuStore.getState().activeSaveId;
       const recording = useDevOptionsStore.getState().recordAiTrace;
-      if (!suppressGameplayTraceCapture && activeSaveId && recording && Object.keys(changes).length > 0) {
+      if (!suppressGameplayTraceCapture && !skipGameplayRecording && activeSaveId && recording && Object.keys(changes).length > 0) {
         const phase = before.turn !== after.turn || before.phase !== after.phase
           ? 'TRANSITION'
           : before.phase === GamePhase.PLAYER_TURN
@@ -1004,8 +1082,14 @@ export const useGameStore = create<GameStore>()(
           }).catch(() => undefined);
         }
       }
-      if (!suppressGameplayTraceCapture) {
-        recordCommittedGameplayLedger(before, after, resolveGameplayAction?.() ?? null);
+      if (!suppressGameplayTraceCapture && !skipGameplayRecording) {
+        const actionCommit = resolveGameplayAction?.() ?? null;
+        recordCommittedGameplayLedger(
+          actionCommit?.before ?? before,
+          actionCommit?.after ?? after,
+          actionCommit?.action ?? null,
+        );
+        if (actionCommit?.after) ledgerCapturedResolutionStates.add(actionCommit.after);
       }
     };
     return ({
@@ -1106,10 +1190,21 @@ export const useGameStore = create<GameStore>()(
         turn: resumedState.turn,
         phase: resumedPhase,
         kind: 'RECORDING_STATUS',
-        payload: { enabled: recordingEnabled, resumed: true, gamePhase: resumedState.phase },
+        payload: {
+          enabled: recordingEnabled,
+          resumed: true,
+          recordingBaseline: recordingEnabled,
+          gamePhase: resumedState.phase,
+          gameStats: { ...resumedState.gameStats },
+        },
         commitId: `${checkpoint?.checkpointId ?? `legacy-${id}-${loaded.turn}`}:resume:${recordingEnabled}`,
         boundary: {
-          ...makeGameplayBoundary(resumedState, resumedPhase, checkpoint?.lastCommittedEventSequence ?? null),
+          ...makeGameplayBoundary(
+            resumedState,
+            resumedPhase,
+            checkpoint?.lastCommittedEventSequence ?? null,
+            recordingEnabled ? 'recording-baseline' : 'checkpoint',
+          ),
           stateToken: checkpoint?.checkpointId ?? crypto.randomUUID(),
         },
         coverage: recordingEnabled ? 'partial' : 'disabled',
@@ -1370,6 +1465,8 @@ export const useGameStore = create<GameStore>()(
       let attackerFactionCapture: string | null = null;
       let attackDamage: ReturnType<typeof resolveAttack>;
       let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -1410,6 +1507,8 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
         if (attackDamage) {
           gameplayAction = {
             actionId: crypto.randomUUID(),
@@ -1525,7 +1624,9 @@ export const useGameStore = create<GameStore>()(
         // during the combat animation.
         state.selectedUnitId = null;
         state.selectedBuildingId = null;
-      }, () => gameplayAction);
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1540,6 +1641,8 @@ export const useGameStore = create<GameStore>()(
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveAttackOnBuilding>;
       let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -1561,6 +1664,8 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
         if (attackDamage) {
           gameplayAction = {
             actionId: crypto.randomUUID(),
@@ -1609,7 +1714,9 @@ export const useGameStore = create<GameStore>()(
         pendingResolvedState = resolvedState;
 
         state.phase = GamePhase.ENEMY_TURN;
-      }, () => gameplayAction);
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1621,6 +1728,8 @@ export const useGameStore = create<GameStore>()(
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveBuildingAttack>;
       let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const building = state.buildings[buildingId];
@@ -1650,6 +1759,8 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
         if (attackDamage) {
           gameplayAction = {
             actionId: crypto.randomUUID(),
@@ -1716,7 +1827,9 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      }, () => gameplayAction);
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1727,6 +1840,8 @@ export const useGameStore = create<GameStore>()(
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
       let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
 
       set((state) => {
         const attackingBuilding = state.buildings[attackingBuildingId];
@@ -1746,6 +1861,8 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayBefore = snapshot;
+        gameplayAfter = resolvedState;
         gameplayAction = {
           actionId: crypto.randomUUID(),
           actionKind: 'ATTACK_BUILDING_WITH_BUILDING',
@@ -1788,7 +1905,9 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      }, () => gameplayAction);
+      }, () => gameplayAction && gameplayBefore && gameplayAfter
+        ? { action: gameplayAction, before: gameplayBefore, after: gameplayAfter }
+        : null);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -2556,6 +2675,8 @@ export const useGameStore = create<GameStore>()(
       const markedPositions: Position[] = [];
       const graveWisps: Array<{ from: Position; to: Position }> = [];
       let gameplayAction: GameplayActionDescriptor | null = null;
+      let gameplayBefore: GameState | null = null;
+      let gameplayAfter: GameState | null = null;
       set((state) => {
         if (!state.pendingSpellCast) return;
         const { mageId, spellId } = state.pendingSpellCast;
@@ -2584,6 +2705,8 @@ export const useGameStore = create<GameStore>()(
             checkGameConditions(draft);
           });
           if (!committed) return;
+          gameplayBefore = snapshot;
+          gameplayAfter = resolvedState;
 
           state.arcaneCrystals = resolvedState.arcaneCrystals;
           const mage = state.units[mageId];
@@ -2755,7 +2878,9 @@ export const useGameStore = create<GameStore>()(
         state.pendingMagePortalFirstPos = null;
         updateDiscovery(state);
         checkGameConditions(state);
-      }, () => gameplayAction);
+      }, () => gameplayAction
+        ? { action: gameplayAction, before: gameplayBefore ?? undefined, after: gameplayAfter ?? undefined }
+        : null);
       for (const id of createdGravestoneIds) playGravestoneRise(id);
       for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
       for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
@@ -4809,7 +4934,7 @@ export const useGameStore = create<GameStore>()(
           default:
             assertNever(event);
         }
-      });
+      }, undefined, true);
       for (const { position, immune, isEnemy } of stunFeedback) {
         useFloaterStore.getState().addFloater({
           value: 0,
@@ -4896,13 +5021,13 @@ export const useGameStore = create<GameStore>()(
       });
     },
 
-    setGameState: (newState: GameState, options?: { deferAutosave?: boolean }) => {
+    setGameState: (newState: GameState, options?: { deferAutosave?: boolean; gameplayAlreadyRecorded?: boolean }) => {
       set((state) => {
         const incomingSeenHints = Array.isArray(newState.seenHints) ? newState.seenHints : [];
         const currentSeenHints = Array.isArray(state.seenHints) ? state.seenHints : [];
         const mergedSeenHints = Array.from(new Set([...incomingSeenHints, ...currentSeenHints]));
         Object.assign(state, { ...newState, seenHints: mergedSeenHints });
-      });
+      }, undefined, options?.gameplayAlreadyRecorded);
       flushDeferredHints();
       if (!options?.deferAutosave) autosaveLiveGameState();
     },
@@ -5342,9 +5467,18 @@ registerAiTraceToggleHandler((enabled) => {
     turn: state.turn,
     phase,
     kind: 'RECORDING_STATUS',
-    payload: { enabled, turn: state.turn, gamePhase: state.phase },
+    payload: {
+      enabled,
+      turn: state.turn,
+      gamePhase: state.phase,
+      recordingBaseline: enabled,
+      gameStats: { ...state.gameStats },
+    },
     commitId: stateToken,
-    boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
+    boundary: {
+      ...makeGameplayBoundary(state, phase, null, enabled ? 'recording-baseline' : 'checkpoint'),
+      stateToken,
+    },
     coverage: enabled ? 'partial' : 'disabled',
     enabled,
     coverageReason: enabled ? 'Recording enabled at this point, earlier turns may be missing.' : 'Recording disabled for this period.',

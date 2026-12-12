@@ -54,6 +54,14 @@ const ANALYSIS_GUIDE = [
   'complete means the phase ended with continuous recording and all committed changes were observed, partial means only some commits or a boundary were observed, unavailable means storage prevented observation',
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
   'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
+  'GAMEPLAY_LEDGER events are derived once from committed Zustand state, not AI decision rows or animation playback',
+  'The canonical ledger reports clamped HP lost separately from Arcane Shield absorption, and leaves source or cause unknown when the commit does not establish provenance',
+  'Player attack and spell counts include only successful committed store actions; zero-damage attacks are still actions',
+  'Per-turn player damage includes phase breakdowns, and unit/building/unknown sources remain distinct',
+  'Legacy unitsKilled and unitsLost are written by combatSystem.ts, movementSystem.ts, graveZoneSystem.ts, infestedSystem.ts, spellSystem.ts, enemySystem.ts, tileStatusSystem.ts, corruptedQorkSystem.ts, buildingRemoval.ts, tunnelSystem.ts, lavaSystem.ts, and gameStore.ts. They use path-specific faction credit, include some combat and environmental removals, and do not cover every exit or consistently classify conversions and replacements.',
+  'Legacy damageDealt and damageReceived are written by combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Combat includes primary hits, counters, and unit/building attacks, while secondary splash or cleave damage and environmental damage are not uniformly added.',
+  'Legacy damage counters use selected calculated hit amounts rather than a canonical HP ledger. CombatResult-based writes can include overkill and damage absorbed by shields, while other direct writes vary by path.',
+  'Legacy stats checkpoints come from saved state boundaries; compare deltas only within an explicitly observed interval, never lifetime totals against partial telemetry',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
 
@@ -149,6 +157,251 @@ function computeActionStats(rows: readonly AiRow[]): ActionStatsRow[] {
     ];
   });
   return stats.sort((a, b) => b[1] - a[1]);
+}
+
+function buildGameplayLedgerSummary(segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments']) {
+  type Stats = { unitsKilled: number; unitsLost: number; damageDealt: number; damageReceived: number };
+  type TurnStats = {
+    turn: number;
+    playerInitiatedAttackCount: number;
+    playerSpellCastCount: number;
+    playerDamageDealt: number;
+    playerDamageReceived: number;
+    creditedPlayerKills: number;
+    uncreditedEnemyKills: number;
+    playerUnitLosses: number;
+    playerUnitExitsByPhase: Record<string, number>;
+    playerUnitLossesByPhase: Record<string, number>;
+    damageByPhase: Record<string, { playerDealt: number; playerReceived: number }>;
+    legacyGameStatsDelta: Stats;
+  };
+  const perTurn = new Map<number, TurnStats>();
+  const damageByActorAndVictim = new Map<string, Record<string, unknown>>();
+  const exitsByVictim = new Map<string, Record<string, unknown>>();
+  const buildingExits: Record<string, unknown>[] = [];
+  const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  const turnStats = (turn: number): TurnStats => {
+    let value = perTurn.get(turn);
+    if (!value) {
+      value = {
+        turn,
+        playerInitiatedAttackCount: 0,
+        playerSpellCastCount: 0,
+        playerDamageDealt: 0,
+        playerDamageReceived: 0,
+        creditedPlayerKills: 0,
+        uncreditedEnemyKills: 0,
+        playerUnitLosses: 0,
+        playerUnitExitsByPhase: {},
+        playerUnitLossesByPhase: {},
+        damageByPhase: {},
+        legacyGameStatsDelta: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 },
+      };
+      perTurn.set(turn, value);
+    }
+    return value;
+  };
+  const addNumber = (target: Stats, source: Record<string, unknown> | undefined): void => {
+    if (!source) return;
+    for (const key of Object.keys(target) as (keyof Stats)[]) {
+      if (typeof source[key] === 'number') target[key] += source[key] as number;
+    }
+  };
+  const groupedAdd = (
+    map: Map<string, Record<string, unknown>>,
+    keyParts: unknown[],
+    initial: Record<string, unknown>,
+    amount: number,
+  ): void => {
+    const key = JSON.stringify(keyParts);
+    const row = map.get(key) ?? initial;
+    row.hpLost = Number(row.hpLost ?? 0) + amount;
+    map.set(key, row);
+  };
+
+  for (const segment of segments) {
+    for (const event of segment.events) {
+      if (event.kind !== 'GAMEPLAY_LEDGER') continue;
+      const payload = event.payload;
+      const action = payload.action && typeof payload.action === 'object'
+        ? payload.action as Record<string, unknown>
+        : null;
+      const turn = typeof action?.turn === 'number' ? action.turn : segment.turn;
+      const summary = turnStats(turn);
+      if (action?.playerInitiated === true) {
+        const actionKind = String(action.actionKind ?? '');
+        if (actionKind.startsWith('ATTACK_')) summary.playerInitiatedAttackCount += 1;
+        if (actionKind === 'CAST_SPELL') summary.playerSpellCastCount += 1;
+      }
+
+      const legacyDelta = payload.legacyGameStatsDelta as Record<string, unknown> | undefined;
+      addNumber(summary.legacyGameStatsDelta, legacyDelta);
+      addNumber(legacyTotal, legacyDelta);
+
+      const damageEntries = [
+        ...(Array.isArray(payload.damage) ? payload.damage : []),
+        ...(Array.isArray(payload.buildingDamage) ? payload.buildingDamage : []),
+      ] as Record<string, unknown>[];
+      for (const damage of damageEntries) {
+        const source = damage.source && typeof damage.source === 'object'
+          ? damage.source as Record<string, unknown>
+          : null;
+        const target = damage.target && typeof damage.target === 'object'
+          ? damage.target as Record<string, unknown>
+          : null;
+        const hpLost = typeof damage.hpLost === 'number' ? damage.hpLost : 0;
+        const phase = String(action?.phase ?? event.phase);
+        const phaseDamage = summary.damageByPhase[phase] ?? { playerDealt: 0, playerReceived: 0 };
+        const sourceFaction = source?.faction ?? null;
+        const targetFaction = target?.faction ?? null;
+        if (sourceFaction === 'PLAYER') {
+          summary.playerDamageDealt += hpLost;
+          phaseDamage.playerDealt += hpLost;
+        }
+        if (targetFaction === 'PLAYER') {
+          summary.playerDamageReceived += hpLost;
+          phaseDamage.playerReceived += hpLost;
+        }
+        summary.damageByPhase[phase] = phaseDamage;
+        groupedAdd(damageByActorAndVictim, [
+          turn,
+          phase,
+          source?.type ?? null,
+          source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          sourceFaction,
+          target?.type ?? null,
+          target?.entityKind ?? null,
+          targetFaction,
+          damage.mechanism ?? 'unknown',
+        ], {
+          turn,
+          phase,
+          actorType: source?.type ?? null,
+          actorKind: source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          actorFaction: sourceFaction,
+          victimType: target?.type ?? null,
+          victimKind: target?.entityKind ?? null,
+          victimFaction: targetFaction,
+          mechanism: damage.mechanism ?? 'unknown',
+          hpLost: 0,
+          shieldAbsorbed: 0,
+        }, hpLost);
+        const damageKey = JSON.stringify([
+          turn,
+          phase,
+          source?.type ?? null,
+          source?.entityKind ?? (damage.sourceUnknown ? 'unknown' : null),
+          sourceFaction,
+          target?.type ?? null,
+          target?.entityKind ?? null,
+          targetFaction,
+          damage.mechanism ?? 'unknown',
+        ]);
+        const groupedDamage = damageByActorAndVictim.get(damageKey);
+        if (groupedDamage) {
+          groupedDamage.shieldAbsorbed = Number(groupedDamage.shieldAbsorbed ?? 0) +
+            (typeof damage.shieldAbsorbed === 'number' ? damage.shieldAbsorbed : 0);
+        }
+      }
+
+      const exits = Array.isArray(payload.exits) ? payload.exits as Record<string, unknown>[] : [];
+      for (const exit of exits) {
+        const faction = exit.faction ?? null;
+        const creditedSource = exit.creditedSource && typeof exit.creditedSource === 'object'
+          ? exit.creditedSource as Record<string, unknown>
+          : null;
+        const cause = String(exit.cause ?? 'unknown');
+        const exitKind = String(exit.exitKind ?? 'unknown-exit');
+        if (exitKind === 'death' && faction === 'ENEMY' && exit.credited === true && creditedSource?.faction === 'PLAYER') {
+          summary.creditedPlayerKills += 1;
+        } else if (exitKind === 'death' && faction === 'ENEMY' && exit.credited !== true) {
+          summary.uncreditedEnemyKills += 1;
+        }
+        if (faction === 'PLAYER' && exitKind === 'death') {
+          summary.playerUnitLosses += 1;
+          summary.playerUnitLossesByPhase[event.phase] =
+            (summary.playerUnitLossesByPhase[event.phase] ?? 0) + 1;
+        }
+        if (faction === 'PLAYER' && exitKind !== 'death') {
+          summary.playerUnitExitsByPhase[event.phase] = (summary.playerUnitExitsByPhase[event.phase] ?? 0) + 1;
+        }
+        const keyParts = [turn, event.phase, exit.type ?? null, faction, cause, exitKind, creditedSource?.type ?? null, creditedSource?.entityKind ?? null];
+        const initial = {
+          turn,
+          phase: event.phase,
+          victimType: exit.type ?? null,
+          victimFaction: faction,
+          cause,
+          exitKind,
+          creditedSourceType: creditedSource?.type ?? null,
+          creditedSourceKind: creditedSource?.entityKind ?? null,
+          credited: exit.credited === true,
+          count: 0,
+        };
+        const key = JSON.stringify(keyParts);
+        const row = exitsByVictim.get(key) ?? initial;
+        row.count = Number(row.count) + 1;
+        exitsByVictim.set(key, row);
+      }
+      if (Array.isArray(payload.buildingExits)) {
+        for (const exit of payload.buildingExits as Record<string, unknown>[]) {
+          const creditedSource = exit.creditedSource && typeof exit.creditedSource === 'object'
+            ? exit.creditedSource as Record<string, unknown>
+            : null;
+          buildingExits.push({
+            turn,
+            phase: event.phase,
+            buildingId: exit.id ?? null,
+            buildingType: exit.type ?? null,
+            faction: exit.faction ?? null,
+            cause: exit.cause ?? 'unknown',
+            creditedSourceType: creditedSource?.type ?? null,
+            creditedSourceKind: creditedSource?.entityKind ?? null,
+            creditedSourceUnknown: !creditedSource,
+          });
+        }
+      }
+    }
+  }
+
+  const boundaries = segments
+    .flatMap((segment) => segment.boundaries.map((boundary) => ({
+      turn: boundary.turn,
+      phase: boundary.phase,
+      stateToken: boundary.stateToken,
+      snapshotRole: boundary.snapshotRole ?? null,
+      lastCommittedEventSequence: boundary.lastCommittedEventSequence,
+      gameStats: boundary.state.gameStats as Stats | undefined,
+    })))
+    .filter((boundary) => boundary.gameStats)
+    .sort((left, right) =>
+      left.lastCommittedEventSequence - right.lastCommittedEventSequence || left.turn - right.turn,
+    );
+  const latestCheckpoint = boundaries[boundaries.length - 1] ?? null;
+  const baseline = [...boundaries]
+    .reverse()
+    .find((boundary) => boundary.snapshotRole === 'recording-baseline') ?? null;
+  const intervalDelta = baseline && latestCheckpoint
+    ? {
+      unitsKilled: latestCheckpoint.gameStats!.unitsKilled - baseline.gameStats!.unitsKilled,
+      unitsLost: latestCheckpoint.gameStats!.unitsLost - baseline.gameStats!.unitsLost,
+      damageDealt: latestCheckpoint.gameStats!.damageDealt - baseline.gameStats!.damageDealt,
+      damageReceived: latestCheckpoint.gameStats!.damageReceived - baseline.gameStats!.damageReceived,
+    }
+    : null;
+  return {
+    perTurn: [...perTurn.values()].sort((a, b) => a.turn - b.turn),
+    damageByActorAndVictim: [...damageByActorAndVictim.values()],
+    exitsByVictim: [...exitsByVictim.values()],
+    buildingExits,
+    legacyGameStats: {
+      eventDeltas: legacyTotal,
+      recordingBaseline: baseline,
+      latestCheckpoint,
+      boundaryDelta: intervalDelta,
+      comparisonStatus: baseline && latestCheckpoint ? 'observed-boundary-delta' : 'baseline-unavailable',
+    },
+  };
 }
 
 function foldUnits(chunks: readonly AiTraceChunk[]): FoldedUnitRow[] {
@@ -498,6 +751,18 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       };
     })
     : [];
+  const gameplayLedger = buildGameplayLedgerSummary(gameplaySegments);
+  const gameplayEvents = gameplaySegments
+    .flatMap((segment) => segment.events.map((event) => ({
+      ...event,
+      gameVersion: event.gameVersion ?? segment.gameVersion,
+      saveBoundaryStatus: !checkpoint?.verified || checkpoint.lastCommittedEventSequence === null
+        ? 'unverified'
+        : event.sequence <= checkpoint.lastCommittedEventSequence
+          ? 'committed'
+          : 'uncommitted',
+    })))
+    .sort((a, b) => a.sequence - b.sequence);
 
   const payload = {
     meta: {
@@ -551,6 +816,14 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
         coverage: 'Each segment reports enabled and per-phase coverage. Historic sections are missing when not observed.',
         storagePolicy: `Detailed gameplay events are capped at ${AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES} bytes per run. Coverage markers and boundaries are retained when possible.`,
         statePatches: 'STATE_PATCH payloads are committed-state deltas, not animation replay events.',
+        ledger: 'GAMEPLAY_LEDGER contains successful committed actions and committed-state damage/lifecycle deltas, independent from AI rows and animation playback.',
+        legacyGameStats: 'The legacy counters are reported as observed deltas and boundary comparisons. They are path-specific and not a substitute for canonical events.',
+        legacyGameStatsSemantics: {
+          unitsKilledAndLost: 'Writers: combatSystem.ts, movementSystem.ts, graveZoneSystem.ts, infestedSystem.ts, spellSystem.ts, enemySystem.ts, tileStatusSystem.ts, corruptedQorkSystem.ts, buildingRemoval.ts, tunnelSystem.ts, lavaSystem.ts, and gameStore.ts. Increments are path-specific and faction-conditioned. Some combat, environmental, sacrifice, purge, and cleanup paths count while other exits or ownership changes do not.',
+          damageDealtAndReceived: 'Writers: combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Ordinary combat includes counters and building attacks. Secondary damage and environmental paths are not uniformly counted.',
+          damageMeasurement: 'CombatResult-based increments use calculated hit damage, which can exceed remaining HP and can include damage later absorbed by Arcane Shield. Other direct increments vary by path.',
+          behaviorChanged: false,
+        },
       },
     },
     config: {
@@ -590,17 +863,8 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     gameplay: {
       schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
       coverageIntervals,
-      events: gameplaySegments
-        .flatMap((segment) => segment.events.map((event) => ({
-          ...event,
-          gameVersion: event.gameVersion ?? segment.gameVersion,
-          saveBoundaryStatus: !checkpoint?.verified || checkpoint.lastCommittedEventSequence === null
-            ? 'unverified'
-            : event.sequence <= checkpoint.lastCommittedEventSequence
-              ? 'committed'
-              : 'uncommitted',
-        })))
-        .sort((a, b) => a.sequence - b.sequence),
+      events: gameplayEvents,
+      ledgerSummary: gameplayLedger,
       boundaries: gameplaySegments
         .flatMap((segment) => segment.boundaries.map((boundary) => ({
           ...boundary,

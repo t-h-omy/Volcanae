@@ -4,7 +4,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { createInitialSpecialists } from '../specialistSystem';
 import { deleteSlot, getSlotCheckpoint, getSlotMeta, openSaveDb, saveSlot } from '../saveSystem';
 import { runEnemyTurn, ENEMY_ACTION_TYPES } from '../enemySystem';
-import { AI_TRACE, BUILDING_DEFINITIONS, MAP, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
+import { AI_TRACE, BUILDING_DEFINITIONS, MAP, MAGE, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import {
   ACTION_TABLE,
   AI_ROW_COLUMNS,
@@ -38,6 +38,7 @@ import {
 import type { Building, GameState, Tile, Unit } from '../types';
 import * as saveSystem from '../saveSystem';
 import { buildTraceExport } from '../aiTraceExport';
+import { useAnimationStore } from '../animationStore';
 import { useDevOptionsStore } from '../devOptionsStore';
 import { useGameStore } from '../gameStore';
 import { useMenuStore } from '../menuStore';
@@ -325,6 +326,199 @@ beforeEach(() => {
 });
 
 describe('aiTrace recorder', () => {
+  it('records one canonical player attack and death before animation replay, without AI rows', async () => {
+    const slotId = 'slot_canonical_attack';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const defender = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6, {
+      stats: { ...UNIT_DEFINITIONS[UnitType.LAVA_GRUNT], currentHp: 1 },
+    } as Partial<Unit>);
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, defender], buildings, turn: 8 }));
+    const baselineStats = makeGameStats();
+    await recordGameplayCommit({
+      slotId,
+      turn: 8,
+      phase: 'PLAYER',
+      kind: 'RECORDING_STATUS',
+      payload: { enabled: true, recordingBaseline: true, gameStats: baselineStats },
+      commitId: 'ledger-baseline',
+      boundary: {
+        turn: 8,
+        phase: 'PLAYER',
+        gamePhase: 'PLAYER_TURN',
+        stateToken: 'ledger-baseline',
+        lastCommittedEventSequence: 0,
+        state: { gameStats: baselineStats },
+        snapshotRole: 'recording-baseline',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    useGameStore.getState().attackUnit(attacker.id, defender.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgerEvents = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgerEvents).toHaveLength(1);
+    const ledger = ledgerEvents[0].payload;
+    const action = ledger.action as Record<string, unknown>;
+    expect(action).toMatchObject({
+      actionKind: 'ATTACK_UNIT',
+      turn: 8,
+      phase: 'PLAYER',
+      playerInitiated: true,
+    });
+    expect((action.actor as Record<string, unknown>)).toMatchObject({
+      id: attacker.id,
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      entityKind: 'unit',
+    });
+    expect((ledger.exits as Record<string, unknown>[]).filter((exit) => exit.id === defender.id)).toHaveLength(1);
+    expect((ledger.damage as Record<string, unknown>[]).find((hit) =>
+      (hit.target as Record<string, unknown>).id === defender.id,
+    )).toMatchObject({ hpLost: 1, mechanism: 'direct', actualHpDeltaKnown: true });
+
+    const deathEvent = useAnimationStore.getState().eventQueue.find(
+      (event) => event.type === 'UNIT_DEATH' && event.unitId === defender.id,
+    );
+    expect(deathEvent).toBeDefined();
+    useGameStore.getState().applyEvent(deathEvent!);
+    const resolvedState = useAnimationStore.getState().resolvedState;
+    if (resolvedState) {
+      useGameStore.getState().setGameState(resolvedState, { gameplayAlreadyRecorded: true });
+    }
+    const finalStats = useGameStore.getState().gameStats;
+    await recordGameplayCommit({
+      slotId,
+      turn: 8,
+      phase: 'TRANSITION',
+      kind: 'SAVE_BOUNDARY',
+      payload: { gameStats: finalStats },
+      commitId: 'ledger-checkpoint',
+      boundary: {
+        turn: 8,
+        phase: 'TRANSITION',
+        gamePhase: 'ENEMY_TURN',
+        stateToken: 'ledger-checkpoint',
+        lastCommittedEventSequence: 0,
+        state: { gameStats: finalStats },
+        snapshotRole: 'checkpoint',
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: true,
+      },
+    });
+
+    const exported = JSON.parse(await (await buildTraceExport(slotId, 'full'))!.blob.text()) as {
+      rows: unknown[];
+      gameplay: {
+        ledgerSummary: {
+          perTurn: Array<Record<string, unknown>>;
+          legacyGameStats: { boundaryDelta: Record<string, number> | null };
+        };
+      };
+    };
+    expect(exported.rows).toHaveLength(0);
+    expect(exported.gameplay.ledgerSummary.perTurn[0]).toMatchObject({
+      playerInitiatedAttackCount: 1,
+      creditedPlayerKills: 1,
+    });
+    expect(exported.gameplay.ledgerSummary.legacyGameStats.boundaryDelta?.unitsKilled).toBe(1);
+  });
+
+  it('records one successful spell cast with cost and excludes a failed cast', async () => {
+    const slotId = 'slot_canonical_spell';
+    const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 7);
+    const target = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 5, 7);
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, target],
+        buildings: [
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+        turn: 9,
+      }),
+      unlockedSpells: ['STONE_SKIN'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'STONE_SKIN' },
+    });
+    useGameStore.getState().castSpell({ x: target.position.x, y: target.position.y });
+
+    const successfulRun = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    let actions = successfulRun.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      actionKind: 'CAST_SPELL',
+      spellId: 'STONE_SKIN',
+      playerInitiated: true,
+      cost: MAGE.SPELL_CAST_CRYSTAL_COST,
+    });
+
+    useGameStore.setState({
+      pendingSpellCast: { mageId: mage.id, spellId: 'STONE_SKIN' },
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      unlockedSpells: ['STONE_SKIN'],
+    });
+    useGameStore.getState().castSpell({ x: 0, y: 0 });
+    const failedRun = await readRun(slotId);
+    actions = failedRun.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
+    expect(actions).toHaveLength(1);
+  });
+
+  it('records shield absorption separately from actual HP loss', async () => {
+    const slotId = 'slot_canonical_shield';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const shielded = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6, { arcaneShieldHp: 1000 });
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, shielded], buildings, turn: 10 }));
+    useGameStore.getState().attackUnit(attacker.id, shielded.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const shieldHit = (ledger.damage as Record<string, unknown>[]).find((entry) =>
+      (entry.target as Record<string, unknown>).id === shielded.id,
+    );
+    expect(shieldHit).toMatchObject({ hpLost: 0, actualHpDeltaKnown: true });
+    expect(shieldHit!.shieldAbsorbed).toBeGreaterThan(0);
+  });
+
   it('pins ACTION_TABLE to the EnemyActionType order', () => {
     expect(ACTION_TABLE.slice(0, 26)).toEqual([...ENEMY_ACTION_TYPES]);
   });
