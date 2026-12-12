@@ -3205,6 +3205,7 @@ export const useGameStore = create<GameStore>()(
           commitId: pendingEnemyStartBoundary.current.stateToken,
           boundary: pendingEnemyStartBoundary.current,
           coverage: 'partial',
+          completePhases: ['PLAYER'],
         }).catch(() => undefined);
       }
 

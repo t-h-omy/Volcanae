@@ -51,7 +51,7 @@ const ANALYSIS_GUIDE = [
   'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
   'save checkpoints bind runId, turn, game phase, last committed event sequence, turn completion, run completion and outcome, and pending transition',
   'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
-  'complete means observed for the phase, partial means only some commits or a boundary were observed, unavailable means storage or recording prevented observation',
+  'complete means the phase ended with continuous recording and all committed changes were observed, partial means only some commits or a boundary were observed, unavailable means storage prevented observation',
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
   'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',

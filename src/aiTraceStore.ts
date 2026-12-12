@@ -305,6 +305,7 @@ export function recordGameplayCommit(args: {
   coverage?: GameplayCoverage;
   enabled?: boolean;
   coverageReason?: string;
+  completePhases?: GameplayTracePhase[];
 }): Promise<void> {
   const commitId = args.commitId ?? crypto.randomUUID();
   let safePayload: Record<string, unknown>;
@@ -416,6 +417,12 @@ export function recordGameplayCommit(args: {
           if (safeArgs.enabled !== undefined) segment.coverage.enabled = safeArgs.enabled;
           if (safeArgs.coverageReason && !segment.coverage.reasons.includes(safeArgs.coverageReason)) {
             segment.coverage.reasons.push(safeArgs.coverageReason);
+          }
+          if (segment.coverage.enabled) {
+            for (const phase of safeArgs.completePhases ?? []) {
+              const phaseKey = phase.toLowerCase() as 'player' | 'enemy' | 'transition';
+              segment.coverage[phaseKey] = segment.coverage.reasons.length === 0 ? 'complete' : 'partial';
+            }
           }
           segment.gameVersion = __APP_VERSION__;
           segment.schemaVersion = GAMEPLAY_TRACE_SCHEMA_VERSION;

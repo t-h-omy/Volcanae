@@ -823,6 +823,31 @@ describe('aiTrace recorder', () => {
     expect(disabled.gameplaySegments[0].coverage.reasons).toContain('Recording disabled for this period.');
   });
 
+  it('distinguishes a continuously observed completed phase from a partial phase', async () => {
+    await recordGameplayCommit({
+      slotId: 'slot_complete_coverage',
+      turn: 1,
+      phase: 'ENEMY',
+      kind: 'TURN_BOUNDARY',
+      payload: { boundary: 'ENEMY_START' },
+      commitId: 'enemy-start',
+      completePhases: ['PLAYER'],
+    });
+    await recordGameplayCommit({
+      slotId: 'slot_partial_coverage',
+      turn: 1,
+      phase: 'ENEMY',
+      kind: 'TURN_BOUNDARY',
+      payload: { boundary: 'ENEMY_START' },
+      commitId: 'enemy-start-partial',
+      coverageReason: 'Recording enabled at this point, earlier turns may be missing.',
+      completePhases: ['PLAYER'],
+    });
+
+    expect((await readRun('slot_complete_coverage')).gameplaySegments[0].coverage.player).toBe('complete');
+    expect((await readRun('slot_partial_coverage')).gameplaySegments[0].coverage.player).toBe('partial');
+  });
+
   it('quantifies gameplay storage for a 175-turn mobile-sized action stream', async () => {
     const slotId = 'slot_gameplay_mobile_sized';
     const turns = 175;
