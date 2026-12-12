@@ -71,7 +71,7 @@ export const TERM_CODES = Object.freeze({
   OTHER: TERM_CODE_BY_NAME.get('OTHER') ?? -1,
 } as const);
 
-export const GAMEPLAY_TRACE_SCHEMA_VERSION = 2;
+export const GAMEPLAY_TRACE_SCHEMA_VERSION = 3;
 export const RESOURCE_LEDGER_SCHEMA_VERSION = 1;
 
 export type AiRow = [
@@ -273,6 +273,7 @@ export interface GameplayBoundarySnapshot {
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
   snapshotRole?: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
+  checkpointKind?: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY';
   terminalCause: string | null;
   runCompleted?: boolean;
   runOutcome?: 'VICTORY' | 'DEFEAT' | null;

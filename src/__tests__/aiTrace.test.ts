@@ -39,6 +39,7 @@ import {
 import type { Building, GameState, Tile, Unit } from '../types';
 import * as saveSystem from '../saveSystem';
 import { buildTraceExport } from '../aiTraceExport';
+import { getUnitRecruitCost } from '../resourceSystem';
 import { useAnimationStore } from '../animationStore';
 import { useDevOptionsStore } from '../devOptionsStore';
 import { useGameStore } from '../gameStore';
@@ -327,6 +328,73 @@ beforeEach(() => {
 });
 
 describe('aiTrace recorder', () => {
+  it('records only an inserted paid recruit and links its actual resource mutations', async () => {
+    const slotId = 'slot_paid_recruitment';
+    const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2);
+    const farm = makeBuilding(BuildingType.FARM, Faction.PLAYER, 4, 2, { populationCount: 10 });
+    const initialState = makeState({ buildings: [barracks, farm], turn: 1 });
+    const cost = getUnitRecruitCost(initialState, UnitType.SPEARMAN)!;
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(initialState);
+
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].isDisabledForTurns = 1;
+      state.resources = { iron: cost.iron, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    useGameStore.setState((state) => {
+      state.buildings[barracks.id].isDisabledForTurns = 0;
+      state.resources = { iron: cost.iron - 1, wood: cost.wood };
+    });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+    expect(Object.values(useGameStore.getState().units)).toHaveLength(0);
+
+    useGameStore.setState({ resources: { iron: cost.iron, wood: cost.wood } });
+    useGameStore.getState().recruitUnit(barracks.id, UnitType.SPEARMAN);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgerEvents = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgerEvents).toHaveLength(1);
+    const ledger = ledgerEvents[0].payload;
+    const acquisitions = ledger.acquisitions as Record<string, unknown>[];
+    expect(acquisitions).toHaveLength(1);
+    const acquisition = acquisitions[0];
+    expect(acquisition).toMatchObject({
+      id: expect.any(String),
+      type: UnitType.SPEARMAN,
+      faction: Faction.PLAYER,
+      acquisitionKind: 'PAID_RECRUITMENT',
+      turn: 1,
+      phase: 'PLAYER',
+      spawnBuildingId: barracks.id,
+      spawnBuildingKnown: true,
+      sourceBuilding: {
+        applicable: true,
+        known: true,
+        id: barracks.id,
+        type: BuildingType.BARRACKS,
+      },
+      actualCost: { iron: cost.iron, wood: cost.wood, crystals: 0 },
+    });
+    const transactions = ledger.resourceTransactions as Array<Record<string, unknown>>;
+    const transactionIds = acquisition.resourceTransactionIds as string[];
+    expect(transactions.map((transaction) => transaction.id)).toEqual(transactionIds);
+    expect(transactions.map((transaction) => [transaction.resource, transaction.amount])).toEqual([
+      ['IRON', -cost.iron],
+      ['WOOD', -cost.wood],
+    ]);
+  });
+
   it('records one canonical player attack and death before animation replay, without AI rows', async () => {
     const slotId = 'slot_canonical_attack';
     const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);

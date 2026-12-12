@@ -74,6 +74,11 @@ const ANALYSIS_GUIDE = [
   'Legacy damageDealt and damageReceived are written by combatSystem.ts, enemySystem.ts, spellSystem.ts, tunnelSystem.ts, and gameStore.ts. Combat includes primary hits, counters, and unit/building attacks, while secondary splash or cleave damage and environmental damage are not uniformly added.',
   'Legacy damage counters use selected calculated hit amounts rather than a canonical HP ledger. CombatResult-based writes can include overkill and damage absorbed by shields, while other direct writes vary by path.',
   'Legacy stats checkpoints come from saved state boundaries; compare deltas only within an explicitly observed interval, never lifetime totals against partial telemetry',
+  'gameStats.unitsRecruited has one writer: resourceSystem.recruitUnit increments it after a successful player building recruit. Summons, starting roster, conversions, scripted grants, and replacements are not paid recruitment.',
+  'paidRecruitments are committed acquisition records created only when a player unit is actually inserted by recruitUnit; resourceTransactionIds reference the existing resourceLedger entries and costs are not added a second time.',
+  'Recruitment reconciliation compares canonical paidRecruitments with the unitsRecruited boundary delta only for the verified recording-baseline-to-checkpoint interval. Any discrepancy remains explicit.',
+  'Boundary recruitmentSnapshot is captured from the same state as the roster and includes full faction/type composition, helper-derived population usage/capacity, current recruitment building identities, and shared/per-instance cap data. Null means unavailable, not zero.',
+  'Boundary recruitment building capacity groups report shared limits once per type; CRYSTAL_CAVE per-instance usage is separately identified. Unbounded limits serialize as null with unbounded=true.',
   'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
@@ -198,6 +203,7 @@ function buildGameplayLedgerSummary(
   const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
   const legacyDeltasBySequence: Array<{ sequence: number; delta: Stats }> = [];
   const resourceTransactions: Array<Record<string, unknown> & { sequence: number; turn: number }> = [];
+  const paidRecruitments: Array<Record<string, unknown> & { sequence: number; turn: number; phase: string }> = [];
   const resourceCommitDiscrepancies: Array<Record<string, unknown>> = [];
   const resourceObservedTurns: Array<{ sequence: number; turn: number; phase: string }> = [];
   const turnStats = (turn: number): TurnStats => {
@@ -271,6 +277,17 @@ function buildGameplayLedgerSummary(
       if (Array.isArray(payload.resourceTransactions)) {
         for (const transaction of payload.resourceTransactions as Record<string, unknown>[]) {
           resourceTransactions.push({ ...transaction, sequence: event.sequence, turn: segment.turn });
+        }
+      }
+      if (Array.isArray(payload.acquisitions)) {
+        for (const acquisition of payload.acquisitions as Record<string, unknown>[]) {
+          if (acquisition.acquisitionKind !== 'PAID_RECRUITMENT') continue;
+          paidRecruitments.push({
+            ...acquisition,
+            sequence: event.sequence,
+            turn: typeof acquisition.turn === 'number' ? acquisition.turn : segment.turn,
+            phase: typeof acquisition.phase === 'string' ? acquisition.phase : event.phase,
+          });
         }
       }
       const observedResourceDelta = payload.resourceStockDelta as Record<string, unknown> | undefined;
@@ -439,10 +456,16 @@ function buildGameplayLedgerSummary(
       phase: boundary.phase,
       stateToken: boundary.stateToken,
       snapshotRole: boundary.snapshotRole ?? null,
+      checkpointKind: boundary.checkpointKind ?? null,
       lastCommittedEventSequence: boundary.lastCommittedEventSequence,
       gameStats: boundary.state.gameStats as Stats | undefined,
       resources: boundary.state.resources as { iron?: number; wood?: number } | undefined,
       crystals: typeof boundary.state.arcaneCrystals === 'number' ? boundary.state.arcaneCrystals : undefined,
+      recruitmentSnapshotStatus: boundary.state.recruitmentSnapshot
+        && typeof boundary.state.recruitmentSnapshot === 'object'
+        ? (boundary.state.recruitmentSnapshot as Record<string, unknown>).snapshotStatus ?? 'observed'
+        : 'unavailable',
+      recruitmentSnapshot: boundary.state.recruitmentSnapshot ?? null,
     })))
     .filter((boundary) => boundary.gameStats)
     .sort((left, right) =>
@@ -483,6 +506,21 @@ function buildGameplayLedgerSummary(
       damageDealt: latestCheckpoint.gameStats!.damageDealt - baseline.gameStats!.damageDealt,
       damageReceived: latestCheckpoint.gameStats!.damageReceived - baseline.gameStats!.damageReceived,
     }
+    : null;
+  const canonicalPaidRecruitmentEvents = baseline && latestCheckpoint
+    ? paidRecruitments.filter((entry) =>
+      entry.sequence > baseline.lastCommittedEventSequence &&
+      entry.sequence <= latestCheckpoint.lastCommittedEventSequence)
+    : null;
+  const legacyUnitsRecruitedDelta = baseline && latestCheckpoint
+    && typeof (baseline.gameStats as Record<string, unknown> | undefined)?.unitsRecruited === 'number'
+    && typeof (latestCheckpoint.gameStats as Record<string, unknown> | undefined)?.unitsRecruited === 'number'
+    ? (latestCheckpoint.gameStats as Record<string, number>).unitsRecruited
+      - (baseline.gameStats as Record<string, number>).unitsRecruited
+    : null;
+  const canonicalPaidRecruitmentCount = canonicalPaidRecruitmentEvents?.length ?? null;
+  const recruitmentCountDiscrepancy = canonicalPaidRecruitmentCount !== null && legacyUnitsRecruitedDelta !== null
+    ? canonicalPaidRecruitmentCount - legacyUnitsRecruitedDelta
     : null;
   const resourcesByTurn = new Map<string, Record<string, unknown>>();
   for (const transaction of resourceTransactions) {
@@ -558,6 +596,22 @@ function buildGameplayLedgerSummary(
       latestCheckpoint,
       boundaryDelta: intervalDelta,
       comparisonStatus: baseline && latestCheckpoint ? 'observed-boundary-delta' : 'baseline-unavailable',
+    },
+    recruitmentLedger: {
+      paidRecruitments,
+      reconciliation: {
+        status: canonicalPaidRecruitmentCount === null || legacyUnitsRecruitedDelta === null
+          ? 'baseline-or-checkpoint-unavailable'
+          : recruitmentCountDiscrepancy === 0
+            ? 'matched'
+            : 'discrepancy',
+        canonicalPaidRecruitmentCount,
+        legacyUnitsRecruitedDelta,
+        discrepancy: recruitmentCountDiscrepancy,
+        recordingBaseline: baseline,
+        latestCheckpoint,
+        discrepancyPolicy: 'Discrepancies remain visible and are not corrected or inferred away.',
+      },
     },
     resourceLedger: {
       schemaVersion: RESOURCE_LEDGER_SCHEMA_VERSION,

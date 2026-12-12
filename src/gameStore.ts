@@ -22,6 +22,7 @@ import {
   growHousePopulations,
   computeHomelessUnitIds,
   computeUntrainedUnitIds,
+  computeRecruitmentBoundarySnapshot,
   syncOvercapacityTags,
   areOvercapacityTagsInSync,
 } from './resourceSystem';
@@ -970,19 +971,59 @@ function recordCommittedGameplayLedger(
       const verifiedSpawnTurn = typeof current.recruitedOnTurn === 'number' && current.recruitedOnTurn > 0
         ? current.recruitedOnTurn
         : null;
+      const paidRecruitment = resourceSource === 'RECRUITMENT' && current.faction === Faction.PLAYER;
+      const specialistSummon = resourceSource === 'GARGOYLE_RAISE';
+      const acquisitionKind = paidRecruitment
+        ? 'PAID_RECRUITMENT'
+        : action?.spellId
+          ? 'SPELL_SUMMON'
+          : specialistSummon
+            ? 'SPECIALIST_SUMMON'
+            : resourceSource === 'SCRIPTED_GRANT' || resourceSource === 'DEBUG'
+              ? 'SCRIPTED_GRANT'
+              : 'OTHER_SPAWN';
+      const sourceBuilding = paidRecruitment || specialistSummon
+        ? before.buildings?.[resourceEntityId ?? ''] ?? after.buildings?.[resourceEntityId ?? ''] ?? null
+        : null;
+      const recruitmentTransactions = paidRecruitment
+        ? resourceTransactions.filter((transaction) =>
+          transaction.source === 'RECRUITMENT' && transaction.entityId === resourceEntityId)
+        : [];
+      const actualCost = paidRecruitment
+        ? Object.fromEntries(
+          (['IRON', 'WOOD', 'CRYSTALS'] as const).map((resource) => [
+            resource.toLowerCase(),
+            recruitmentTransactions
+              .filter((transaction) => transaction.resource === resource)
+              .reduce((sum, transaction) => sum + Math.max(0, -transaction.amount), 0),
+          ]),
+        )
+        : undefined;
       acquisitions.push({
         id,
         type: current.type,
         faction: current.faction,
+        acquisitionKind,
         turn: ledgerTurn,
+        phase,
         firstObservedTurn: ledgerTurn,
         spawnTurn: verifiedSpawnTurn,
         spawnTurnVerified: verifiedSpawnTurn !== null,
-        spawnBuildingId: null,
-        spawnBuildingKnown: !!action?.spellId || current.tags.includes(UnitTag.SUMMONED),
+        sourceBuilding: {
+          applicable: paidRecruitment || specialistSummon,
+          known: !(paidRecruitment || specialistSummon) || !!sourceBuilding,
+          id: sourceBuilding?.id ?? null,
+          type: sourceBuilding?.type ?? null,
+        },
+        spawnBuildingId: paidRecruitment ? sourceBuilding?.id ?? null : null,
+        spawnBuildingKnown: paidRecruitment ? !!sourceBuilding : false,
         position: { ...current.position },
         spawnPosition: { ...current.position },
         sourceActionId: actionId,
+        ...(paidRecruitment ? {
+          actualCost,
+          resourceTransactionIds: recruitmentTransactions.map((transaction) => transaction.id),
+        } : {}),
       });
       continue;
     }
@@ -1064,6 +1105,7 @@ function recordCommittedGameplayLedger(
         type: previous.type,
         fromFaction: previous.faction,
         toFaction: current.faction,
+        acquisitionKind: action?.spellId === 'LAVA_MOLD' ? 'CONVERSION' : 'FACTION_CHANGE',
         turn: ledgerTurn,
         phase,
         cause: action?.spellId === 'LAVA_MOLD' ? 'conversion' : action ? 'action' : 'unknown',
@@ -1088,10 +1130,13 @@ function recordCommittedGameplayLedger(
         id,
         type: current.type,
         faction: current.faction,
+        acquisitionKind: 'REPLACEMENT',
         turn: ledgerTurn,
+        phase,
         firstObservedTurn: ledgerTurn,
         spawnTurn: null,
         spawnTurnVerified: false,
+        sourceBuilding: { applicable: false, known: true, id: null, type: null },
         spawnBuildingId: null,
         spawnBuildingKnown: false,
         replacementForType: previous.type,
@@ -1298,6 +1343,7 @@ function makeGameplayBoundary(
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION',
   lastCommittedEventSequence: number | null,
   snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary' = 'phase-boundary',
+  checkpointKind: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY' = 'PHASE_BOUNDARY',
 ): {
   turn: number;
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
@@ -1306,6 +1352,7 @@ function makeGameplayBoundary(
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
   snapshotRole: 'recording-baseline' | 'checkpoint' | 'phase-boundary';
+  checkpointKind: 'TURN_OPENING' | 'PRE_ENEMY' | 'TURN_CLOSING' | 'TERMINAL' | 'SAVE' | 'PHASE_BOUNDARY';
   terminalCause: string | null;
   runCompleted: boolean;
   runOutcome: 'VICTORY' | 'DEFEAT' | null;
@@ -1341,8 +1388,10 @@ function makeGameplayBoundary(
       lavaFrontRow: state.lavaFrontRow,
       turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
       techFlags: [...state.techFlags],
+      recruitmentSnapshot: computeRecruitmentBoundarySnapshot(state),
     },
     snapshotRole,
+    checkpointKind,
     terminalCause: state.gameOverCause,
     runCompleted: state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY,
     runOutcome: state.phase === GamePhase.VICTORY
@@ -1449,6 +1498,13 @@ async function saveCorrelatedSlotNow(id: string, name: string, state: GameState)
         phase,
         null,
         recordingEnabled && !previousCheckpoint?.verified ? 'recording-baseline' : 'checkpoint',
+        state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY
+          ? 'TERMINAL'
+          : state.phase === GamePhase.PLAYER_TURN
+            ? 'TURN_OPENING'
+            : state.phase === GamePhase.ENEMY_TURN
+              ? 'PRE_ENEMY'
+              : 'SAVE',
       ),
       stateToken,
     },
@@ -1541,7 +1597,22 @@ export const useGameStore = create<GameStore>()(
             payload: { changes },
             commitId: stateToken,
             boundary: after.phase !== before.phase
-              ? { ...makeGameplayBoundary(after, phase, null, 'phase-boundary'), stateToken }
+              ? {
+                ...makeGameplayBoundary(
+                  after,
+                  phase,
+                  null,
+                  'phase-boundary',
+                  after.phase === GamePhase.GAME_OVER || after.phase === GamePhase.VICTORY
+                    ? 'TERMINAL'
+                    : after.phase === GamePhase.PLAYER_TURN && after.turn > before.turn
+                      ? 'TURN_OPENING'
+                      : after.phase === GamePhase.ENEMY_TURN
+                        ? 'PRE_ENEMY'
+                        : 'PHASE_BOUNDARY',
+                ),
+                stateToken,
+              }
               : undefined,
             coverage: 'partial',
           }).catch(() => undefined);
@@ -3698,6 +3769,8 @@ export const useGameStore = create<GameStore>()(
       const pendingResourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       let pendingTraceChunk: ReturnType<typeof runEnemyTurn>['trace'] = null;
       const pendingEnemyStartBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const pendingTurnClosingBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const pendingTurnOpeningBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
       const activeSaveIdAtStart = useMenuStore.getState().activeSaveId;
       if (activeSaveIdAtStart && useDevOptionsStore.getState().recordAiTrace) {
         const openingState = getSerializableGameStateSnapshot();
@@ -3709,7 +3782,10 @@ export const useGameStore = create<GameStore>()(
           kind: 'TURN_BOUNDARY',
           payload: { boundary: 'PLAYER_START' },
           commitId: stateToken,
-          boundary: { ...makeGameplayBoundary(openingState, 'PLAYER', null, 'phase-boundary'), stateToken },
+          boundary: {
+            ...makeGameplayBoundary(openingState, 'PLAYER', null, 'phase-boundary', 'PHASE_BOUNDARY'),
+            stateToken,
+          },
           coverage: 'partial',
         }).catch(() => undefined);
       }
@@ -3795,7 +3871,7 @@ export const useGameStore = create<GameStore>()(
         if (activeSaveId && traceEnabled) {
           const stateToken = crypto.randomUUID();
           pendingEnemyStartBoundary.current = {
-            ...makeGameplayBoundary(snapshot, 'ENEMY', null, 'phase-boundary'),
+            ...makeGameplayBoundary(snapshot, 'ENEMY', null, 'phase-boundary', 'PRE_ENEMY'),
             stateToken,
             gamePhase: GamePhase.ENEMY_TURN,
             includesPlayerPhase: true,
@@ -3868,6 +3944,13 @@ export const useGameStore = create<GameStore>()(
         computedState = produce(computedState, (draft) => {
           checkGameConditions(draft, 'LAVA');
         });
+
+        if (computedState.phase !== GamePhase.GAME_OVER && computedState.phase !== GamePhase.VICTORY) {
+          pendingTurnClosingBoundary.current = {
+            ...makeGameplayBoundary(computedState, 'ENEMY', null, 'phase-boundary', 'TURN_CLOSING'),
+            stateToken: crypto.randomUUID(),
+          };
+        }
 
         if (computedState.phase === GamePhase.GAME_OVER || computedState.phase === GamePhase.VICTORY) {
           if (allEvents.length > 0) {
@@ -4166,6 +4249,12 @@ export const useGameStore = create<GameStore>()(
           // Set phase to player turn
           draft.phase = GamePhase.PLAYER_TURN;
         });
+        if (computedState.phase === GamePhase.PLAYER_TURN) {
+          pendingTurnOpeningBoundary.current = {
+            ...makeGameplayBoundary(computedState, 'PLAYER', null, 'phase-boundary', 'TURN_OPENING'),
+            stateToken: crypto.randomUUID(),
+          };
+        }
 
         const firstInfestedPlayer = Object.values(computedState.units)
           .filter((unit) => unit.faction === Faction.PLAYER && unit.tags.includes(UnitTag.INFESTED))
@@ -4230,6 +4319,32 @@ export const useGameStore = create<GameStore>()(
           boundary: pendingEnemyStartBoundary.current,
           coverage: 'partial',
           completePhases: ['PLAYER'],
+        }).catch(() => undefined);
+      }
+      if (pendingTurnClosingBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingTurnClosingBoundary.current.turn,
+          phase: 'ENEMY',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'TURN_CLOSING' },
+          commitId: pendingTurnClosingBoundary.current.stateToken,
+          boundary: pendingTurnClosingBoundary.current,
+          coverage: 'partial',
+          completePhases: ['ENEMY'],
+        }).catch(() => undefined);
+      }
+      if (pendingTurnOpeningBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingTurnOpeningBoundary.current.turn,
+          phase: 'TRANSITION',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'TURN_OPENING' },
+          commitId: pendingTurnOpeningBoundary.current.stateToken,
+          boundary: pendingTurnOpeningBoundary.current,
+          coverage: 'partial',
+          completePhases: ['ENEMY'],
         }).catch(() => undefined);
       }
 

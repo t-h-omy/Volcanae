@@ -158,6 +158,12 @@ export function isRecruitmentBuildingType(type: BuildingType): boolean {
   );
 }
 
+/** True when this recruitment building can recruit now, including its disablement and resonance gates. */
+export function isRecruitmentBuildingAvailable(building: Building): boolean {
+  if (!isRecruitmentBuilding(building)) return false;
+  return (building.isDisabledForTurns ?? 0) <= 0;
+}
+
 /**
  * Permissive recruit check used by the map-layer badge: returns true for
  * any building whose TYPE can recruit, ignoring conditional state like
@@ -286,6 +292,128 @@ export function computeRecruitmentBuildingUsage(
       }
     }
     return { current, limit: buildingCount * unitLimit };
+  }
+
+  export interface RecruitmentBoundarySnapshot {
+    snapshotStatus: 'observed';
+    population: {
+      farmersUsed: number;
+      noblesUsed: number;
+      farmerCapacity: number;
+      nobleCapacity: number;
+      farmerAvailableCapacity: number;
+      nobleAvailableCapacity: number;
+    };
+    rosterComposition: Array<{ faction: Faction; type: UnitType; count: number }>;
+    rosterExemptions: {
+      populationFreeUnits: number;
+      recruitmentLimitExcludedUnits: number;
+    };
+    overcapacity: {
+      homelessUnits: number;
+      untrainedUnits: number;
+    };
+    recruitmentBuildings: {
+      identities: Array<{ id: string; type: BuildingType; active: boolean }>;
+      capacityGroups: Array<{
+        type: BuildingType;
+        buildingIds: string[];
+        buildingCount: number;
+        activeCount: number;
+        currentUsage: number;
+        effectiveLimit: number | null;
+        unbounded: boolean;
+        limitScope: 'shared' | 'per-instance';
+      }>;
+      perInstanceUsage: Array<{
+        buildingId: string;
+        type: BuildingType;
+        currentUsage: number;
+        effectiveLimit: number | null;
+        unbounded: boolean;
+      }>;
+    };
+  }
+
+  /**
+   * Captures roster and current recruitment capacity from the same state boundary.
+   * The helper-backed values intentionally retain over-cap usage after a building is lost.
+   */
+  export function computeRecruitmentBoundarySnapshot(
+    state: GameState | Draft<GameState>,
+  ): RecruitmentBoundarySnapshot {
+    const populationCapacity = computePopulationCapacity(state);
+    const populationUsage = computePopulationUsage(state);
+    const rosterCounts = new Map<string, { faction: Faction; type: UnitType; count: number }>();
+    let populationFreeUnits = 0;
+    let recruitmentLimitExcludedUnits = 0;
+
+    for (const unit of Object.values(state.units)) {
+      const key = `${unit.faction}:${unit.type}`;
+      const row = rosterCounts.get(key) ?? {
+        faction: unit.faction,
+        type: unit.type as UnitType,
+        count: 0,
+      };
+      row.count += 1;
+      rosterCounts.set(key, row);
+      if (isPopulationFree(unit)) populationFreeUnits += 1;
+      if (isExcludedFromUnitLimit(unit)) recruitmentLimitExcludedUnits += 1;
+    }
+
+    const identities = Object.values(state.buildings)
+      .filter((building) => building.faction === Faction.PLAYER && isRecruitmentBuildingType(building.type))
+      .map((building) => ({
+        id: building.id,
+        type: building.type,
+        active: isRecruitmentBuildingAvailable(building),
+      }))
+      .sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
+    const recruitmentTypes = Object.values(BuildingType).filter(isRecruitmentBuildingType);
+    const capacityGroups = recruitmentTypes.map((type) => {
+      const buildings = identities.filter((building) => building.type === type);
+      const { current, limit } = computeRecruitmentBuildingUsage(state, type);
+      return {
+        type,
+        buildingIds: buildings.map((building) => building.id),
+        buildingCount: buildings.length,
+        activeCount: buildings.filter((building) => building.active).length,
+        currentUsage: current,
+        effectiveLimit: Number.isFinite(limit) ? limit : null,
+        unbounded: !Number.isFinite(limit),
+        limitScope: type === BuildingType.CRYSTAL_CAVE ? 'per-instance' as const : 'shared' as const,
+      };
+    });
+    const perInstanceUsage = identities
+      .filter((building) => building.type === BuildingType.CRYSTAL_CAVE)
+      .map((building) => {
+        const { current, limit } = computeRecruitmentBuildingUsage(state, building.type, building.id);
+        return {
+          buildingId: building.id,
+          type: building.type,
+          currentUsage: current,
+          effectiveLimit: Number.isFinite(limit) ? limit : null,
+          unbounded: !Number.isFinite(limit),
+        };
+      });
+
+    return {
+      snapshotStatus: 'observed',
+      population: {
+        ...populationUsage,
+        ...populationCapacity,
+        farmerAvailableCapacity: populationCapacity.farmerCapacity - populationUsage.farmersUsed,
+        nobleAvailableCapacity: populationCapacity.nobleCapacity - populationUsage.noblesUsed,
+      },
+      rosterComposition: [...rosterCounts.values()]
+        .sort((a, b) => a.faction.localeCompare(b.faction) || a.type.localeCompare(b.type)),
+      rosterExemptions: { populationFreeUnits, recruitmentLimitExcludedUnits },
+      overcapacity: {
+        homelessUnits: computeHomelessUnitIds(state).size,
+        untrainedUnits: computeUntrainedUnitIds(state).size,
+      },
+      recruitmentBuildings: { identities, capacityGroups, perInstanceUsage },
+    };
   }
 
   // Flat bonus: Quartermaster adds RECRUITMENT_CAP_BONUS per building after multipliers.
@@ -1468,12 +1596,7 @@ export function recruitUnit(
   }
 
   // Validate building is a recruitment building
-  if (!isRecruitmentBuilding(building)) {
-    return;
-  }
-
-  // Validate building is not disabled
-  if (building.isDisabledForTurns > 0) {
+  if (!isRecruitmentBuildingAvailable(building)) {
     return;
   }
 
