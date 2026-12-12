@@ -108,6 +108,8 @@ export interface AiTraceUnitIdentity {
   exitTurn: number | null;
   exitCause: string | null;
   exitKind: 'death' | 'despawn' | null;
+  exitType: string | null;
+  exitFaction: Faction | null;
   maxLevel: number;
 }
 
@@ -148,12 +150,14 @@ function createUnitIdentity(turn: number, index: number, unit: Unit): AiTraceUni
     spawnTurn: typeof unit.recruitedOnTurn === 'number' && unit.recruitedOnTurn > 0
       ? unit.recruitedOnTurn
       : null,
-    spawnBuildingId: unit.roostBuildingId ?? null,
+    spawnBuildingId: null,
     spawnBuildingKnown: false,
     spawnPosition: null,
     exitTurn: null,
     exitCause: null,
     exitKind: null,
+    exitType: null,
+    exitFaction: null,
     maxLevel: unit.level,
   };
 }
@@ -172,6 +176,8 @@ function identityFromLegacyRow(row: AiUnitRow): AiTraceUnitIdentity {
     exitTurn: row[7] >= 0 ? row[7] : null,
     exitCause: row[8] || null,
     exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+    exitType: null,
+    exitFaction: null,
     maxLevel: row[9],
   };
 }
@@ -431,6 +437,7 @@ export class AiTraceCollector {
   private readonly buildingIds = new Map<string, number>();
   private readonly knownUnitRows = new Map<number, AiUnitRow>();
   private readonly unitRegistry = new Map<string, AiTraceUnitIdentity>();
+  private readonly pendingUnitRegistry = new Map<string, AiTraceUnitIdentity>();
   private readonly knownBuildingTypes = new Map<string, string>();
   private nextUnitIndex: number;
   private nextBuildingIndex: number;
@@ -471,7 +478,9 @@ export class AiTraceCollector {
       const row = createUnitRow(this.turn, index, unit);
       this.knownUnitRows.set(index, row);
       this.pendingUnits.set(index, cloneUnitRow(row));
-      this.unitRegistry.set(unit.id, createUnitIdentity(this.turn, index, unit));
+      const identity = createUnitIdentity(this.turn, index, unit);
+      this.unitRegistry.set(unit.id, identity);
+      this.pendingUnitRegistry.set(unit.id, identity);
       return index;
     }
 
@@ -488,20 +497,21 @@ export class AiTraceCollector {
     }
     const identity = this.unitRegistry.get(unit.id);
     if (!identity) {
-      this.unitRegistry.set(unit.id, stored
+      const restoredIdentity = stored
         ? identityFromLegacyRow(stored)
-        : createUnitIdentity(this.turn, index, unit));
+        : createUnitIdentity(this.turn, index, unit);
+      this.unitRegistry.set(unit.id, restoredIdentity);
+      this.pendingUnitRegistry.set(unit.id, restoredIdentity);
     } else if (unit.level > identity.maxLevel) {
-      this.unitRegistry.set(unit.id, { ...identity, maxLevel: unit.level });
+      const updatedIdentity = { ...identity, maxLevel: unit.level };
+      this.unitRegistry.set(unit.id, updatedIdentity);
+      this.pendingUnitRegistry.set(unit.id, updatedIdentity);
     }
     return index;
   }
 
   registerUnit(unit: Unit): number {
-    const index = this.unitIndex(unit);
-    const row = this.knownUnitRows.get(index);
-    if (row) this.pendingUnits.set(index, cloneUnitRow(row));
-    return index;
+    return this.unitIndex(unit);
   }
 
   buildingIndex(buildingId: string, buildingType = ''): number {
@@ -573,12 +583,16 @@ export class AiTraceCollector {
     this.knownUnitRows.set(index, row);
     this.pendingUnits.set(index, cloneUnitRow(row));
     const identity = this.unitRegistry.get(unitId) ?? identityFromLegacyRow(row);
-    this.unitRegistry.set(unitId, {
+    const updatedIdentity = {
       ...identity,
       exitTurn: this.turn,
       exitCause: cause,
       exitKind: cause === 'DESPAWN' ? 'despawn' : 'death',
-    });
+      exitType: unitSnapshot?.type ?? identity.exitType,
+      exitFaction: unitSnapshot?.faction ?? identity.exitFaction,
+    } satisfies AiTraceUnitIdentity;
+    this.unitRegistry.set(unitId, updatedIdentity);
+    this.pendingUnitRegistry.set(unitId, updatedIdentity);
   }
 
   finish(summary: AiTurnSummary): AiTraceChunk {
@@ -588,7 +602,7 @@ export class AiTraceCollector {
       turn: this.turn,
       rows: [...this.rows],
       units: [...this.pendingUnits.values()].sort((a, b) => a[0] - b[0]).map(cloneUnitRow),
-      unitRegistry: [...this.unitRegistry.values()]
+      unitRegistry: [...this.pendingUnitRegistry.values()]
         .sort((a, b) => a.uIdx - b.uIdx)
         .map(cloneUnitIdentity),
       buildings: [...this.pendingBuildings.values()].sort((a, b) => a[0] - b[0]),

@@ -19,5 +19,5 @@ export const AI_TRACE = {
   /** Sealed runs kept in IndexedDB. The oldest is pruned when a new run is sealed. */
   MAX_ARCHIVED_RUNS: 5,
   /** Schema version of the trace format, bumped when columns change. */
-  SCHEMA_VERSION: 1,
+  SCHEMA_VERSION: 2,
 } as const;

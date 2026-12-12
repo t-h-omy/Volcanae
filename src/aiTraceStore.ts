@@ -89,6 +89,8 @@ function mergeUnitIdentity(
     exitTurn: previous.exitTurn ?? incoming.exitTurn,
     exitCause: previous.exitCause ?? incoming.exitCause,
     exitKind: previous.exitKind ?? incoming.exitKind,
+    exitType: previous.exitType ?? incoming.exitType,
+    exitFaction: previous.exitFaction ?? incoming.exitFaction,
     maxLevel: Math.max(previous.maxLevel, incoming.maxLevel),
   };
 }
@@ -107,6 +109,8 @@ function legacyIdentityFromRow(row: AiUnitRow): AiTraceUnitIdentity {
     exitTurn: row[7] >= 0 ? row[7] : null,
     exitCause: row[8] || null,
     exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+    exitType: null,
+    exitFaction: null,
     maxLevel: row[9],
   };
 }

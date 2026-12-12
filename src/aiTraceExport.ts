@@ -195,6 +195,8 @@ function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[
         exitTurn: previous.exitTurn ?? identity.exitTurn,
         exitCause: previous.exitCause ?? identity.exitCause,
         exitKind: previous.exitKind ?? identity.exitKind,
+        exitType: previous.exitType ?? identity.exitType,
+        exitFaction: previous.exitFaction ?? identity.exitFaction,
         maxLevel: Math.max(previous.maxLevel, identity.maxLevel),
       });
     }
@@ -213,6 +215,8 @@ function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[
         exitTurn: row[7] >= 0 ? row[7] : null,
         exitCause: row[8] || null,
         exitKind: row[7] >= 0 ? (row[8] === 'DESPAWN' ? 'despawn' : 'death') : null,
+        exitType: null,
+        exitFaction: null,
         maxLevel: row[9],
       };
       const previous = byId.get(legacy.id);
@@ -225,6 +229,8 @@ function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[
           exitTurn: previous.exitTurn ?? legacy.exitTurn,
           exitCause: previous.exitCause ?? legacy.exitCause,
           exitKind: previous.exitKind ?? legacy.exitKind,
+          exitType: previous.exitType ?? legacy.exitType,
+          exitFaction: previous.exitFaction ?? legacy.exitFaction,
           maxLevel: Math.max(previous.maxLevel, legacy.maxLevel),
         });
       }
@@ -482,7 +488,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     unitRegistry: {
       columns: [
         'uIdx', 'id', 'type', 'faction', 'firstObservedTurn', 'spawnTurn', 'spawnBuildingId',
-        'spawnBuildingKnown', 'spawnPosition', 'exitTurn', 'exitCause', 'exitKind', 'maxLevel',
+        'spawnBuildingKnown', 'spawnPosition', 'exitTurn', 'exitCause', 'exitKind', 'exitType', 'exitFaction', 'maxLevel',
       ],
       rows: unitRegistry.map((identity) => [
         identity.uIdx,
@@ -497,6 +503,8 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
         identity.exitTurn,
         identity.exitCause,
         identity.exitKind,
+        identity.exitType,
+        identity.exitFaction,
         identity.maxLevel,
       ]),
     },

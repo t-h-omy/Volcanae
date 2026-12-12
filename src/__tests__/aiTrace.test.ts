@@ -582,7 +582,7 @@ describe('aiTrace recorder', () => {
 
   it('registers a living non-acting unit in the traced run roster', () => {
     const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 4);
-    const untouched = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 9, 12);
+    const untouched = makeUnit(UnitType.CRYSTAL_KHYRON, Faction.PLAYER, 8, 12);
     const result = runEnemyTurn(makeState({ units: [enemy, untouched] }), {
       trace: true,
       slotId: 'slot_surviving_khyron',
