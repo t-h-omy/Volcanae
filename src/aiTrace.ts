@@ -285,7 +285,7 @@ export interface TraceCheckpoint {
   checkpointId: string | null;
   turn: number;
   phase: string;
-  lastCommittedEventSequence: number;
+  lastCommittedEventSequence: number | null;
   complete: boolean;
   terminalCause: string | null;
   includesPlayerPhase: boolean;
@@ -329,7 +329,12 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   unitRegistry: Record<string, AiTraceUnitIdentity>;
   gameplayLastEventSequence: number;
   gameplayByteEstimate: number;
+  gameplayEventByteEstimate: number;
+  gameplayCapBytes: number;
+  gameplayCapped: boolean;
   gameplayEventCount: number;
+  firstGameplayTurn: number;
+  lastGameplayTurn: number;
 }
 
 export interface AiDecisionArgs {
@@ -722,7 +727,12 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     unitRegistry: {},
     gameplayLastEventSequence: 0,
     gameplayByteEstimate: 0,
+    gameplayEventByteEstimate: 0,
+    gameplayCapBytes: AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES,
+    gameplayCapped: false,
     gameplayEventCount: 0,
+    firstGameplayTurn: -1,
+    lastGameplayTurn: -1,
     buildingTypes: {},
   };
 }

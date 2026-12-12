@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { buildTraceExport } from '../aiTraceExport';
-import { appendChunk } from '../aiTraceStore';
+import { appendChunk, recordGameplayCommit } from '../aiTraceStore';
 import { ACTION_TABLE, AI_ROW_COLUMNS, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk } from '../aiTrace';
 import { AI_SCORING, AI_TRACE } from '../gameConfig';
 
@@ -308,6 +308,49 @@ describe('aiTrace export', () => {
     expect(json.unitRegistry.rows[0][2]).toBeNull();
     expect(json.unitRegistry.rows[0][5]).toBeNull();
     expect(json.unitRegistry.rows[0][8]).toBeNull();
+  });
+
+  it('exports gameplay payload in every mode, including runs with no AI rows', async () => {
+    const slotId = 'slot_gameplay_only_export';
+    await recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'TRANSITION',
+      kind: 'TERMINAL',
+      payload: { cause: 'ENEMY' },
+      commitId: 'terminal',
+      boundary: {
+        turn: 34,
+        phase: 'TRANSITION',
+        gamePhase: 'GAME_OVER',
+        stateToken: 'checkpoint-terminal',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: 'ENEMY',
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    for (const mode of ['full', 'noTerms', 'flaggedOnly'] as const) {
+      const result = await buildTraceExport(slotId, mode);
+      expect(result).not.toBeNull();
+      const json = JSON.parse(await result!.blob.text()) as {
+        rows: unknown[][];
+        gameplay: {
+          events: Array<{ phase: string; kind: string; payload: Record<string, unknown>; saveBoundaryStatus: string }>;
+          boundaries: Array<{ terminalCause: string | null }>;
+        };
+        meta: { aiSummaryTurns: [number, number]; gameplayTurns: [number, number] };
+      };
+      expect(json.rows).toHaveLength(0);
+      expect(json.gameplay.events).toMatchObject([
+        { phase: 'TRANSITION', kind: 'TERMINAL', payload: { cause: 'ENEMY' }, saveBoundaryStatus: 'unverified' },
+      ]);
+      expect(json.gameplay.boundaries[0].terminalCause).toBe('ENEMY');
+      expect(json.meta.aiSummaryTurns).toEqual([-1, -1]);
+      expect(json.meta.gameplayTurns).toEqual([34, 34]);
+    }
   });
 
   it('returns null for an empty trace', async () => {

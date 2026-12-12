@@ -6,6 +6,11 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'volcanae_dev_options';
+let aiTraceToggleHandler: ((enabled: boolean) => void) | null = null;
+
+export function registerAiTraceToggleHandler(handler: (enabled: boolean) => void): void {
+  aiTraceToggleHandler = handler;
+}
 
 interface DevOptionsState {
   showAiScores: boolean;
@@ -64,9 +69,12 @@ export const useDevOptionsStore = create<DevOptionsState>()((set) => ({
   },
   recordAiTrace: initial.recordAiTrace,
   setRecordAiTrace: (value) => {
+    let changed = false;
     set((state) => {
+      changed = state.recordAiTrace !== value;
       saveToStorage(state.showAiScores, state.showRecruitingScores, value);
       return { recordAiTrace: value };
     });
+    if (changed) aiTraceToggleHandler?.(value);
   },
 }));

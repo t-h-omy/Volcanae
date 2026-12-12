@@ -16,6 +16,7 @@ import type { Difficulty } from './types';
 import { getGrantedTags, revokeTagStatEffects } from './techSystem';
 import { getTagsFromActiveSpecialists } from './specialistSystem';
 import { clearStaleTileUnitRefs } from './saveRepair';
+import type { TraceCheckpoint } from './aiTrace';
 
 // ============================================================================
 // CONSTANTS
@@ -35,6 +36,11 @@ export type SaveSlotMeta = {
   savedAt: number;
   turn: number;
   difficulty: Difficulty;
+};
+
+export type SaveTraceCheckpoint = TraceCheckpoint & {
+  checkpointId: string;
+  runId: string;
 };
 
 /** Compute the next default campaign name using the lowest unused integer suffix. */
@@ -514,6 +520,25 @@ export async function loadSlot(id: string): Promise<GameState | null> {
   }
 }
 
+/** Returns null for legacy saves that predate state/trace correlation. */
+export async function getSlotCheckpoint(id: string): Promise<SaveTraceCheckpoint | null> {
+  if (!idbAvailable()) return null;
+  try {
+    const db = await openDb();
+    return await new Promise<SaveTraceCheckpoint | null>((resolve, reject) => {
+      const tx = db.transaction(SAVE.STORE_DATA, 'readonly');
+      const req = tx.objectStore(SAVE.STORE_DATA).get(id);
+      req.onsuccess = () => {
+        const checkpoint = (req.result as { checkpoint?: SaveTraceCheckpoint } | undefined)?.checkpoint;
+        resolve(checkpoint ?? null);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Strip function-valued top-level properties from a game state before saving.
  *
@@ -534,7 +559,12 @@ function toSerializableState(state: GameState): GameState {
 }
 
 /** Save both metadata and full state for a slot in one transaction. */
-export async function saveSlotStrict(args: { id: string; name: string; state: GameState }): Promise<void> {
+export async function saveSlotStrict(args: {
+  id: string;
+  name: string;
+  state: GameState;
+  checkpoint?: TraceCheckpoint | null;
+}): Promise<void> {
   if (!idbAvailable()) throw new Error('Save storage is unavailable.');
   const { id, name } = args;
   const state = toSerializableState(args.state);
@@ -546,19 +576,48 @@ export async function saveSlotStrict(args: { id: string; name: string; state: Ga
     turn: state.turn,
     difficulty: state.difficulty,
   };
-  const dataRecord = { id, version: SAVE_VERSION, state };
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([SAVE.STORE_META, SAVE.STORE_DATA], 'readwrite');
-    tx.objectStore(SAVE.STORE_META).put(meta);
-    tx.objectStore(SAVE.STORE_DATA).put(dataRecord);
+    const dataStore = tx.objectStore(SAVE.STORE_DATA);
+    const existingReq = dataStore.get(id);
+    existingReq.onsuccess = () => {
+      const existing = existingReq.result as { checkpoint?: SaveTraceCheckpoint } | undefined;
+      const oldCheckpoint = existing?.checkpoint;
+      const supplied = args.checkpoint;
+      const checkpoint: SaveTraceCheckpoint | undefined = supplied === null
+        ? undefined
+        : {
+          runId: supplied?.runId ?? oldCheckpoint?.runId ?? crypto.randomUUID(),
+          checkpointId: supplied?.checkpointId ?? crypto.randomUUID(),
+          turn: state.turn,
+          phase: state.phase,
+          lastCommittedEventSequence: supplied?.lastCommittedEventSequence ?? null,
+          complete: supplied?.complete ?? (
+            state.phase === 'PLAYER_TURN' || state.phase === 'GAME_OVER' || state.phase === 'VICTORY'
+          ),
+          terminalCause: supplied?.terminalCause ?? state.gameOverCause ?? null,
+          includesPlayerPhase: supplied?.includesPlayerPhase ?? state.phase === 'PLAYER_TURN',
+          pendingTransition: supplied?.pendingTransition ?? state.phase === 'ENEMY_TURN',
+          verified: supplied?.verified ?? false,
+        };
+      dataStore.put(checkpoint ? { id, version: SAVE_VERSION, state, checkpoint } : { id, version: SAVE_VERSION, state });
+      tx.objectStore(SAVE.STORE_META).put(meta);
+    };
+    existingReq.onerror = () => reject(existingReq.error);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
 /** Save both metadata and full state for a slot in one transaction. */
-export async function saveSlot(args: { id: string; name: string; state: GameState }): Promise<void> {
+export async function saveSlot(args: {
+  id: string;
+  name: string;
+  state: GameState;
+  checkpoint?: TraceCheckpoint | null;
+}): Promise<void> {
   if (!idbAvailable()) return;
   try {
     await saveSlotStrict(args);
@@ -643,14 +702,24 @@ export async function exportSlot(id: string): Promise<Blob | null> {
       req.onsuccess = () => resolve(req.result as SaveSlotMeta | undefined);
       req.onerror = () => reject(req.error);
     });
-    const dataRaw = await new Promise<{ id: string; version: number; state: GameState } | undefined>((resolve, reject) => {
+    const dataRaw = await new Promise<{
+      id: string;
+      version: number;
+      state: GameState;
+      checkpoint?: SaveTraceCheckpoint;
+    } | undefined>((resolve, reject) => {
       const tx = db.transaction(SAVE.STORE_DATA, 'readonly');
       const req = tx.objectStore(SAVE.STORE_DATA).get(id);
       req.onsuccess = () => resolve(req.result as { id: string; version: number; state: GameState } | undefined);
       req.onerror = () => reject(req.error);
     });
     if (!metaRaw || !dataRaw) return null;
-    const payload = JSON.stringify({ version: dataRaw.version, name: metaRaw.name, state: dataRaw.state });
+    const payload = JSON.stringify({
+      version: dataRaw.version,
+      name: metaRaw.name,
+      state: dataRaw.state,
+      checkpoint: dataRaw.checkpoint ?? null,
+    });
     return new Blob([payload], { type: 'application/json' });
   } catch {
     return null;
@@ -661,12 +730,33 @@ export async function exportSlot(id: string): Promise<Blob | null> {
 export async function importSlotFromFile(file: File): Promise<SaveSlotMeta | null> {
   try {
     const text = await file.text();
-    const parsed = JSON.parse(text) as { version: number; name?: string; state: GameState };
+    const parsed = JSON.parse(text) as {
+      version: number;
+      name?: string;
+      state: GameState;
+      checkpoint?: SaveTraceCheckpoint | null;
+    };
     const migrated = migrateState({ version: parsed.version, state: parsed.state });
     if (!migrated) return null;
     const id = `import-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
     const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : t('save.importedName');
-    await saveSlot({ id, name, state: migrated });
+    await saveSlot({
+      id,
+      name,
+      state: migrated,
+      checkpoint: parsed.checkpoint ? {
+        runId: crypto.randomUUID(),
+        checkpointId: crypto.randomUUID(),
+        turn: migrated.turn,
+        phase: migrated.phase,
+        lastCommittedEventSequence: null,
+        complete: migrated.phase === 'PLAYER_TURN' || migrated.phase === 'GAME_OVER' || migrated.phase === 'VICTORY',
+        terminalCause: migrated.gameOverCause ?? null,
+        includesPlayerPhase: migrated.phase === 'PLAYER_TURN',
+        pendingTransition: migrated.phase === 'ENEMY_TURN',
+        verified: false,
+      } : null,
+    });
     const meta: SaveSlotMeta = {
       id,
       name,

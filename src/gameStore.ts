@@ -50,7 +50,7 @@ import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, C
 import { RENDER } from '../config/render';
 import { ANIMATION } from '../config/animation';
 import { CAVE_SPECIALIST_ROB_REWARD_CRYSTALS } from '../config/specialists';
-import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, saveSeenHintsForSlot } from './saveSystem';
+import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
@@ -75,10 +75,10 @@ import { useHintStore } from './hintStore';
 import { flushDeferredHints, tryTriggerHint } from './hintSystem';
 import { triggerEmberLevelUpVfx } from './emberLevelVfx';
 import { useEmberDisplayStore } from './emberDisplayStore';
-import { useDevOptionsStore } from './devOptionsStore';
+import { registerAiTraceToggleHandler, useDevOptionsStore } from './devOptionsStore';
 import { t } from './i18n/i18n';
 import { resourceName } from './i18n/entityText';
-import { appendChunk, deleteTurnsAfter, getTraceIndexSeed, readMeta as readAiTraceMeta, sealRun } from './aiTraceStore';
+import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, readMeta as readAiTraceMeta, recordGameplayCommit, sealRun } from './aiTraceStore';
 import { applyUnitDamage } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
@@ -429,6 +429,155 @@ function syncCameraToPlayerStronghold(state: GameState): void {
   useAnimationStore.getState().setCameraTarget(northMost.position);
 }
 
+const GAMEPLAY_TRACE_IGNORED_KEYS = new Set([
+  'selectedUnitId',
+  'selectedBuildingId',
+  'selectedTilePos',
+  'pendingHealerId',
+  'pendingSpellCast',
+  'pendingTransposeFirstUnitId',
+  'pendingMagePortalFirstPos',
+  'pendingBridgeBuilderId',
+  'pendingTrapSetterId',
+  'seenHints',
+  'phase',
+]);
+
+let suppressGameplayTraceCapture = false;
+
+function jsonSnapshot(value: unknown): unknown {
+  const serialized = JSON.stringify(value);
+  return serialized === undefined ? { deleted: true } : JSON.parse(serialized) as unknown;
+}
+
+function diffCommittedValue(before: unknown, after: unknown): unknown {
+  if (Object.is(before, after)) return undefined;
+  if (
+    before === null || after === null ||
+    typeof before !== 'object' || typeof after !== 'object' ||
+    Array.isArray(before) !== Array.isArray(after)
+  ) {
+    return jsonSnapshot(after);
+  }
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const changes: Record<string, unknown> = {};
+    const removed: number[] = [];
+    for (let index = 0; index < Math.max(before.length, after.length); index += 1) {
+      if (index >= after.length) {
+        removed.push(index);
+      } else if (index >= before.length) {
+        changes[String(index)] = jsonSnapshot(after[index]);
+      } else {
+        const change = diffCommittedValue(before[index], after[index]);
+        if (change !== undefined) changes[String(index)] = change;
+      }
+    }
+    return { length: after.length, changes, removed };
+  }
+  const beforeObject = before as Record<string, unknown>;
+  const afterObject = after as Record<string, unknown>;
+  const changes: Record<string, unknown> = {};
+  const removed: string[] = [];
+  for (const key of Object.keys(beforeObject)) {
+    if (!(key in afterObject)) removed.push(key);
+    else {
+      const change = diffCommittedValue(beforeObject[key], afterObject[key]);
+      if (change !== undefined) changes[key] = change;
+    }
+  }
+  for (const key of Object.keys(afterObject)) {
+    if (!(key in beforeObject)) changes[key] = jsonSnapshot(afterObject[key]);
+  }
+  return Object.keys(changes).length > 0 || removed.length > 0 ? { changes, removed } : undefined;
+}
+
+function getGameplayStatePatch(before: GameState, after: GameState): Record<string, unknown> {
+  const changes: Record<string, unknown> = {};
+  const beforeRecord = before as unknown as Record<string, unknown>;
+  const afterRecord = after as unknown as Record<string, unknown>;
+  for (const key of Object.keys(afterRecord)) {
+    if (GAMEPLAY_TRACE_IGNORED_KEYS.has(key) || typeof afterRecord[key] === 'function') continue;
+    const diff = diffCommittedValue(beforeRecord[key], afterRecord[key]);
+    if (diff !== undefined) changes[key] = diff;
+  }
+  for (const key of Object.keys(beforeRecord)) {
+    if (!GAMEPLAY_TRACE_IGNORED_KEYS.has(key) && !(key in afterRecord)) changes[key] = { deleted: true };
+  }
+  return changes;
+}
+
+function makeGameplayBoundary(
+  state: GameState,
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION',
+  lastCommittedEventSequence: number | null,
+): {
+  turn: number;
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
+  gamePhase: string;
+  stateToken: string;
+  lastCommittedEventSequence: number;
+  state: Record<string, unknown>;
+  terminalCause: string | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+} {
+  return {
+    turn: state.turn,
+    phase,
+    gamePhase: state.phase,
+    stateToken: crypto.randomUUID(),
+    lastCommittedEventSequence: lastCommittedEventSequence ?? 0,
+    state: {
+      units: Object.values(state.units).map((unit) => ({
+        id: unit.id,
+        type: unit.type,
+        faction: unit.faction,
+        position: { ...unit.position },
+        level: unit.level,
+        hp: unit.stats.currentHp,
+      })),
+      buildings: Object.values(state.buildings).map((building) => ({
+        id: building.id,
+        type: building.type,
+        faction: building.faction,
+        position: { ...building.position },
+        hp: building.hp,
+      })),
+      resources: { ...state.resources },
+      gameStats: { ...state.gameStats },
+      ember: state.ember,
+      lavaFrontRow: state.lavaFrontRow,
+      turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
+      techFlags: [...state.techFlags],
+    },
+    terminalCause: state.gameOverCause,
+    includesPlayerPhase: state.phase === GamePhase.PLAYER_TURN || phase === 'PLAYER',
+    pendingTransition: state.phase === GamePhase.ENEMY_TURN,
+  };
+}
+
+function enqueueCommittedGameplayEvents(
+  events: GameEvent[],
+  resolvedState: GameState,
+  options?: { followCamera?: boolean },
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
+): void {
+  const activeSaveId = useMenuStore.getState().activeSaveId;
+  if (activeSaveId && useDevOptionsStore.getState().recordAiTrace && events.length > 0) {
+    const stateToken = crypto.randomUUID();
+    recordGameplayCommit({
+      slotId: activeSaveId,
+      turn: resolvedState.turn,
+      phase,
+      kind: 'COMMITTED_EVENTS',
+      payload: { events: jsonSnapshot(events) as unknown[] },
+      commitId: stateToken,
+      coverage: 'partial',
+    }).catch(() => undefined);
+  }
+  useAnimationStore.getState().enqueue(events, resolvedState, options);
+}
+
 function getSerializableGameStateSnapshot(): GameState {
   const fullStore = useGameStore.getState();
   return Object.fromEntries(
@@ -451,8 +600,46 @@ function autosaveLiveGameState(): void {
   if (!activeSaveId) return;
   getSlotMeta(activeSaveId).then((meta) => {
     const slotName = meta?.name ?? stateForSave.turn.toString();
-    saveSlot({ id: activeSaveId, name: slotName, state: stateForSave }).catch(() => undefined);
+    saveCorrelatedSlot(activeSaveId, slotName, stateForSave).catch(() => undefined);
   }).catch(() => undefined);
+}
+
+const correlatedSaveQueues = new Map<string, Promise<void>>();
+
+function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise<void> {
+  const previous = correlatedSaveQueues.get(id) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => saveCorrelatedSlotNow(id, name, state));
+  correlatedSaveQueues.set(id, next.catch(() => undefined));
+  return next;
+}
+
+async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
+  let expectedCheckpointId: string | null = null;
+  if (useDevOptionsStore.getState().recordAiTrace) {
+    const phase = state.phase === GamePhase.PLAYER_TURN
+      ? 'PLAYER'
+      : state.phase === GamePhase.ENEMY_TURN
+        ? 'ENEMY'
+        : 'TRANSITION';
+    const stateToken = crypto.randomUUID();
+    expectedCheckpointId = stateToken;
+    await recordGameplayCommit({
+      slotId: id,
+      turn: state.turn,
+      phase,
+      kind: 'SAVE_BOUNDARY',
+      payload: { savedState: true },
+      commitId: stateToken,
+      boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
+      coverage: 'partial',
+    });
+  }
+  const traceCheckpoint = expectedCheckpointId ? await getTraceCheckpoint(id) : null;
+  const checkpoint = traceCheckpoint?.checkpointId === expectedCheckpointId ? traceCheckpoint : undefined;
+  await saveSlot({ id, name, state, checkpoint });
+  if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) {
+    await sealRun(id, state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT', state.turn);
+  }
 }
 
 // ============================================================================
@@ -497,11 +684,40 @@ export const useGameStore = create<GameStore>()(
     // Single commit point for derived overcapacity tags. Reconcile in a second
     // rawSet so frozen produce() results assigned by the recipe are re-drafted.
     const set = (recipe: (state: Draft<GameStore>) => void): void => {
+      const before = get() as GameState;
       rawSet(recipe);
       if (!areOvercapacityTagsInSync(get())) {
         rawSet((state) => {
           syncOvercapacityTags(state);
         });
+      }
+      const after = get() as GameState;
+      const changes = getGameplayStatePatch(before, after);
+      const activeSaveId = useMenuStore.getState().activeSaveId;
+      const recording = useDevOptionsStore.getState().recordAiTrace;
+      if (!suppressGameplayTraceCapture && activeSaveId && recording && Object.keys(changes).length > 0) {
+        const phase = before.turn !== after.turn
+          ? 'TRANSITION'
+          : before.phase === GamePhase.PLAYER_TURN
+            ? 'PLAYER'
+          : after.phase !== before.phase
+            ? 'TRANSITION'
+            : null;
+        if (phase) {
+          const stateToken = crypto.randomUUID();
+          recordGameplayCommit({
+            slotId: activeSaveId,
+            turn: after.turn,
+            phase,
+            kind: 'STATE_PATCH',
+            payload: { changes },
+            commitId: stateToken,
+            boundary: after.phase !== before.phase
+              ? { ...makeGameplayBoundary(after, phase, null), stateToken }
+              : undefined,
+            coverage: 'partial',
+          }).catch(() => undefined);
+        }
       }
     };
     return ({
@@ -547,9 +763,11 @@ export const useGameStore = create<GameStore>()(
       // to the menu (e.g. quit mid-animation) can overwrite the new game's
       // state when it eventually finishes, causing a black screen.
       useAnimationStore.getState().clear();
+      suppressGameplayTraceCapture = true;
       set((state) => {
         Object.assign(state, initialState);
       });
+      suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(initialState);
       await saveSlot({ id, name, state: initialState });
       useMenuStore.getState().enterGame(id);
@@ -565,17 +783,48 @@ export const useGameStore = create<GameStore>()(
     loadIntoGame: async (id: string) => {
       const loaded = await loadSlot(id);
       if (!loaded) return;
-      await deleteTurnsAfter(id, loaded.turn);
+      const checkpoint = await getSlotCheckpoint(id);
+      await deleteTurnsAfter(
+        id,
+        loaded.turn,
+        checkpoint ? { lastCommittedEventSequence: checkpoint.lastCommittedEventSequence } : undefined,
+      );
       await readAiTraceMeta(id);
       // Clear stale animation state from any previous game before loading.
       useAnimationStore.getState().clear();
+      suppressGameplayTraceCapture = true;
       set((state) => {
         Object.assign(state, loaded);
         applySpecialistEffects(state);
       });
+      suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(loaded);
       useMenuStore.getState().enterGame(id);
       useHintStore.getState().reset();
+      const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+      const resumedState = getSerializableGameStateSnapshot();
+      const resumedPhase = resumedState.phase === GamePhase.PLAYER_TURN
+        ? 'PLAYER'
+        : resumedState.phase === GamePhase.ENEMY_TURN
+          ? 'ENEMY'
+          : 'TRANSITION';
+      recordGameplayCommit({
+        slotId: id,
+        turn: resumedState.turn,
+        phase: resumedPhase,
+        kind: 'RECORDING_STATUS',
+        payload: { enabled: recordingEnabled, resumed: true, gamePhase: resumedState.phase },
+        commitId: `${checkpoint?.checkpointId ?? `legacy-${id}-${loaded.turn}`}:resume:${recordingEnabled}`,
+        boundary: {
+          ...makeGameplayBoundary(resumedState, resumedPhase, checkpoint?.lastCommittedEventSequence ?? null),
+          stateToken: checkpoint?.checkpointId ?? crypto.randomUUID(),
+        },
+        coverage: recordingEnabled ? 'partial' : 'disabled',
+        enabled: recordingEnabled,
+        coverageReason: recordingEnabled
+          ? 'Recording resumed at this checkpoint, earlier periods may be missing.'
+          : 'Recording was disabled at this checkpoint.',
+      }).catch(() => undefined);
     },
 
     discardFinishedGame: async () => {
@@ -755,7 +1004,7 @@ export const useGameStore = create<GameStore>()(
         || event.type === 'PORTAL_BLOCKED'
         || event.type === 'PORTAL_CLOSED');
       if (portalMovementEvents.length > 0) {
-        useAnimationStore.getState().enqueue(portalMovementEvents, useGameStore.getState());
+        enqueueCommittedGameplayEvents(portalMovementEvents, useGameStore.getState());
       }
       for (const event of movementEvents) {
         if (event.type === 'QORK_DEATH_BURST' && !hasQueuedQorkBurst(event.unitId)) {
@@ -974,7 +1223,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
       if (attackerFactionCapture === Faction.PLAYER) {
         tryTriggerHint('H05_ATTACK_ENDS_TURN');
@@ -1046,7 +1295,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1136,7 +1385,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1188,7 +1437,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState, { followCamera: false });
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
       }
     },
 
@@ -1236,7 +1485,7 @@ export const useGameStore = create<GameStore>()(
       });
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState);
       } else if (immediateCaptureEvents.length > 0) {
         immediateCaptureEvents.forEach((event) => {
           useGameStore.getState().applyEvent(event);
@@ -2127,10 +2376,10 @@ export const useGameStore = create<GameStore>()(
       for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
       for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
       if (crystalLightningEvents !== null && crystalLightningResolvedState !== null) {
-        useAnimationStore.getState().enqueue(crystalLightningEvents, crystalLightningResolvedState);
+        enqueueCommittedGameplayEvents(crystalLightningEvents, crystalLightningResolvedState);
       }
       if (portalEvents.length > 0) {
-        useAnimationStore.getState().enqueue(portalEvents, useGameStore.getState());
+        enqueueCommittedGameplayEvents(portalEvents, useGameStore.getState());
       }
       // Enqueue CAVE_MONSTER_KILLED events for any cave monsters killed by the spell.
       // This triggers the specialist-draw modal via the animation engine, mirroring
@@ -2141,7 +2390,7 @@ export const useGameStore = create<GameStore>()(
           type: 'CAVE_MONSTER_KILLED' as const,
           monsterId,
         }));
-        useAnimationStore.getState().enqueue(caveKillEvents, resolvedState);
+        enqueueCommittedGameplayEvents(caveKillEvents, resolvedState);
       }
 
       // Fire SFX triggers outside the immer mutation (side-effect).
@@ -2428,6 +2677,22 @@ export const useGameStore = create<GameStore>()(
       let hasBurningPlayerDamage = false;
       const resolveCaptureEvents: GameEvent[] = [];
       let pendingTraceChunk: ReturnType<typeof runEnemyTurn>['trace'] = null;
+      const pendingEnemyStartBoundary: { current: ReturnType<typeof makeGameplayBoundary> | null } = { current: null };
+      const activeSaveIdAtStart = useMenuStore.getState().activeSaveId;
+      if (activeSaveIdAtStart && useDevOptionsStore.getState().recordAiTrace) {
+        const openingState = getSerializableGameStateSnapshot();
+        const stateToken = crypto.randomUUID();
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: openingState.turn,
+          phase: 'PLAYER',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'PLAYER_START' },
+          commitId: stateToken,
+          boundary: { ...makeGameplayBoundary(openingState, 'PLAYER', null), stateToken },
+          coverage: 'partial',
+        }).catch(() => undefined);
+      }
 
       set((state) => {
         // Auto-deselect when the player ends their turn — no unit, building,
@@ -2507,6 +2772,16 @@ export const useGameStore = create<GameStore>()(
         // Phase 2: Compute enemy turn on snapshot
         const activeSaveId = useMenuStore.getState().activeSaveId;
         const traceEnabled = useDevOptionsStore.getState().recordAiTrace;
+        if (activeSaveId && traceEnabled) {
+          const stateToken = crypto.randomUUID();
+          pendingEnemyStartBoundary.current = {
+            ...makeGameplayBoundary(snapshot, 'ENEMY', null),
+            stateToken,
+            gamePhase: GamePhase.ENEMY_TURN,
+            includesPlayerPhase: true,
+            pendingTransition: true,
+          };
+        }
         const traceSeed = activeSaveId ? getTraceIndexSeed(activeSaveId) ?? undefined : undefined;
         const { finalState: afterEnemy, events: enemyEvents, trace } = runEnemyTurn(snapshot, {
           trace: traceEnabled && !!activeSaveId,
@@ -2906,11 +3181,23 @@ export const useGameStore = create<GameStore>()(
           appendChunk(activeSaveId, pendingTraceChunk).catch(() => undefined);
         }
       }
+      if (pendingEnemyStartBoundary.current && activeSaveIdAtStart) {
+        recordGameplayCommit({
+          slotId: activeSaveIdAtStart,
+          turn: pendingEnemyStartBoundary.current.turn,
+          phase: 'ENEMY',
+          kind: 'TURN_BOUNDARY',
+          payload: { boundary: 'ENEMY_START' },
+          commitId: pendingEnemyStartBoundary.current.stateToken,
+          boundary: pendingEnemyStartBoundary.current,
+          coverage: 'partial',
+        }).catch(() => undefined);
+      }
 
       // Enqueue outside the immer set so the draft has already committed before
       // the animation engine's subscribe handler fires.
       if (pendingEvents !== null && pendingResolvedState !== null) {
-        useAnimationStore.getState().enqueue(pendingEvents, pendingResolvedState);
+        enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, undefined, 'ENEMY');
       } else if (pendingResolvedState === null) {
         // No events queued — the final state was applied directly inside the set().
         // Autosave when the new player turn has started, or when the game ends
@@ -2938,15 +3225,8 @@ export const useGameStore = create<GameStore>()(
               // Fire-and-forget autosave — failures must not crash the game.
               getSlotMeta(activeSaveId).then((meta) => {
                 const slotName = meta?.name ?? serializableState.turn.toString();
-                saveSlot({ id: activeSaveId, name: slotName, state: serializableState }).catch(() => undefined);
+                saveCorrelatedSlot(activeSaveId, slotName, serializableState).catch(() => undefined);
               }).catch(() => undefined);
-              if (stateForSave.phase === GamePhase.GAME_OVER || stateForSave.phase === GamePhase.VICTORY) {
-                sealRun(
-                  activeSaveId,
-                  stateForSave.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT',
-                  stateForSave.turn,
-                ).catch(() => undefined);
-              }
             }
           }
         }
@@ -4255,7 +4535,7 @@ export const useGameStore = create<GameStore>()(
       if (activeSaveId) {
         getSlotMeta(activeSaveId).then((meta) => {
           const slotName = meta?.name ?? stateSnapshot.turn.toString();
-          saveSlot({ id: activeSaveId, name: slotName, state: stateSnapshot }).catch(() => undefined);
+          saveCorrelatedSlot(activeSaveId, slotName, stateSnapshot).catch(() => undefined);
         }).catch(() => undefined);
       }
     },
@@ -4661,3 +4941,27 @@ export const useGameStore = create<GameStore>()(
   });
   })
 );
+
+registerAiTraceToggleHandler((enabled) => {
+  const slotId = useMenuStore.getState().activeSaveId;
+  if (!slotId) return;
+  const state = getSerializableGameStateSnapshot();
+  const phase = state.phase === GamePhase.PLAYER_TURN
+    ? 'PLAYER'
+    : state.phase === GamePhase.ENEMY_TURN
+      ? 'ENEMY'
+      : 'TRANSITION';
+  const stateToken = crypto.randomUUID();
+  recordGameplayCommit({
+    slotId,
+    turn: state.turn,
+    phase,
+    kind: 'RECORDING_STATUS',
+    payload: { enabled, turn: state.turn, gamePhase: state.phase },
+    commitId: stateToken,
+    boundary: { ...makeGameplayBoundary(state, phase, null), stateToken },
+    coverage: enabled ? 'partial' : 'disabled',
+    enabled,
+    coverageReason: enabled ? 'Recording enabled at this point, earlier turns may be missing.' : 'Recording disabled for this period.',
+  }).catch(() => undefined);
+});

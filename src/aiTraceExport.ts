@@ -1,6 +1,6 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
-import { getSlotMeta } from './saveSystem';
-import { readRun } from './aiTraceStore';
+import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
+import { getTraceStatus, readRun } from './aiTraceStore';
 import { ACTION_TABLE, AI_ROW_COLUMNS, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
 
@@ -44,6 +44,9 @@ const ANALYSIS_GUIDE = [
   'rows = pd.DataFrame(d["rows"], columns=d["columns"])',
   'turns = pd.DataFrame(d["summaries"]["rows"], columns=d["summaries"]["columns"])',
   'units = pd.DataFrame(d["units"]["rows"], columns=d["units"]["columns"])',
+  'gameplay = d["gameplay"]',
+  'gameplay events use runId:turn:sequence IDs and PLAYER, ENEMY, or TRANSITION phases',
+  'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
 ].join('\n');
 
@@ -433,8 +436,8 @@ function buildModeColumns(mode: TraceExportMode): string[] {
 }
 
 export async function buildTraceExport(slotId: string, mode: TraceExportMode): Promise<{ blob: Blob; filename: string } | null> {
-  const { meta, chunks } = await readRun(slotId);
-  if (!meta || chunks.length === 0) return null;
+  const { meta, chunks, gameplaySegments } = await readRun(slotId);
+  if (!meta || (chunks.length === 0 && gameplaySegments.length === 0)) return null;
 
   const rows = chunks.flatMap((chunk) => chunk.rows);
   const units = foldUnits(chunks);
@@ -454,9 +457,38 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     mode === 'noTerms' ? stripTermColumns(row) : row,
   );
   const slotMeta = await getSlotMeta(slotId);
+  const checkpoint = await getSlotCheckpoint(slotId);
   const safeSlotName = sanitizeSlotName(slotMeta?.name ?? meta.slotName ?? 'save');
   const timestamp = formatTimestamp(new Date());
-  const lastTurn = meta.lastTurn >= 0 ? meta.lastTurn : chunks[chunks.length - 1]?.turn ?? 0;
+  const lastTurn = meta.lastTurn >= 0
+    ? meta.lastTurn
+    : meta.lastGameplayTurn >= 0
+      ? meta.lastGameplayTurn
+      : chunks[chunks.length - 1]?.turn ?? 0;
+  const firstGameplayTurn = meta.firstGameplayTurn >= 0 ? meta.firstGameplayTurn : meta.firstTurn;
+  const lastGameplayTurn = meta.lastGameplayTurn >= 0 ? meta.lastGameplayTurn : meta.lastTurn;
+  const coverageByTurn = new Map(gameplaySegments.map((segment) => [segment.turn, segment]));
+  const coverageIntervals = firstGameplayTurn >= 0 && lastGameplayTurn >= firstGameplayTurn
+    ? Array.from({ length: lastGameplayTurn - firstGameplayTurn + 1 }, (_, index) => {
+      const turn = firstGameplayTurn + index;
+      const segment = coverageByTurn.get(turn);
+      return segment ? {
+        turn,
+        gameVersion: segment.gameVersion,
+        schemaVersion: segment.schemaVersion,
+        ...segment.coverage,
+      } : {
+        turn,
+        gameVersion: null,
+        schemaVersion: null,
+        enabled: null,
+        player: 'missing',
+        enemy: 'missing',
+        transition: 'missing',
+        reasons: ['No gameplay segment was persisted for this turn.'],
+      };
+    })
+    : [];
 
   const payload = {
     meta: {
@@ -465,15 +497,53 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       schemaVersion: meta.schemaVersion,
       difficulty: meta.difficulty,
       turns: [meta.firstTurn, meta.lastTurn] as [number, number],
+      aiSummaryTurns: [meta.firstTurn, meta.lastTurn] as [number, number],
+      lastGameplayEventTurn: gameplaySegments.reduce((last, segment) =>
+        segment.events.length > 0 ? Math.max(last, segment.turn) : last, -1),
       rows: rows.length,
       capped: meta.capped,
       mode,
       grid: { w: meta.gridWidth, h: meta.gridHeight },
       orientation: 'row 0 = north = enemy origin, higher y = south = player, lava advances toward lower y',
       distanceMetric: 'edge-circle, 8-directional, not Manhattan',
+      gameplayRunId: meta.runId,
+      gameplayTurns: [firstGameplayTurn, lastGameplayTurn] as [number, number],
+      traceWriteStatus: getTraceStatus(),
+      gameplayLastCommittedEventSequence: meta.gameplayLastEventSequence,
+      gameplayMissingness: 'An absent segment or missing phase is uncovered, not an empty phase.',
+      checkpoint: checkpoint ? { ...checkpoint } : {
+        runId: null,
+        checkpointId: null,
+        turn: -1,
+        phase: 'UNKNOWN',
+        lastCommittedEventSequence: null,
+        complete: false,
+        terminalCause: null,
+        includesPlayerPhase: false,
+        pendingTransition: false,
+        verified: false,
+      },
+      gameplayBytes: meta.gameplayByteEstimate,
+      gameplayEventBytes: meta.gameplayEventByteEstimate,
+      gameplayCapBytes: meta.gameplayCapBytes,
+      gameplayCapped: meta.gameplayCapped,
+      gameplayEventCount: meta.gameplayEventCount,
     },
     analysisGuide: ANALYSIS_GUIDE,
-    legend: buildLegend(modeColumns),
+    legend: {
+      ...buildLegend(modeColumns),
+      gameplay: {
+        schemaVersion: 1,
+        phases: ['PLAYER', 'ENEMY', 'TRANSITION'],
+        eventId: 'runId:turn:sequence. Sequence is monotonic within a run.',
+        boundaryId: 'stateToken uniquely identifies a saved or recorded state boundary.',
+        units: 'Positions are grid tiles, HP and resources use game-state units, turns are integer game turns.',
+        missingValues: 'Null means unknown or unverified. Missing phase coverage is not equivalent to an empty phase.',
+        coverage: 'Each segment reports enabled and per-phase coverage. Historic sections are missing when not observed.',
+        storagePolicy: `Detailed gameplay events are capped at ${AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES} bytes per run. Coverage markers and boundaries are retained when possible.`,
+        statePatches: 'STATE_PATCH payloads are committed-state deltas, not animation replay events.',
+      },
+    },
     config: {
       AI_SCORING: JSON.parse(JSON.stringify(AI_SCORING)),
       AI_RECRUITMENT: JSON.parse(JSON.stringify(AI_RECRUITMENT)),
@@ -507,6 +577,28 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
         identity.exitFaction,
         identity.maxLevel,
       ]),
+    },
+    gameplay: {
+      schemaVersion: 1,
+      coverageIntervals,
+      events: gameplaySegments
+        .flatMap((segment) => segment.events.map((event) => ({
+          ...event,
+          gameVersion: segment.gameVersion,
+          saveBoundaryStatus: !checkpoint?.verified || checkpoint.lastCommittedEventSequence === null
+            ? 'unverified'
+            : event.sequence <= checkpoint.lastCommittedEventSequence
+              ? 'committed'
+              : 'uncommitted',
+        })))
+        .sort((a, b) => a.sequence - b.sequence),
+      boundaries: gameplaySegments
+        .flatMap((segment) => segment.boundaries.map((boundary) => ({
+          ...boundary,
+          runId: segment.runId,
+          gameVersion: segment.gameVersion,
+        })))
+        .sort((a, b) => a.lastCommittedEventSequence - b.lastCommittedEventSequence),
     },
     buildings: {
       columns: ['idx', 'id', 'type'],

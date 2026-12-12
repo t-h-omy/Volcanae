@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { AI_TRACE, MAP, SAVE } from './gameConfig';
-import { getSlotMeta, idbAvailable, openSaveDb } from './saveSystem';
+import { getSlotCheckpoint, getSlotMeta, idbAvailable, openSaveDb } from './saveSystem';
 import {
   createEmptyTraceMeta,
   getTraceMetaKey,
@@ -33,9 +33,21 @@ function setStatus(status: AiTraceStatus): void {
   useAiTraceStatusStore.setState({ status });
 }
 
+function setStatusFromMeta(meta: AiTraceMeta): void {
+  setStatus(meta.capped || meta.gameplayCapped ? 'CAPPED' : 'OK');
+}
+
 function estimateChunkBytes(chunk: AiTraceChunk): number {
   try {
-    return JSON.stringify(chunk).length;
+    return new TextEncoder().encode(JSON.stringify(chunk)).byteLength;
+  } catch {
+    return 0;
+  }
+}
+
+function estimateSerializedBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).byteLength;
   } catch {
     return 0;
   }
@@ -58,7 +70,12 @@ function cloneMeta(meta: AiTraceMeta): AiTraceMeta {
     ),
     gameplayLastEventSequence: meta.gameplayLastEventSequence ?? 0,
     gameplayByteEstimate: meta.gameplayByteEstimate ?? 0,
+    gameplayEventByteEstimate: meta.gameplayEventByteEstimate ?? 0,
+    gameplayCapBytes: meta.gameplayCapBytes ?? AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES,
+    gameplayCapped: meta.gameplayCapped ?? false,
     gameplayEventCount: meta.gameplayEventCount ?? 0,
+    firstGameplayTurn: meta.firstGameplayTurn ?? -1,
+    lastGameplayTurn: meta.lastGameplayTurn ?? -1,
   };
 }
 
@@ -175,12 +192,17 @@ function normalizeMeta(slotId: string, meta: AiTraceMeta): AiTraceMeta {
     unitRegistry: meta.unitRegistry ?? {},
     gameplayLastEventSequence: meta.gameplayLastEventSequence ?? 0,
     gameplayByteEstimate: meta.gameplayByteEstimate ?? 0,
+    gameplayEventByteEstimate: meta.gameplayEventByteEstimate ?? 0,
+    gameplayCapBytes: meta.gameplayCapBytes ?? AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES,
+    gameplayCapped: meta.gameplayCapped ?? false,
     gameplayEventCount: meta.gameplayEventCount ?? 0,
+    firstGameplayTurn: meta.firstGameplayTurn ?? -1,
+    lastGameplayTurn: meta.lastGameplayTurn ?? -1,
   };
 }
 
 function rebuildMeta(slotId: string, priorMeta: AiTraceMeta | null, chunks: AiTraceChunk[]): AiTraceMeta | null {
-  if (chunks.length === 0) return null;
+  if (chunks.length === 0 && !priorMeta) return null;
   const base = priorMeta ? cloneMeta(priorMeta) : createEmptyTraceMeta(slotId);
   base.slotId = slotId;
   base.key = getTraceMetaKey(slotId);
@@ -279,11 +301,14 @@ export function recordGameplayCommit(args: {
   boundary?: GameplayBoundarySnapshot;
   commitId?: string;
   coverage?: GameplayCoverage;
+  enabled?: boolean;
+  coverageReason?: string;
 }): Promise<void> {
   const commitId = args.commitId ?? crypto.randomUUID();
   return serializedGameplayWrite(args.slotId, async () => {
     if (!idbAvailable()) return;
     try {
+      const savedCheckpoint = await getSlotCheckpoint(args.slotId);
       const db = await openSaveDb();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
@@ -293,19 +318,21 @@ export function recordGameplayCommit(args: {
         const metaReq = store.get(metaKey);
         const segmentReq = store.get(segmentKey);
         let nextMeta: AiTraceMeta | null = null;
-        metaReq.onsuccess = () => {
-          const meta = normalizeMeta(
-            args.slotId,
-            (metaReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(args.slotId),
-          );
-          nextMeta = cloneMeta(meta);
-        };
-        segmentReq.onsuccess = () => {
-          if (!nextMeta) return;
-          const segment = (segmentReq.result as GameplayTraceSegment | undefined) ?? {
+        let priorSegment: GameplayTraceSegment | undefined;
+        let metaReady = false;
+        let segmentReady = false;
+        let wrote = false;
+        const commit = () => {
+          if (!metaReady || !segmentReady || !nextMeta || wrote) return;
+          wrote = true;
+          const meta = nextMeta;
+          if (savedCheckpoint?.runId && meta.firstTurn < 0 && meta.rowCount === 0 && meta.gameplayEventCount === 0) {
+            meta.runId = savedCheckpoint.runId;
+          }
+          const segment = priorSegment ?? {
             key: segmentKey,
             slotId: args.slotId,
-            runId: nextMeta.runId,
+            runId: meta.runId,
             turn: args.turn,
             schemaVersion: 1,
             gameVersion: __APP_VERSION__,
@@ -321,7 +348,7 @@ export function recordGameplayCommit(args: {
             },
           };
           if (segment.commitIds.includes(commitId)) return;
-          const sequence = nextMeta.gameplayLastEventSequence + 1;
+          const sequence = meta.gameplayLastEventSequence + 1;
           const safePayload = JSON.parse(JSON.stringify(args.payload)) as Record<string, unknown>;
           const event: GameplayTraceEvent = {
             id: `${segment.runId}:${args.turn}:${sequence}`,
@@ -331,31 +358,83 @@ export function recordGameplayCommit(args: {
             kind: args.kind,
             payload: safePayload,
           };
-          const priorBytes = JSON.stringify(segment).length;
+          const priorBytes = estimateSerializedBytes(segment);
+          const eventBytes = estimateSerializedBytes(event);
+          if (meta.gameplayCapped || meta.gameplayEventByteEstimate + eventBytes > AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES) {
+            const phaseCoverage = args.phase.toLowerCase() as 'player' | 'enemy' | 'transition';
+            const coverageChanged = segment.coverage[phaseCoverage] !== 'capped';
+            segment.coverage[phaseCoverage] = 'capped';
+            const capReason = `Detailed gameplay events reached the ${AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES}-byte per-run cap.`;
+            if (!segment.coverage.reasons.includes(capReason)) segment.coverage.reasons.push(capReason);
+            if (args.boundary) {
+              const boundary = cloneBoundary({
+                ...args.boundary,
+                lastCommittedEventSequence: meta.gameplayLastEventSequence,
+              });
+              if (!segment.boundaries.some((entry) => entry.stateToken === boundary.stateToken)) {
+                segment.boundaries.push(boundary);
+              }
+            }
+            if (coverageChanged || args.boundary) {
+              segment.gameVersion = __APP_VERSION__;
+              store.put(segment);
+              meta.gameplayByteEstimate += estimateSerializedBytes(segment) - priorBytes;
+              meta.gameplayCapped = true;
+              meta.gameplayCapBytes = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+              store.put(meta);
+            }
+            return;
+          }
           segment.events.push(event);
           segment.commitIds.push(commitId);
           if (args.boundary) {
-            const boundary = cloneBoundary(args.boundary);
+            const boundary = cloneBoundary({
+              ...args.boundary,
+              lastCommittedEventSequence: sequence,
+            });
             if (!segment.boundaries.some((entry) => entry.stateToken === boundary.stateToken)) {
               segment.boundaries.push(boundary);
             }
           }
           segment.coverage[args.phase.toLowerCase() as 'player' | 'enemy' | 'transition'] =
             args.coverage ?? 'partial';
+          if (args.enabled !== undefined) segment.coverage.enabled = args.enabled;
+          if (args.coverageReason && !segment.coverage.reasons.includes(args.coverageReason)) {
+            segment.coverage.reasons.push(args.coverageReason);
+          }
           segment.gameVersion = __APP_VERSION__;
           segment.schemaVersion = 1;
-          nextMeta.gameplayLastEventSequence = sequence;
-          nextMeta.gameplayEventCount += 1;
-          nextMeta.gameplayByteEstimate += JSON.stringify(segment).length - priorBytes;
+          meta.gameplayLastEventSequence = sequence;
+          meta.gameplayEventCount += 1;
+          meta.gameplayEventByteEstimate += eventBytes;
+          meta.gameplayByteEstimate += estimateSerializedBytes(segment) - priorBytes;
+          meta.firstGameplayTurn = meta.firstGameplayTurn < 0
+            ? args.turn
+            : Math.min(meta.firstGameplayTurn, args.turn);
+          meta.lastGameplayTurn = Math.max(meta.lastGameplayTurn, args.turn);
           store.put(segment);
-          store.put(nextMeta);
+          store.put(meta);
+        };
+        metaReq.onsuccess = () => {
+          const meta = normalizeMeta(
+            args.slotId,
+            (metaReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(args.slotId),
+          );
+          nextMeta = cloneMeta(meta);
+          metaReady = true;
+          commit();
+        };
+        segmentReq.onsuccess = () => {
+          priorSegment = segmentReq.result as GameplayTraceSegment | undefined;
+          segmentReady = true;
+          commit();
         };
         metaReq.onerror = () => reject(metaReq.error);
         segmentReq.onerror = () => reject(segmentReq.error);
         tx.oncomplete = () => {
           if (nextMeta) {
             metaCache.set(args.slotId, cloneMeta(nextMeta));
-            setStatus('OK');
+            setStatusFromMeta(nextMeta);
           }
           resolve();
         };
@@ -368,36 +447,55 @@ export function recordGameplayCommit(args: {
   });
 }
 
-export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<void> {
+async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void> {
   if (!idbAvailable()) return;
   try {
     const cachedMeta = metaCache.get(slotId);
     const existingMeta = cachedMeta ?? await loadMetaRecord(slotId);
-    if (existingMeta?.capped || existingMeta?.rowCount === AI_TRACE.MAX_ROWS) {
-      metaCache.set(slotId, cloneMeta(existingMeta));
-      setStatus('CAPPED');
-      return;
-    }
-    if ((existingMeta?.rowCount ?? 0) + chunk.rows.length > AI_TRACE.MAX_ROWS) {
-      const cappedMeta = existingMeta ? { ...cloneMeta(existingMeta), capped: true } : null;
-      if (cappedMeta) {
-        metaCache.set(slotId, cappedMeta);
-      }
-      setStatus('CAPPED');
-      return;
-    }
-
     const slotMeta = await getSlotMeta(slotId);
+    const savedCheckpoint = await getSlotCheckpoint(slotId);
     const db = await openSaveDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
       const store = tx.objectStore(SAVE.STORE_TRACE);
       const getReq = store.get(getTraceMetaKey(slotId));
-      getReq.onsuccess = () => {
+      const previousChunkReq = store.get(chunk.key);
+      let rawMeta: AiTraceMeta | undefined;
+      let previousChunk: AiTraceChunk | undefined;
+      let metaReady = false;
+      let chunkReady = false;
+      let completed = false;
+      let savedMeta: AiTraceMeta | null = null;
+      tx.oncomplete = () => {
+        if (savedMeta) {
+          metaCache.set(slotId, cloneMeta(savedMeta));
+          setStatusFromMeta(savedMeta);
+        }
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+      const commit = () => {
+        if (!metaReady || !chunkReady || completed) return;
+        completed = true;
         const base = normalizeMeta(
           slotId,
-          (existingMeta ?? (getReq.result as AiTraceMeta | undefined) ?? createEmptyTraceMeta(slotId)),
+          (existingMeta ?? rawMeta) ?? createEmptyTraceMeta(slotId),
         );
+        if (savedCheckpoint?.runId && base.firstTurn < 0 && base.rowCount === 0 && base.gameplayEventCount === 0) {
+          base.runId = savedCheckpoint.runId;
+        }
+        if (previousChunk) {
+          base.rowCount = Math.max(0, base.rowCount - previousChunk.rows.length);
+          base.byteEstimate = Math.max(0, base.byteEstimate - estimateChunkBytes(previousChunk));
+          base.capped = base.rowCount >= AI_TRACE.MAX_ROWS;
+        }
+        if (base.rowCount + chunk.rows.length > AI_TRACE.MAX_ROWS) {
+          base.capped = true;
+          store.put(base);
+          savedMeta = base;
+          return;
+        }
         base.difficulty = base.difficulty || slotMeta?.difficulty || '';
         base.gridWidth = base.gridWidth || MAP.GRID_WIDTH;
         base.gridHeight = base.gridHeight || MAP.GRID_HEIGHT;
@@ -407,19 +505,32 @@ export async function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<
         const nextMeta = applyChunkToMeta(base, chunk);
         store.put(chunk);
         store.put(nextMeta);
-          tx.oncomplete = () => {
-            metaCache.set(slotId, cloneMeta(nextMeta));
-            setStatus(nextMeta.capped ? 'CAPPED' : 'OK');
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-          tx.onabort = () => reject(tx.error);
+        savedMeta = nextMeta;
+      };
+      getReq.onsuccess = () => {
+        rawMeta = getReq.result as AiTraceMeta | undefined;
+        metaReady = true;
+        commit();
+      };
+      previousChunkReq.onsuccess = () => {
+        previousChunk = previousChunkReq.result as AiTraceChunk | undefined;
+        chunkReady = true;
+        commit();
       };
       getReq.onerror = () => reject(getReq.error);
+      previousChunkReq.onerror = () => reject(previousChunkReq.error);
     });
   } catch {
     setStatus('STOPPED_QUOTA');
   }
+}
+
+export function appendChunk(slotId: string, chunk: AiTraceChunk): Promise<void> {
+  return serializedGameplayWrite(slotId, () => appendChunkNow(slotId, chunk));
+}
+
+export async function flushTraceWrites(slotId: string): Promise<void> {
+  await gameplayWriteQueues.get(slotId);
 }
 
 export async function readRun(slotId: string): Promise<{
@@ -427,10 +538,15 @@ export async function readRun(slotId: string): Promise<{
   chunks: AiTraceChunk[];
   gameplaySegments: GameplayTraceSegment[];
 }> {
+  await flushTraceWrites(slotId);
   if (!idbAvailable()) return { meta: null, chunks: [], gameplaySegments: [] };
   try {
     const db = await openSaveDb();
-    return await new Promise<{ meta: AiTraceMeta | null; chunks: AiTraceChunk[] }>((resolve, reject) => {
+    return await new Promise<{
+      meta: AiTraceMeta | null;
+      chunks: AiTraceChunk[];
+      gameplaySegments: GameplayTraceSegment[];
+    }>((resolve, reject) => {
       const tx = db.transaction(SAVE.STORE_TRACE, 'readonly');
       const store = tx.objectStore(SAVE.STORE_TRACE);
       const range = IDBKeyRange.bound(`${slotId}:`, `${slotId}:\uffff`);
@@ -462,11 +578,21 @@ export async function readRun(slotId: string): Promise<{
             0,
           );
           meta.gameplayEventCount = gameplaySegments.reduce((sum, segment) => sum + segment.events.length, 0);
-          meta.gameplayByteEstimate = gameplaySegments.reduce((sum, segment) => sum + JSON.stringify(segment).length, 0);
+          meta.gameplayByteEstimate = gameplaySegments.reduce((sum, segment) => sum + estimateSerializedBytes(segment), 0);
+          meta.gameplayEventByteEstimate = gameplaySegments.reduce(
+            (sum, segment) => segment.events.reduce((innerSum, event) => innerSum + estimateSerializedBytes(event), sum),
+            0,
+          );
+          meta.gameplayCapped = gameplaySegments.some((segment) =>
+            Object.values(segment.coverage).some((coverage) => coverage === 'capped'),
+          );
+          meta.gameplayCapBytes = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+          meta.firstGameplayTurn = gameplaySegments.length > 0 ? gameplaySegments[0].turn : -1;
+          meta.lastGameplayTurn = gameplaySegments.length > 0 ? gameplaySegments[gameplaySegments.length - 1].turn : -1;
         }
         if (meta) {
           metaCache.set(slotId, cloneMeta(meta));
-          setStatus(meta.capped ? 'CAPPED' : 'OK');
+          setStatusFromMeta(meta);
         } else {
           metaCache.delete(slotId);
           setStatus('OK');
@@ -484,12 +610,43 @@ export async function readMeta(slotId: string): Promise<AiTraceMeta | null> {
   const { meta } = await readRun(slotId);
   if (meta) {
     metaCache.set(slotId, cloneMeta(meta));
-    setStatus(meta.capped ? 'CAPPED' : 'OK');
+    setStatusFromMeta(meta);
   } else {
     metaCache.delete(slotId);
     setStatus('OK');
   }
   return meta;
+}
+
+export async function getTraceCheckpoint(slotId: string): Promise<{
+  runId: string;
+  checkpointId: string;
+  turn: number;
+  phase: string;
+  lastCommittedEventSequence: number | null;
+  complete: boolean;
+  terminalCause: string | null;
+  includesPlayerPhase: boolean;
+  pendingTransition: boolean;
+  verified: boolean;
+} | null> {
+  const { meta, gameplaySegments } = await readRun(slotId);
+  if (!meta || gameplaySegments.length === 0) return null;
+  const latest = gameplaySegments[gameplaySegments.length - 1];
+  const boundary = latest.boundaries[latest.boundaries.length - 1];
+  if (!boundary) return null;
+  return {
+    runId: meta.runId,
+    checkpointId: boundary.stateToken,
+    turn: boundary.turn,
+    phase: boundary.gamePhase,
+    lastCommittedEventSequence: boundary.lastCommittedEventSequence ?? null,
+    complete: !boundary.pendingTransition,
+    terminalCause: boundary.terminalCause,
+    includesPlayerPhase: boundary.includesPlayerPhase,
+    pendingTransition: boundary.pendingTransition,
+    verified: true,
+  };
 }
 
 /** Marks a run's trace as sealed so deleteSlot leaves it alone. */
@@ -601,13 +758,67 @@ export async function deleteRun(slotId: string): Promise<void> {
   }
 }
 
-export async function deleteTurnsAfter(slotId: string, turn: number): Promise<void> {
+export async function deleteTurnsAfter(
+  slotId: string,
+  turn: number,
+  checkpoint?: { lastCommittedEventSequence: number | null },
+): Promise<void> {
   if (!idbAvailable()) return;
   try {
-    const { meta, chunks } = await readRun(slotId);
-    if (!meta && chunks.length === 0) return;
+    const { meta, chunks, gameplaySegments } = await readRun(slotId);
+    if (!meta && chunks.length === 0 && gameplaySegments.length === 0) return;
     const keptChunks = chunks.filter((chunk) => chunk.turn <= turn);
     const rebuiltMeta = rebuildMeta(slotId, meta, keptChunks);
+    const keptGameplay = gameplaySegments
+      .filter((segment) => segment.turn <= turn)
+      .map((segment) => {
+        if (segment.turn !== turn || checkpoint?.lastCommittedEventSequence == null) return segment;
+        const events = segment.events.filter((event) => event.sequence <= checkpoint.lastCommittedEventSequence!);
+        const retainedIds = new Set(events.map((event) => event.commitId));
+        return {
+          ...segment,
+          events,
+          commitIds: segment.commitIds.filter((id) => retainedIds.has(id)),
+          boundaries: segment.boundaries.filter(
+            (boundary) => boundary.lastCommittedEventSequence <= checkpoint.lastCommittedEventSequence!,
+          ),
+        };
+      })
+      .filter((segment) => segment.events.length > 0 || segment.boundaries.length > 0);
+    const hadTerminalBoundary = gameplaySegments.some((segment) =>
+      segment.boundaries.some((boundary) =>
+        boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
+      ),
+    );
+    const keptTerminalBoundary = keptGameplay.some((segment) =>
+      segment.boundaries.some((boundary) =>
+        boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
+      ),
+    );
+    if (rebuiltMeta) {
+      rebuiltMeta.gameplayLastEventSequence = keptGameplay.reduce(
+        (max, segment) => segment.events.reduce((innerMax, event) => Math.max(innerMax, event.sequence), max),
+        0,
+      );
+      rebuiltMeta.gameplayEventCount = keptGameplay.reduce((sum, segment) => sum + segment.events.length, 0);
+      rebuiltMeta.gameplayByteEstimate = keptGameplay.reduce((sum, segment) => sum + estimateSerializedBytes(segment), 0);
+      rebuiltMeta.gameplayEventByteEstimate = keptGameplay.reduce(
+        (sum, segment) => segment.events.reduce((innerSum, event) => innerSum + estimateSerializedBytes(event), sum),
+        0,
+      );
+      rebuiltMeta.gameplayCapped = keptGameplay.some((segment) =>
+        Object.values(segment.coverage).some((coverage) => coverage === 'capped'),
+      );
+      rebuiltMeta.gameplayCapBytes = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+      rebuiltMeta.firstGameplayTurn = keptGameplay[0]?.turn ?? -1;
+      rebuiltMeta.lastGameplayTurn = keptGameplay[keptGameplay.length - 1]?.turn ?? -1;
+      if (rebuiltMeta.sealed && (rebuiltMeta.endTurn > turn || (hadTerminalBoundary && !keptTerminalBoundary))) {
+        rebuiltMeta.sealed = false;
+        rebuiltMeta.outcome = null;
+        rebuiltMeta.endTurn = -1;
+        rebuiltMeta.sealedAt = 0;
+      }
+    }
     const db = await openSaveDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
@@ -626,9 +837,14 @@ export async function deleteTurnsAfter(slotId: string, turn: number): Promise<vo
         if (key === getTraceMetaKey(slotId)) {
           store.delete(cursor.primaryKey);
         } else {
-          const turnText = key.slice(slotId.length + 1);
-          if (parseInt(turnText, 10) > turn) {
-            store.delete(cursor.primaryKey);
+          const gameplayPrefix = `${slotId}:gameplay:`;
+          if (key.startsWith(gameplayPrefix)) {
+            const segment = keptGameplay.find((entry) => entry.key === key);
+            if (!segment) store.delete(cursor.primaryKey);
+            else store.put(segment);
+          } else {
+            const turnText = key.slice(slotId.length + 1);
+            if (parseInt(turnText, 10) > turn) store.delete(cursor.primaryKey);
           }
         }
         cursor.continue();
@@ -639,7 +855,7 @@ export async function deleteTurnsAfter(slotId: string, turn: number): Promise<vo
     });
     if (rebuiltMeta) {
       metaCache.set(slotId, cloneMeta(rebuiltMeta));
-      setStatus(rebuiltMeta.capped ? 'CAPPED' : 'OK');
+      setStatusFromMeta(rebuiltMeta);
     } else {
       metaCache.delete(slotId);
       setStatus('OK');

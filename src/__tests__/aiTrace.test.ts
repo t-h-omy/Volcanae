@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { createInitialSpecialists } from '../specialistSystem';
-import { deleteSlot, getSlotMeta, openSaveDb, saveSlot } from '../saveSystem';
+import { deleteSlot, getSlotCheckpoint, getSlotMeta, openSaveDb, saveSlot } from '../saveSystem';
 import { runEnemyTurn, ENEMY_ACTION_TYPES } from '../enemySystem';
 import { AI_TRACE, BUILDING_DEFINITIONS, MAP, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import {
@@ -16,11 +16,13 @@ import {
 import {
   appendChunk,
   deleteTurnsAfter,
+  getTraceCheckpoint,
   getTraceStatus,
   listSealedRuns,
   pruneSealedRuns,
   readMeta,
   readRun,
+  recordGameplayCommit,
   sealRun,
 } from '../aiTraceStore';
 import {
@@ -607,6 +609,55 @@ describe('aiTrace recorder', () => {
     expect(chunks.map((chunk) => chunk.turn)).toEqual([1]);
   });
 
+  it('unseals a terminal run when rollback removes its terminal boundary', async () => {
+    const slotId = 'slot_rollback_terminal_trace';
+    await saveSlot({ id: slotId, name: 'Rollback terminal', state: makeState({ turn: 1 }) });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'SAVE_BOUNDARY',
+      payload: {},
+      commitId: 'player-checkpoint',
+      boundary: {
+        turn: 1,
+        phase: 'PLAYER',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken: 'player-checkpoint',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 2,
+      phase: 'TRANSITION',
+      kind: 'TERMINAL',
+      payload: { cause: 'ENEMY' },
+      commitId: 'terminal-event',
+      boundary: {
+        turn: 2,
+        phase: 'TRANSITION',
+        gamePhase: GamePhase.GAME_OVER,
+        stateToken: 'terminal-checkpoint',
+        lastCommittedEventSequence: 1,
+        state: { units: [], buildings: [] },
+        terminalCause: 'ENEMY',
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await sealRun(slotId, 'DEFEAT', 2);
+
+    await deleteTurnsAfter(slotId, 1, { lastCommittedEventSequence: 1 });
+
+    expect((await readMeta(slotId))?.sealed).toBe(false);
+    expect(await listSealedRuns()).not.toContainEqual(expect.objectContaining({ slotId }));
+  });
+
   it('rollback removes future death and maximum-level metadata without changing the unit index', async () => {
     const slotId = 'slot_identity_rollback';
     const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 3, { level: 2 });
@@ -690,8 +741,277 @@ describe('aiTrace recorder', () => {
   it('sets STOPPED_QUOTA on write failure and does not throw into the caller', async () => {
     const spy = vi.spyOn(saveSystem, 'openSaveDb').mockRejectedValue(new DOMException('quota', 'QuotaExceededError'));
     await expect(appendChunk('slot_quota', makeChunk('slot_quota', 1, [1, 1, 0, 0, 1, null, [0], 0, 0, 0, 0, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0, [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null]))).resolves.toBeUndefined();
+    await expect(recordGameplayCommit({
+      slotId: 'slot_quota',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { committed: true },
+    })).resolves.toBeUndefined();
     expect(getTraceStatus()).toBe('STOPPED_QUOTA');
     spy.mockRestore();
+  });
+
+  it('isolates gameplay streams by slot and marks disabled coverage explicitly', async () => {
+    await recordGameplayCommit({
+      slotId: 'slot_enabled',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { action: 'move' },
+      commitId: 'same-local-id',
+    });
+    await recordGameplayCommit({
+      slotId: 'slot_disabled',
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'RECORDING_STATUS',
+      payload: { enabled: false },
+      commitId: 'same-local-id',
+      enabled: false,
+      coverage: 'disabled',
+      coverageReason: 'Recording disabled for this period.',
+    });
+
+    const enabled = await readRun('slot_enabled');
+    const disabled = await readRun('slot_disabled');
+    expect(enabled.gameplaySegments[0].events).toHaveLength(1);
+    expect(enabled.gameplaySegments[0].coverage.player).toBe('partial');
+    expect(disabled.gameplaySegments[0].coverage.enabled).toBe(false);
+    expect(disabled.gameplaySegments[0].coverage.player).toBe('disabled');
+    expect(disabled.gameplaySegments[0].coverage.reasons).toContain('Recording disabled for this period.');
+  });
+
+  it('quantifies gameplay storage for a 175-turn mobile-sized action stream', async () => {
+    const slotId = 'slot_gameplay_mobile_sized';
+    const turns = 175;
+    const actionsPerTurn = 20;
+    for (let turn = 1; turn <= turns; turn += 1) {
+      for (let action = 0; action < actionsPerTurn; action += 1) {
+        await recordGameplayCommit({
+          slotId,
+          turn,
+          phase: 'PLAYER',
+          kind: 'STATE_PATCH',
+          payload: {
+            changes: {
+              [`unit-${action}`]: {
+                position: { x: action % MAP.GRID_WIDTH, y: turn % MAP.GRID_HEIGHT },
+                hp: 10 - (action % 4),
+              },
+            },
+          },
+          commitId: `${turn}-${action}`,
+        });
+      }
+    }
+
+    const { meta, gameplaySegments } = await readRun(slotId);
+    const serializedBytes = gameplaySegments.reduce(
+      (sum, segment) => sum + new TextEncoder().encode(JSON.stringify(segment)).byteLength,
+      0,
+    );
+    expect(meta?.gameplayEventCount).toBe(turns * actionsPerTurn);
+    expect(meta?.gameplayByteEstimate).toBe(serializedBytes);
+    expect(meta?.gameplayByteEstimate).toBeLessThan(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES);
+  });
+
+  it('caps detailed gameplay bytes without dropping a boundary or hiding the coverage gap', async () => {
+    const slotId = 'slot_gameplay_capped';
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'TRANSITION',
+      kind: 'SAVE_BOUNDARY',
+      payload: { details: 'x'.repeat(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES) },
+      commitId: 'over-cap-boundary',
+      boundary: {
+        turn: 1,
+        phase: 'TRANSITION',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken: 'boundary-kept-after-cap',
+        lastCommittedEventSequence: 0,
+        state: { units: [], buildings: [] },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+
+    const { meta, gameplaySegments } = await readRun(slotId);
+    expect(gameplaySegments[0].events).toHaveLength(0);
+    expect(gameplaySegments[0].boundaries).toHaveLength(1);
+    expect(gameplaySegments[0].coverage.transition).toBe('capped');
+    expect(meta?.gameplayCapped).toBe(true);
+    expect(meta?.gameplayCapBytes).toBe(AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES);
+    expect(getTraceStatus()).toBe('CAPPED');
+  });
+
+  it('correlates a T176 player checkpoint with a preceding T175 AI summary', async () => {
+    const slotId = 'slot_gameplay_checkpoint';
+    const t175 = makeState({ turn: 175 });
+    await saveSlot({ id: slotId, name: 'checkpoint', state: t175 });
+    const aiChunk = makeChunk(slotId, 175, [
+      175, 1, 0, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    await appendChunk(slotId, aiChunk);
+    const t176Boundary = {
+      turn: 176,
+      phase: 'PLAYER' as const,
+      gamePhase: GamePhase.PLAYER_TURN,
+      stateToken: 'checkpoint-t176',
+      lastCommittedEventSequence: 0,
+      state: { units: [], buildings: [], resources: {} },
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    };
+    await recordGameplayCommit({
+      slotId,
+      turn: 176,
+      phase: 'PLAYER',
+      kind: 'SAVE_BOUNDARY',
+      payload: { savedState: true },
+      commitId: t176Boundary.stateToken,
+      boundary: t176Boundary,
+    });
+    const checkpoint = await getTraceCheckpoint(slotId);
+    const savedT176 = makeState({ turn: 176 });
+    await saveSlot({ id: slotId, name: 'checkpoint', state: savedT176, checkpoint: checkpoint ?? undefined });
+
+    expect((await readRun(slotId)).chunks.map((chunk) => chunk.turn)).toEqual([175]);
+    expect(await getSlotCheckpoint(slotId)).toMatchObject({
+      runId: checkpoint?.runId,
+      turn: 176,
+      phase: GamePhase.PLAYER_TURN,
+      lastCommittedEventSequence: checkpoint?.lastCommittedEventSequence,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+      verified: true,
+    });
+  });
+
+  it('persists terminal enemy cause and a terminal player action without an AI chunk', async () => {
+    const slotId = 'slot_terminal_player';
+    await saveSlot({ id: slotId, name: 'terminal', state: makeState({ turn: 34 }) });
+    const boundary = {
+      turn: 34,
+      phase: 'TRANSITION' as const,
+      gamePhase: GamePhase.GAME_OVER,
+      stateToken: 'terminal-enemy-boundary',
+      lastCommittedEventSequence: 0,
+      state: { units: [], buildings: [] },
+      terminalCause: 'ENEMY',
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    };
+    await recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'PLAYER',
+      kind: 'COMMITTED_EVENTS',
+      payload: { events: [{ type: 'PLAYER_ATTACK', attackerId: 'player', defenderId: 'last-stronghold' }] },
+      commitId: 'terminal-action',
+      boundary,
+    });
+    const { meta, chunks, gameplaySegments } = await readRun(slotId);
+    expect(meta?.firstTurn).toBe(-1);
+    expect(chunks).toHaveLength(0);
+    expect(gameplaySegments[0].events[0]).toMatchObject({
+      phase: 'PLAYER',
+      kind: 'COMMITTED_EVENTS',
+      sequence: 1,
+    });
+    expect(gameplaySegments[0].boundaries[0]).toMatchObject({
+      turn: 34,
+      gamePhase: GamePhase.GAME_OVER,
+      terminalCause: 'ENEMY',
+      includesPlayerPhase: true,
+      pendingTransition: false,
+      lastCommittedEventSequence: 1,
+    });
+  });
+
+  it('deduplicates repeated commits and rewinds only events after the same-turn checkpoint', async () => {
+    const slotId = 'slot_gameplay_rollback';
+    await saveSlot({ id: slotId, name: 'rollback', state: makeState({ turn: 34 }) });
+    const write = (commitId: string, stateToken: string) => recordGameplayCommit({
+      slotId,
+      turn: 34,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { action: commitId },
+      commitId,
+      boundary: {
+        turn: 34,
+        phase: 'PLAYER',
+        gamePhase: GamePhase.PLAYER_TURN,
+        stateToken,
+        lastCommittedEventSequence: 0,
+        state: { action: commitId },
+        terminalCause: null,
+        includesPlayerPhase: true,
+        pendingTransition: false,
+      },
+    });
+    await write('action-1', 'checkpoint-1');
+    await write('action-1', 'checkpoint-1');
+    await write('action-2', 'checkpoint-2');
+    await deleteTurnsAfter(slotId, 34, { lastCommittedEventSequence: 1 });
+    let timeline = await readRun(slotId);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.commitId)).toEqual(['action-1']);
+    await write('replayed-action-2', 'replay-checkpoint');
+    timeline = await readRun(slotId);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(timeline.gameplaySegments[0].events.map((event) => event.commitId)).toEqual([
+      'action-1',
+      'replayed-action-2',
+    ]);
+    expect(timeline.meta?.gameplayEventCount).toBe(2);
+  });
+
+  it('keeps gameplay events independently available beyond the AI-row cap across 175 turns', async () => {
+    const slotId = 'slot_gameplay_175';
+    await saveSlot({ id: slotId, name: 'long run', state: makeState({ turn: 1 }) });
+    for (let turn = 1; turn <= 175; turn += 1) {
+      await recordGameplayCommit({
+        slotId,
+        turn,
+        phase: turn === 175 ? 'PLAYER' : 'TRANSITION',
+        kind: 'STATE_PATCH',
+        payload: { turn },
+        commitId: `turn-${turn}`,
+      });
+    }
+    const aiChunk = makeChunk(slotId, 1, [
+      1, 1, 0, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    aiChunk.rows = Array.from({ length: AI_TRACE.MAX_ROWS }, () => [...aiChunk.rows[0]] as AiRow);
+    await appendChunk(slotId, aiChunk);
+    const oversizedAiChunk = makeChunk(slotId, 2, [
+      2, 1, 1, 0, 1, null, [0], 0, 0, 1, 1, 10, 0, -1, -1, -1, -1, 0, -1, 0, '', 0, 0, 0,
+      [0, 0, 0, 0, 0, -1, 0, -1], -1, null, null,
+    ]);
+    await appendChunk(slotId, oversizedAiChunk);
+    await recordGameplayCommit({
+      slotId,
+      turn: 175,
+      phase: 'TRANSITION',
+      kind: 'FINAL_TRANSITION',
+      payload: { afterAiRowCap: true },
+      commitId: 'after-ai-cap',
+    });
+
+    const { meta, chunks, gameplaySegments } = await readRun(slotId);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].rows).toHaveLength(AI_TRACE.MAX_ROWS);
+    expect(meta?.capped).toBe(true);
+    expect(gameplaySegments.reduce((sum, segment) => sum + segment.events.length, 0)).toBe(176);
+    expect(meta?.gameplayByteEstimate).toBeGreaterThan(0);
+    expect(meta?.firstGameplayTurn).toBe(1);
+    expect(meta?.lastGameplayTurn).toBe(175);
   });
 
   it('caps recording at MAX_ROWS without losing stored rows', async () => {
