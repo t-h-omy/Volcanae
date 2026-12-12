@@ -753,6 +753,46 @@ describe('aiTrace recorder', () => {
     spy.mockRestore();
   });
 
+  it('exports unavailable coverage after a failed write within an otherwise recorded period', async () => {
+    const slotId = 'slot_unavailable_interval';
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 1 },
+      commitId: 'turn-1',
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 3,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 3 },
+      commitId: 'turn-3',
+    });
+    const openSpy = vi.spyOn(saveSystem, 'openSaveDb').mockRejectedValue(
+      new DOMException('quota', 'QuotaExceededError'),
+    );
+    await recordGameplayCommit({
+      slotId,
+      turn: 2,
+      phase: 'PLAYER',
+      kind: 'STATE_PATCH',
+      payload: { turn: 2 },
+      commitId: 'turn-2',
+    });
+    openSpy.mockRestore();
+
+    const result = await buildTraceExport(slotId, 'full');
+    const json = JSON.parse(await result!.blob.text()) as {
+      meta: { traceWriteStatus: string };
+      gameplay: { coverageIntervals: Array<{ turn: number; player: string }> };
+    };
+    expect(json.meta.traceWriteStatus).toBe('STOPPED_QUOTA');
+    expect(json.gameplay.coverageIntervals.find((entry) => entry.turn === 2)?.player).toBe('unavailable');
+  });
+
   it('isolates gameplay streams by slot and marks disabled coverage explicitly', async () => {
     await recordGameplayCommit({
       slotId: 'slot_enabled',
@@ -959,6 +999,8 @@ describe('aiTrace recorder', () => {
       lastCommittedEventSequence: 0,
       state: { units: [], buildings: [] },
       terminalCause: 'ENEMY',
+      runCompleted: true,
+      runOutcome: 'DEFEAT' as const,
       includesPlayerPhase: true,
       pendingTransition: false,
     };
@@ -983,9 +1025,16 @@ describe('aiTrace recorder', () => {
       turn: 34,
       gamePhase: GamePhase.GAME_OVER,
       terminalCause: 'ENEMY',
+      runCompleted: true,
+      runOutcome: 'DEFEAT',
       includesPlayerPhase: true,
       pendingTransition: false,
       lastCommittedEventSequence: 1,
+    });
+    expect(await getTraceCheckpoint(slotId)).toMatchObject({
+      runCompleted: true,
+      runOutcome: 'DEFEAT',
+      terminalCause: 'ENEMY',
     });
   });
 
@@ -1214,6 +1263,8 @@ describe('aiTrace recorder', () => {
       verified: true,
       includesPlayerPhase: true,
       pendingTransition: false,
+      runCompleted: false,
+      runOutcome: null,
     });
     expect(gameplaySegments[0].coverage.enabled).toBe(false);
     expect(gameplaySegments[0].coverage.player).toBe('disabled');

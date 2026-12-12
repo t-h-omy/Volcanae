@@ -597,6 +597,16 @@ export async function saveSlotStrict(args: {
             state.phase === 'PLAYER_TURN' || state.phase === 'GAME_OVER' || state.phase === 'VICTORY'
           ),
           terminalCause: supplied?.terminalCause ?? state.gameOverCause ?? null,
+          runCompleted: supplied?.runCompleted ?? (
+            state.phase === 'GAME_OVER' || state.phase === 'VICTORY'
+          ),
+          runOutcome: supplied?.runOutcome ?? (
+            state.phase === 'VICTORY'
+              ? 'VICTORY'
+              : state.phase === 'GAME_OVER'
+                ? 'DEFEAT'
+                : null
+          ),
           includesPlayerPhase: supplied?.includesPlayerPhase ?? state.phase === 'PLAYER_TURN',
           pendingTransition: supplied?.pendingTransition ?? state.phase === 'ENEMY_TURN',
           verified: supplied?.verified ?? false,

@@ -258,6 +258,8 @@ export interface GameplayBoundarySnapshot {
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
   terminalCause: string | null;
+  runCompleted?: boolean;
+  runOutcome?: 'VICTORY' | 'DEFEAT' | null;
   includesPlayerPhase: boolean;
   pendingTransition: boolean;
 }
@@ -289,6 +291,8 @@ export interface TraceCheckpoint {
   lastCommittedEventSequence: number | null;
   complete: boolean;
   terminalCause: string | null;
+  runCompleted?: boolean;
+  runOutcome?: 'VICTORY' | 'DEFEAT' | null;
   includesPlayerPhase: boolean;
   pendingTransition: boolean;
   verified: boolean;

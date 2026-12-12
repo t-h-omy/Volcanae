@@ -34,7 +34,8 @@ function setStatus(status: AiTraceStatus): void {
   useAiTraceStatusStore.setState({ status });
 }
 
-function setStatusFromMeta(meta: AiTraceMeta): void {
+function setStatusFromMeta(meta: AiTraceMeta, successfulWrite = false): void {
+  if (!successfulWrite && getTraceStatus() === 'STOPPED_QUOTA') return;
   setStatus(meta.capped || meta.gameplayCapped ? 'CAPPED' : 'OK');
 }
 
@@ -317,7 +318,10 @@ export function recordGameplayCommit(args: {
   }
   const safeArgs = { ...args, payload: safePayload, boundary: safeBoundary, commitId };
   return serializedGameplayWrite(safeArgs.slotId, async () => {
-    if (!idbAvailable()) return;
+    if (!idbAvailable()) {
+      setStatus('STOPPED_QUOTA');
+      return;
+    }
     try {
       const savedCheckpoint = await getSlotCheckpoint(safeArgs.slotId);
       const db = await openSaveDb();
@@ -445,7 +449,7 @@ export function recordGameplayCommit(args: {
         tx.oncomplete = () => {
           if (nextMeta) {
             metaCache.set(safeArgs.slotId, cloneMeta(nextMeta));
-            setStatusFromMeta(nextMeta);
+            setStatusFromMeta(nextMeta, true);
           }
           resolve();
         };
@@ -459,7 +463,10 @@ export function recordGameplayCommit(args: {
 }
 
 async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void> {
-  if (!idbAvailable()) return;
+  if (!idbAvailable()) {
+    setStatus('STOPPED_QUOTA');
+    return;
+  }
   try {
     const cachedMeta = metaCache.get(slotId);
     const existingMeta = cachedMeta ?? await loadMetaRecord(slotId);
@@ -480,7 +487,7 @@ async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void
       tx.oncomplete = () => {
         if (savedMeta) {
           metaCache.set(slotId, cloneMeta(savedMeta));
-          setStatusFromMeta(savedMeta);
+          setStatusFromMeta(savedMeta, true);
         }
         resolve();
       };
@@ -550,7 +557,10 @@ export async function readRun(slotId: string): Promise<{
   gameplaySegments: GameplayTraceSegment[];
 }> {
   await flushTraceWrites(slotId);
-  if (!idbAvailable()) return { meta: null, chunks: [], gameplaySegments: [] };
+  if (!idbAvailable()) {
+    setStatus('STOPPED_QUOTA');
+    return { meta: null, chunks: [], gameplaySegments: [] };
+  }
   try {
     const db = await openSaveDb();
     return await new Promise<{
@@ -606,13 +616,14 @@ export async function readRun(slotId: string): Promise<{
           setStatusFromMeta(meta);
         } else {
           metaCache.delete(slotId);
-          setStatus('OK');
+          if (getTraceStatus() !== 'STOPPED_QUOTA') setStatus('OK');
         }
         resolve({ meta, chunks, gameplaySegments });
       };
       tx.onerror = () => reject(tx.error);
     });
   } catch {
+    setStatus('STOPPED_QUOTA');
     return { meta: null, chunks: [], gameplaySegments: [] };
   }
 }
@@ -624,7 +635,7 @@ export async function readMeta(slotId: string): Promise<AiTraceMeta | null> {
     setStatusFromMeta(meta);
   } else {
     metaCache.delete(slotId);
-    setStatus('OK');
+    if (getTraceStatus() !== 'STOPPED_QUOTA') setStatus('OK');
   }
   return meta;
 }
@@ -637,6 +648,8 @@ export async function getTraceCheckpoint(slotId: string): Promise<{
   lastCommittedEventSequence: number | null;
   complete: boolean;
   terminalCause: string | null;
+  runCompleted: boolean;
+  runOutcome: 'VICTORY' | 'DEFEAT' | null;
   includesPlayerPhase: boolean;
   pendingTransition: boolean;
   verified: boolean;
@@ -654,6 +667,14 @@ export async function getTraceCheckpoint(slotId: string): Promise<{
     lastCommittedEventSequence: boundary.lastCommittedEventSequence ?? null,
     complete: !boundary.pendingTransition,
     terminalCause: boundary.terminalCause,
+    runCompleted: boundary.runCompleted ??
+      (boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY'),
+    runOutcome: boundary.runOutcome ??
+      (boundary.gamePhase === 'VICTORY'
+        ? 'VICTORY'
+        : boundary.gamePhase === 'GAME_OVER'
+          ? 'DEFEAT'
+          : null),
     includesPlayerPhase: boundary.includesPlayerPhase,
     pendingTransition: boundary.pendingTransition,
     verified: true,

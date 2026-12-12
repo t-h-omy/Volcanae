@@ -518,6 +518,8 @@ function makeGameplayBoundary(
   lastCommittedEventSequence: number;
   state: Record<string, unknown>;
   terminalCause: string | null;
+  runCompleted: boolean;
+  runOutcome: 'VICTORY' | 'DEFEAT' | null;
   includesPlayerPhase: boolean;
   pendingTransition: boolean;
 } {
@@ -551,6 +553,12 @@ function makeGameplayBoundary(
       techFlags: [...state.techFlags],
     },
     terminalCause: state.gameOverCause,
+    runCompleted: state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY,
+    runOutcome: state.phase === GamePhase.VICTORY
+      ? 'VICTORY'
+      : state.phase === GamePhase.GAME_OVER
+        ? 'DEFEAT'
+        : null,
     includesPlayerPhase: state.phase === GamePhase.PLAYER_TURN || phase === 'PLAYER',
     pendingTransition: state.phase === GamePhase.ENEMY_TURN,
   };

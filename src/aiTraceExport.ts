@@ -49,7 +49,7 @@ const ANALYSIS_GUIDE = [
   'gameplay events use runId:turn:sequence IDs, monotonic by commit order, with stable commit IDs for idempotent writes',
   'PLAYER records committed player-phase changes, ENEMY records committed enemy resolution, and TRANSITION records phase boundaries and run transitions',
   'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
-  'save checkpoints bind runId, turn, game phase, last committed event sequence, completion status, outcome, and pending transition',
+  'save checkpoints bind runId, turn, game phase, last committed event sequence, turn completion, run completion and outcome, and pending transition',
   'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
   'complete means observed for the phase, partial means only some commits or a boundary were observed, unavailable means storage or recording prevented observation',
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
