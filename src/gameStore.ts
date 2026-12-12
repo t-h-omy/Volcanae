@@ -443,6 +443,279 @@ const GAMEPLAY_TRACE_IGNORED_KEYS = new Set([
   'phase',
 ]);
 
+interface GameplayActionDescriptor {
+  actionId: string;
+  actionKind: string;
+  turn: number;
+  phase: 'PLAYER' | 'ENEMY' | 'TRANSITION';
+  actor: {
+    id: string;
+    type: string;
+    faction: string;
+    entityKind: 'unit' | 'building';
+  };
+  target?: {
+    id: string;
+    type: string;
+    faction: string | null;
+    entityKind: 'unit' | 'building';
+  };
+  targetTile?: Position;
+  spellId?: string;
+  playerInitiated: boolean;
+}
+
+type GameplayActionResolver = () => GameplayActionDescriptor | null;
+
+function makeSpellGameplayAction(
+  actionId: string,
+  turn: number,
+  mage: Unit,
+  spellId: SpellId,
+  targetUnit: Unit | undefined,
+  targetBuilding: Building | undefined,
+  targetPosition: Position,
+): GameplayActionDescriptor {
+  const action: GameplayActionDescriptor = {
+    actionId,
+    actionKind: 'CAST_SPELL',
+    turn,
+    phase: 'PLAYER',
+    actor: { id: mage.id, type: mage.type, faction: mage.faction, entityKind: 'unit' },
+    targetTile: { ...targetPosition },
+    spellId,
+    playerInitiated: true,
+  };
+  if (targetUnit) {
+    action.target = {
+      id: targetUnit.id,
+      type: targetUnit.type,
+      faction: targetUnit.faction,
+      entityKind: 'unit',
+    };
+  } else if (targetBuilding) {
+    action.target = {
+      id: targetBuilding.id,
+      type: targetBuilding.type,
+      faction: targetBuilding.faction,
+      entityKind: 'building',
+    };
+  }
+  return action;
+}
+
+function recordCommittedGameplayLedger(
+  before: GameState,
+  after: GameState,
+  action: GameplayActionDescriptor | null,
+): void {
+  const activeSaveId = useMenuStore.getState().activeSaveId;
+  if (!activeSaveId || !useDevOptionsStore.getState().recordAiTrace) return;
+
+  const phase = action?.phase ?? (before.turn !== after.turn || before.phase !== after.phase
+    ? 'TRANSITION'
+    : before.phase === GamePhase.PLAYER_TURN
+      ? 'PLAYER'
+      : before.phase === GamePhase.ENEMY_TURN
+        ? 'ENEMY'
+        : 'TRANSITION');
+  const damage: Record<string, unknown>[] = [];
+  const exits: Record<string, unknown>[] = [];
+  const acquisitions: Record<string, unknown>[] = [];
+  const factionChanges: Record<string, unknown>[] = [];
+  const buildingDamage: Record<string, unknown>[] = [];
+  const actionId = action?.actionId ?? null;
+  const isAttack = !!action && action.actionKind.startsWith('ATTACK_');
+  const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
+  const unitsBefore = before.units ?? {};
+  const unitsAfter = after.units ?? {};
+
+  for (const id of new Set([...Object.keys(unitsBefore), ...Object.keys(unitsAfter)])) {
+    const previous = unitsBefore[id];
+    const current = unitsAfter[id];
+    if (!previous && current) {
+      acquisitions.push({
+        id,
+        type: current.type,
+        faction: current.faction,
+        turn: after.turn,
+        firstObservedTurn: after.turn,
+        spawnTurn: typeof current.recruitedOnTurn === 'number' ? current.recruitedOnTurn : null,
+        spawnTurnVerified: typeof current.recruitedOnTurn === 'number',
+        spawnBuildingId: null,
+        spawnBuildingKnown: false,
+        position: { ...current.position },
+        sourceActionId: actionId,
+      });
+      continue;
+    }
+    if (previous && !current) {
+      const creditedSource = action
+        ? id === action.actor.id
+          ? action.target ?? null
+          : action.target?.id === id
+            ? action.actor
+            : null
+        : null;
+      exits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: after.turn,
+        phase,
+        cause: action?.spellId === 'BLOOD_RUSH' && action.target?.id === id
+          ? 'sacrifice'
+          : isAttack && (id === action.actor.id || id === action.target?.id)
+            ? 'combat'
+            : damagingSpell && action.target?.id === id
+              ? 'spell'
+              : 'unknown',
+        creditedSource: action && (isAttack || damagingSpell) && creditedSource
+          ? { ...creditedSource }
+          : null,
+        actionId,
+        credited: !!creditedSource && !!action && (isAttack || damagingSpell),
+      });
+      if (isAttack || damagingSpell) {
+        damage.push({
+          actionId,
+          source: action ? { ...action.actor } : null,
+          sourceUnknown: !action,
+          target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
+          mechanism: action?.spellId ? 'spell' : id === action?.actor.id ? 'counter' : 'direct',
+          hpLost: Math.max(0, previous.stats.currentHp),
+          shieldAbsorbed: Math.max(0, previous.arcaneShieldHp ?? 0),
+          actualHpDeltaKnown: true,
+        });
+      }
+      continue;
+    }
+    if (!previous || !current) continue;
+
+    if (previous.faction !== current.faction) {
+      factionChanges.push({
+        id,
+        type: previous.type,
+        fromFaction: previous.faction,
+        toFaction: current.faction,
+        turn: after.turn,
+        phase,
+        cause: action?.spellId === 'LAVA_MOLD' ? 'conversion' : action ? 'action' : 'unknown',
+        actionId,
+      });
+    }
+    if (previous.type !== current.type) {
+      exits.push({
+        id,
+        type: previous.type,
+        faction: previous.faction,
+        turn: after.turn,
+        phase,
+        cause: 'replacement',
+        replacementType: current.type,
+        actionId,
+        creditedSource: null,
+        credited: false,
+      });
+      acquisitions.push({
+        id,
+        type: current.type,
+        faction: current.faction,
+        turn: after.turn,
+        firstObservedTurn: after.turn,
+        spawnTurn: null,
+        spawnTurnVerified: false,
+        spawnBuildingId: null,
+        spawnBuildingKnown: false,
+        replacementForType: previous.type,
+        sourceActionId: actionId,
+      });
+      continue;
+    }
+    if (previous.faction !== current.faction || previous.stats.maxHp !== current.stats.maxHp) continue;
+    const hpLost = Math.min(Math.max(0, previous.stats.currentHp), Math.max(0, previous.stats.currentHp - current.stats.currentHp));
+    if (hpLost > 0) {
+      const isCounter = !!action?.target && id === action.actor.id;
+      const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
+      const source = isCounter
+        ? action?.target ?? null
+        : isPrimaryTarget
+          ? action?.actor ?? null
+          : null;
+      damage.push({
+        actionId,
+        source,
+        sourceUnknown: !source,
+        target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
+        mechanism: isCounter ? 'counter' : isPrimaryTarget ? action?.spellId ? 'spell' : 'direct' : 'unknown',
+        hpLost,
+        shieldAbsorbed: Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0)),
+        actualHpDeltaKnown: true,
+      });
+    }
+  }
+
+  const buildingsBefore = before.buildings ?? {};
+  const buildingsAfter = after.buildings ?? {};
+  for (const id of new Set([...Object.keys(buildingsBefore), ...Object.keys(buildingsAfter)])) {
+    const previous = buildingsBefore[id];
+    const current = buildingsAfter[id];
+    if (!previous) continue;
+    const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
+    const wasNeutralized = !!current && previous.faction !== current.faction && current.hp >= previous.maxHp;
+    const hpLost = current
+      ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
+      : isAttack && isActionTarget
+        ? Math.max(0, previous.hp)
+        : 0;
+    const finalizedBuildingLoss = wasNeutralized && isActionTarget && isAttack
+      ? Math.max(0, previous.hp)
+      : hpLost;
+    if (finalizedBuildingLoss > 0) {
+      buildingDamage.push({
+        actionId,
+        source: action?.actor ?? null,
+        sourceUnknown: !action,
+        target: { id, type: previous.type, faction: previous.faction, entityKind: 'building' },
+        mechanism: 'direct',
+        hpLost: finalizedBuildingLoss,
+      });
+    }
+  }
+
+  const statsDelta = {
+    unitsKilled: after.gameStats.unitsKilled - before.gameStats.unitsKilled,
+    unitsLost: after.gameStats.unitsLost - before.gameStats.unitsLost,
+    damageDealt: after.gameStats.damageDealt - before.gameStats.damageDealt,
+    damageReceived: after.gameStats.damageReceived - before.gameStats.damageReceived,
+  };
+  if (
+    !action && damage.length === 0 && exits.length === 0 && acquisitions.length === 0 &&
+    factionChanges.length === 0 && buildingDamage.length === 0 &&
+    Object.values(statsDelta).every((value) => value === 0)
+  ) return;
+
+  recordGameplayCommit({
+    slotId: activeSaveId,
+    turn: after.turn,
+    phase,
+    kind: 'GAMEPLAY_LEDGER',
+    payload: {
+      action: action ? {
+        ...action,
+        cost: action.spellId ? Math.max(0, before.arcaneCrystals - after.arcaneCrystals) : null,
+      } : null,
+      damage,
+      buildingDamage,
+      exits,
+      acquisitions,
+      factionChanges,
+      legacyGameStatsDelta: statsDelta,
+    },
+    commitId: crypto.randomUUID(),
+  }).catch(() => undefined);
+}
+
 let suppressGameplayTraceCapture = false;
 
 function jsonSnapshot(value: unknown): unknown {
@@ -692,7 +965,10 @@ export const useGameStore = create<GameStore>()(
   immer((rawSet, get) => {
     // Single commit point for derived overcapacity tags. Reconcile in a second
     // rawSet so frozen produce() results assigned by the recipe are re-drafted.
-    const set = (recipe: (state: Draft<GameStore>) => void): void => {
+    const set = (
+      recipe: (state: Draft<GameStore>) => void,
+      resolveGameplayAction?: GameplayActionResolver,
+    ): void => {
       const before = get() as GameState;
       rawSet(recipe);
       if (!areOvercapacityTagsInSync(get())) {
@@ -727,6 +1003,9 @@ export const useGameStore = create<GameStore>()(
             coverage: 'partial',
           }).catch(() => undefined);
         }
+      }
+      if (!suppressGameplayTraceCapture) {
+        recordCommittedGameplayLedger(before, after, resolveGameplayAction?.() ?? null);
       }
     };
     return ({
@@ -1090,6 +1369,7 @@ export const useGameStore = create<GameStore>()(
       let pendingResolvedState: GameState | null = null;
       let attackerFactionCapture: string | null = null;
       let attackDamage: ReturnType<typeof resolveAttack>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -1130,6 +1410,17 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_UNIT',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: { id: attacker.id, type: attacker.type, faction: attackerFaction, entityKind: 'unit' },
+            target: { id: defender.id, type: defender.type, faction: defenderFaction, entityKind: 'unit' },
+            playerInitiated: attackerFaction === Faction.PLAYER,
+          };
+        }
 
         // Compute event fields from the resolved state
         const attackerAfter = resolvedState.units[attackerId];
@@ -1234,7 +1525,7 @@ export const useGameStore = create<GameStore>()(
         // during the combat animation.
         state.selectedUnitId = null;
         state.selectedBuildingId = null;
-      });
+      }, () => gameplayAction);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1248,6 +1539,7 @@ export const useGameStore = create<GameStore>()(
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveAttackOnBuilding>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
 
       set((state) => {
         const attacker = state.units[attackerId];
@@ -1269,6 +1561,17 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_BUILDING',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: { id: attacker.id, type: attacker.type, faction: attackerFaction, entityKind: 'unit' },
+            target: { id: building.id, type: building.type, faction: building.faction, entityKind: 'building' },
+            playerInitiated: attackerFaction === Faction.PLAYER,
+          };
+        }
 
         const attackerAfter = resolvedState.units[attackerId];
         const buildingAfter = resolvedState.buildings[buildingId];
@@ -1306,7 +1609,7 @@ export const useGameStore = create<GameStore>()(
         pendingResolvedState = resolvedState;
 
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1317,6 +1620,7 @@ export const useGameStore = create<GameStore>()(
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
       let attackDamage: ReturnType<typeof resolveBuildingAttack>;
+      let gameplayAction: GameplayActionDescriptor | null = null;
 
       set((state) => {
         const building = state.buildings[buildingId];
@@ -1346,6 +1650,22 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        if (attackDamage) {
+          gameplayAction = {
+            actionId: crypto.randomUUID(),
+            actionKind: 'ATTACK_UNIT_WITH_BUILDING',
+            turn: snapshot.turn,
+            phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+            actor: {
+              id: building.id,
+              type: building.type,
+              faction: building.faction,
+              entityKind: 'building',
+            },
+            target: { id: defender.id, type: defender.type, faction: defender.faction, entityKind: 'unit' },
+            playerInitiated: building.faction === Faction.PLAYER,
+          };
+        }
 
         const buildingAfter = resolvedState.buildings[buildingId];
         const defenderAfter = resolvedState.units[targetId];
@@ -1396,7 +1716,7 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -1406,6 +1726,7 @@ export const useGameStore = create<GameStore>()(
     buildingAttackBuilding: (attackingBuildingId: string, targetBuildingId: string) => {
       let pendingEvents: GameEvent[] | null = null;
       let pendingResolvedState: GameState | null = null;
+      let gameplayAction: GameplayActionDescriptor | null = null;
 
       set((state) => {
         const attackingBuilding = state.buildings[attackingBuildingId];
@@ -1425,6 +1746,25 @@ export const useGameStore = create<GameStore>()(
           updateDiscovery(draft);
           checkGameConditions(draft);
         });
+        gameplayAction = {
+          actionId: crypto.randomUUID(),
+          actionKind: 'ATTACK_BUILDING_WITH_BUILDING',
+          turn: snapshot.turn,
+          phase: snapshot.phase === GamePhase.ENEMY_TURN ? 'ENEMY' : 'PLAYER',
+          actor: {
+            id: attackingBuilding.id,
+            type: attackingBuilding.type,
+            faction: attackingBuilding.faction,
+            entityKind: 'building',
+          },
+          target: {
+            id: targetBuilding.id,
+            type: targetBuilding.type,
+            faction: targetBuilding.faction,
+            entityKind: 'building',
+          },
+          playerInitiated: attackingBuilding.faction === Faction.PLAYER,
+        };
 
         const attackingAfter = resolvedState.buildings[attackingBuildingId];
         const targetAfter = resolvedState.buildings[targetBuildingId];
@@ -1448,7 +1788,7 @@ export const useGameStore = create<GameStore>()(
 
         // Lock UI while animation plays
         state.phase = GamePhase.ENEMY_TURN;
-      });
+      }, () => gameplayAction);
 
       if (pendingEvents !== null && pendingResolvedState !== null) {
         enqueueCommittedGameplayEvents(pendingEvents, pendingResolvedState, { followCamera: false });
@@ -2215,9 +2555,15 @@ export const useGameStore = create<GameStore>()(
       const raisedUnits: Array<{ id: string; position: Position; revealed: boolean }> = [];
       const markedPositions: Position[] = [];
       const graveWisps: Array<{ from: Position; to: Position }> = [];
+      let gameplayAction: GameplayActionDescriptor | null = null;
       set((state) => {
         if (!state.pendingSpellCast) return;
         const { mageId, spellId } = state.pendingSpellCast;
+        const actionId = crypto.randomUUID();
+        const targetUnitIdBefore = state.grid[targetPosition.y]?.[targetPosition.x]?.unitId;
+        const targetBuildingIdBefore = state.grid[targetPosition.y]?.[targetPosition.x]?.buildingId;
+        const targetUnitBefore = targetUnitIdBefore ? state.units[targetUnitIdBefore] : undefined;
+        const targetBuildingBefore = targetBuildingIdBefore ? state.buildings[targetBuildingIdBefore] : undefined;
 
         if (spellId === 'CRYSTAL_LIGHTNING') {
           const snapshot: GameState = current(state);
@@ -2255,6 +2601,18 @@ export const useGameStore = create<GameStore>()(
           state.selectedBuildingId = null;
           state.selectedTilePos = null;
           castSpellId = spellId;
+          const actionMage = snapshot.units[mageId];
+          if (actionMage) {
+            gameplayAction = makeSpellGameplayAction(
+              actionId,
+              snapshot.turn,
+              actionMage,
+              spellId,
+              targetUnitBefore,
+              targetBuildingBefore,
+              targetPosition,
+            );
+          }
           magePosition = mage ? { ...mage.position } : null;
           crystalLightningEvents = events;
           crystalLightningResolvedState = resolvedState;
@@ -2345,6 +2703,18 @@ export const useGameStore = create<GameStore>()(
         }
 
         castSpellId = spellId;
+        const actionMage = unitsBefore[mageId];
+        if (actionMage) {
+          gameplayAction = makeSpellGameplayAction(
+            actionId,
+            state.turn,
+            actionMage,
+            spellId,
+            targetUnitBefore,
+            targetBuildingBefore,
+            targetPosition,
+          );
+        }
         const mageAfter = state.units[mageId];
         if (mageAfter) {
           magePosition = { x: mageAfter.position.x, y: mageAfter.position.y };
@@ -2385,7 +2755,7 @@ export const useGameStore = create<GameStore>()(
         state.pendingMagePortalFirstPos = null;
         updateDiscovery(state);
         checkGameConditions(state);
-      });
+      }, () => gameplayAction);
       for (const id of createdGravestoneIds) playGravestoneRise(id);
       for (const wisp of graveWisps) addGraveSoulWisp(wisp.from, wisp.to);
       for (const unit of raisedUnits) playUnitRise(unit.id, unit.position, unit.revealed);
