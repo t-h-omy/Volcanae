@@ -447,8 +447,11 @@ describe('aiTrace export', () => {
     expect(recruitmentLedger.reconciliation.status).toBe('baseline-or-checkpoint-unavailable');
   });
 
-  it('keeps every player building in gameplay boundaries without adding unreferenced buildings to the AI dictionary', async () => {
+  it('keeps every player building in gameplay boundaries and only AI-referenced buildings in its dictionary', async () => {
     const slotId = 'slot_all_player_buildings';
+    const aiChunk = buildChunks(slotId, [row({ 0: 1, 1: 1, 2: 0, 12: 2, 13: 0 })])[0];
+    aiChunk.buildings = [[0, 'ai-targeted-player-building', 'WATCHTOWER']];
+    await appendChunk(slotId, aiChunk);
     await recordGameplayCommit({
       slotId,
       turn: 1,
@@ -494,7 +497,7 @@ describe('aiTrace export', () => {
       'ai-targeted-player-building',
     ]);
     expect(json.gameplay.boundaries[0].recruitmentSnapshotStatus).toBe('observed');
-    expect(json.buildings.rows).toEqual([]);
+    expect(json.buildings.rows).toEqual([[0, 'ai-targeted-player-building', 'WATCHTOWER']]);
   });
 
   it('reports an observed discrepancy between paid recruitment events and the legacy stat delta', async () => {
