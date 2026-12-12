@@ -1,7 +1,7 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
 import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
 import { getTraceStatus, readRun } from './aiTraceStore';
-import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
+import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, RESOURCE_LEDGER_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
 
 export type TraceExportMode = 'full' | 'noTerms' | 'flaggedOnly';
@@ -56,6 +56,17 @@ const ANALYSIS_GUIDE = [
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
   'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
   'GAMEPLAY_LEDGER events are derived once from committed Zustand state, not AI decision rows or animation playback',
+  'resourceLedger is independent of AI decision rows and reports signed committed transactions, source and phase aggregates, and stock reconciliation',
+  'resourceLedger.schemaVersion identifies the optional resource-ledger schema independently of the gameplay and legacy AI schemas',
+  'resource transaction amounts are actual mutations, not income projections; upkeep due, paid, and unpaid are separate and clamped/all-or-nothing rules are preserved',
+  'resource opening and closing stocks come from observed recording-baseline and verified save-checkpoint boundaries; missing baseline or checkpoint means balance cannot be verified',
+  'resourceBalanceDiscrepancy is opening stock plus observed signed transactions minus closing stock. A nonzero value is reported and never repaired with a synthetic balancing transaction',
+  'UNCLASSIFIED_SOURCE and UNCLASSIFIED_SINK identify mutations whose precise source or sink was not available at the commit boundary',
+  'Resource source labels include BASE_PRODUCTION, KILN_BONUS, TECH_PRODUCTION, FLAT_INCOME, BUILDING_UPKEEP, UNIT_UPKEEP, SPECIALIST_UPKEEP, RECRUITMENT, CONSTRUCTION, TECH, SPELL_CAST, MARKET, MARKET_SPECIALIST, MARKET_RESTOCK, RESONANCE, ECHO_WARDEN, GRAVE_HARVEST, CRYSTAL_TOWER_KILL, EMBER_DEMON_KILL, STRONGHOLD_CAPTURE, LAVA_CONSUMPTION, CAVE_SPECIALIST_ROBBERY, GARGOYLE_RAISE, and DEBUG',
+  'Market offer exchanges are represented by separate give and gain transactions, including when both legs use the same currency',
+  'Upkeep due, actually paid, and unpaid are reported by currency. Building and unit upkeep are clamped to available stock. Specialist upkeep is paid all-or-nothing',
+  'Probabilistic production records only a realized grant. Failed rolls are not replayed for telemetry and zero-income turns are marked separately',
+  'Transactions observed at a store commit can have unknown source attribution. Their stock delta is explicit and any source gap is retained in commitDiscrepancies',
   'The canonical ledger reports clamped HP lost separately from Arcane Shield absorption, and leaves source or cause unknown when the commit does not establish provenance',
   'Player attack and spell counts include only successful committed store actions; zero-damage attacks are still actions',
   'Per-turn player damage includes phase breakdowns, and unit/building/unknown sources remain distinct',
@@ -186,6 +197,9 @@ function buildGameplayLedgerSummary(
   const buildingExits: Record<string, unknown>[] = [];
   const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
   const legacyDeltasBySequence: Array<{ sequence: number; delta: Stats }> = [];
+  const resourceTransactions: Array<Record<string, unknown> & { sequence: number; turn: number }> = [];
+  const resourceCommitDiscrepancies: Array<Record<string, unknown>> = [];
+  const resourceObservedTurns: Array<{ sequence: number; turn: number; phase: string }> = [];
   const turnStats = (turn: number): TurnStats => {
     let value = perTurn.get(turn);
     if (!value) {
@@ -253,6 +267,38 @@ function buildGameplayLedgerSummary(
             damageReceived: typeof legacyDelta.damageReceived === 'number' ? legacyDelta.damageReceived : 0,
           },
         });
+      }
+      if (Array.isArray(payload.resourceTransactions)) {
+        for (const transaction of payload.resourceTransactions as Record<string, unknown>[]) {
+          resourceTransactions.push({ ...transaction, sequence: event.sequence, turn: segment.turn });
+        }
+      }
+      const observedResourceDelta = payload.resourceStockDelta as Record<string, unknown> | undefined;
+      if (payload.resourceLedgerObserved === true) {
+        resourceObservedTurns.push({ sequence: event.sequence, turn: segment.turn, phase: event.phase });
+      }
+      if (observedResourceDelta) {
+        for (const resource of ['IRON', 'WOOD', 'CRYSTALS'] as const) {
+          const observed = observedResourceDelta[resource];
+          if (typeof observed !== 'number') continue;
+          const entries = Array.isArray(payload.resourceTransactions)
+            ? payload.resourceTransactions as Record<string, unknown>[]
+            : [];
+          const accounted = entries
+            .filter((entry) => entry.resource === resource)
+            .reduce((sum, entry) => sum + (typeof entry.amount === 'number' ? entry.amount : 0), 0);
+          if (accounted !== observed) {
+            resourceCommitDiscrepancies.push({
+              sequence: event.sequence,
+              turn: segment.turn,
+              phase: event.phase,
+              resource,
+              observedStockDelta: observed,
+              recordedTransactions: accounted,
+              discrepancy: accounted - observed,
+            });
+          }
+        }
       }
 
       const damageEntries = [
@@ -395,6 +441,8 @@ function buildGameplayLedgerSummary(
       snapshotRole: boundary.snapshotRole ?? null,
       lastCommittedEventSequence: boundary.lastCommittedEventSequence,
       gameStats: boundary.state.gameStats as Stats | undefined,
+      resources: boundary.state.resources as { iron?: number; wood?: number } | undefined,
+      crystals: typeof boundary.state.arcaneCrystals === 'number' ? boundary.state.arcaneCrystals : undefined,
     })))
     .filter((boundary) => boundary.gameStats)
     .sort((left, right) =>
@@ -403,6 +451,13 @@ function buildGameplayLedgerSummary(
   const latestCheckpoint = checkpoint?.verified
     ? boundaries.find((boundary) => boundary.stateToken === checkpoint.checkpointId) ?? null
     : null;
+  const resourceBaseline = [...boundaries]
+    .reverse()
+    .find((boundary) =>
+      boundary.snapshotRole === 'recording-baseline' &&
+      !!latestCheckpoint &&
+      boundary.lastCommittedEventSequence <= latestCheckpoint.lastCommittedEventSequence,
+    ) ?? null;
   const baseline = [...boundaries]
     .reverse()
     .find((boundary) =>
@@ -429,6 +484,68 @@ function buildGameplayLedgerSummary(
       damageReceived: latestCheckpoint.gameStats!.damageReceived - baseline.gameStats!.damageReceived,
     }
     : null;
+  const resourcesByTurn = new Map<string, Record<string, unknown>>();
+  for (const transaction of resourceTransactions) {
+    const key = JSON.stringify([
+      transaction.turn,
+      transaction.phase,
+      transaction.resource,
+      transaction.source,
+      transaction.entityId ?? null,
+      transaction.entityKind ?? null,
+    ]);
+    const row = resourcesByTurn.get(key) ?? {
+      turn: transaction.turn,
+      phase: transaction.phase,
+      resource: transaction.resource,
+      source: transaction.source,
+      entityId: transaction.entityId ?? null,
+      entityKind: transaction.entityKind ?? null,
+      amount: 0,
+      positiveIncome: 0,
+      negativeOutflow: 0,
+      upkeepDue: 0,
+      upkeepPaid: 0,
+      upkeepUnpaid: 0,
+    };
+    const amount = typeof transaction.amount === 'number' ? transaction.amount : 0;
+    row.amount = Number(row.amount) + amount;
+    if (amount > 0) row.positiveIncome = Number(row.positiveIncome) + amount;
+    if (amount < 0) row.negativeOutflow = Number(row.negativeOutflow) + Math.abs(amount);
+    for (const field of ['upkeepDue', 'upkeepPaid', 'upkeepUnpaid'] as const) {
+      if (typeof transaction[field] === 'number') row[field] = Number(row[field]) + transaction[field]!;
+    }
+    resourcesByTurn.set(key, row);
+  }
+  const resourceNames = ['IRON', 'WOOD', 'CRYSTALS'] as const;
+  const resourceBalance = Object.fromEntries(resourceNames.map((resource) => {
+    const stockAt = (boundary: typeof latestCheckpoint): number | null => {
+      if (!boundary) return null;
+      if (resource === 'CRYSTALS') return typeof boundary.crystals === 'number' ? boundary.crystals : null;
+      const value = boundary.resources?.[resource.toLowerCase() as 'iron' | 'wood'];
+      return typeof value === 'number' ? value : null;
+    };
+    const opening = stockAt(resourceBaseline);
+    const closing = stockAt(latestCheckpoint);
+    const signedTransactions = resourceTransactions
+      .filter((entry) =>
+        entry.resource === resource &&
+        !!resourceBaseline &&
+        !!latestCheckpoint &&
+        entry.sequence > resourceBaseline.lastCommittedEventSequence &&
+        entry.sequence <= latestCheckpoint.lastCommittedEventSequence,
+      )
+      .reduce((sum, entry) => sum + (typeof entry.amount === 'number' ? entry.amount : 0), 0);
+    return [resource, {
+      openingStock: opening,
+      signedTransactions,
+      closingStock: closing,
+      balanceDiscrepancy: opening !== null && closing !== null ? opening + signedTransactions - closing : null,
+      reconciliationStatus: opening !== null && closing !== null
+        ? opening + signedTransactions === closing ? 'balanced' : 'discrepancy'
+        : 'unavailable',
+    }];
+  }));
   return {
     perTurn: [...perTurn.values()].sort((a, b) => a.turn - b.turn),
     damageByActorAndVictim: [...damageByActorAndVictim.values()],
@@ -441,6 +558,26 @@ function buildGameplayLedgerSummary(
       latestCheckpoint,
       boundaryDelta: intervalDelta,
       comparisonStatus: baseline && latestCheckpoint ? 'observed-boundary-delta' : 'baseline-unavailable',
+    },
+    resourceLedger: {
+      schemaVersion: RESOURCE_LEDGER_SCHEMA_VERSION,
+      reconciliationCoverage: resourceBaseline && latestCheckpoint ? 'observed-boundary-interval' : 'baseline-or-checkpoint-unavailable',
+      recordingBaseline: resourceBaseline,
+      latestCheckpoint,
+      transactions: resourceTransactions,
+      observedTurns: resourceObservedTurns,
+      zeroIncomeTurns: resourceObservedTurns.filter((entry) =>
+        !resourceTransactions.some((transaction) =>
+          transaction.turn === entry.turn &&
+          typeof transaction.amount === 'number' &&
+          transaction.amount > 0,
+        ),
+      ),
+      coverage: 'turns listed in observedTurns have committed resource accounting; absent turns remain uncovered',
+      perTurnSourcePhase: [...resourcesByTurn.values()],
+      commitDiscrepancies: resourceCommitDiscrepancies,
+      reconciliation: resourceBalance,
+      discrepancyPolicy: 'Discrepancies remain visible; no balancing entries are synthesized.',
     },
   };
 }

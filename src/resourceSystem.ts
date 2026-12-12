@@ -18,6 +18,7 @@ import { buildingNameRef, specialistNameRef, techNameRef, unitNameRef } from './
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -446,7 +447,32 @@ function getActivePlayerBuildingTypes(
   );
 }
 
-export function collectResources(state: Draft<GameState>, events?: GameEvent[]): void {
+export function collectResources(
+  state: Draft<GameState>,
+  events?: GameEvent[],
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+): void {
+  const record = (
+    resource: 'IRON' | 'WOOD' | 'CRYSTALS',
+    amount: number,
+    source: string,
+    entityId: string | null,
+    entityKind: string | null,
+    upkeep?: { due: number; paid: number; unpaid: number },
+  ): void => {
+    resourceTransactions?.push({
+      resource,
+      amount: amount === 0 ? 0 : amount,
+      source,
+      entityId,
+      entityKind,
+      ...(upkeep ? {
+        upkeepDue: upkeep.due,
+        upkeepPaid: upkeep.paid,
+        upkeepUnpaid: upkeep.unpaid,
+      } : {}),
+    });
+  };
   for (const building of Object.values(state.buildings)) {
     // Only player-owned buildings produce resources
     if (building.faction !== Faction.PLAYER) {
@@ -461,22 +487,29 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     // Collect resources based on building type
     if (building.type === BuildingType.MINE) {
       state.resources.iron += RESOURCES.MINE_IRON_PER_TURN;
+      record('IRON', RESOURCES.MINE_IRON_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
       // Additive Charcoal Kiln bonus: each active in-range kiln adds one
       // increment to this mine (base + any KILN_BONUS specialist modifier).
       const kilnBonusCount = getMineKilnBonusCount(state, building);
       if (kilnBonusCount > 0) {
-        state.resources.iron += getKilnIronBonusPerKiln(state) * kilnBonusCount;
+        const bonus = getKilnIronBonusPerKiln(state) * kilnBonusCount;
+        state.resources.iron += bonus;
+        record('IRON', bonus, 'KILN_BONUS', building.id, 'building');
       }
     } else if (building.type === BuildingType.DEEP_MINE) {
       state.resources.iron += RESOURCES.DEEP_MINE_IRON_PER_TURN;
+      record('IRON', RESOURCES.DEEP_MINE_IRON_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
       // Additive Charcoal Kiln bonus: each active in-range kiln adds one
       // increment to this deep mine (base + any KILN_BONUS specialist modifier).
       const kilnBonusCountDeep = getMineKilnBonusCount(state, building);
       if (kilnBonusCountDeep > 0) {
-        state.resources.iron += getKilnIronBonusPerKiln(state) * kilnBonusCountDeep;
+        const bonus = getKilnIronBonusPerKiln(state) * kilnBonusCountDeep;
+        state.resources.iron += bonus;
+        record('IRON', bonus, 'KILN_BONUS', building.id, 'building');
       }
     } else if (building.type === BuildingType.WOODCUTTER) {
       state.resources.wood += RESOURCES.WOODCUTTER_WOOD_PER_TURN;
+      record('WOOD', RESOURCES.WOODCUTTER_WOOD_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
     }
 
     // Apply bonus production from unlocked tech effects (BUILDING_PRODUCTION_MOD)
@@ -484,8 +517,10 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
       if (Math.random() * 100 < mod.chancePercent) {
         if (mod.resource === ResourceType.IRON) {
           state.resources.iron += mod.amount;
+          record('IRON', mod.amount, 'TECH_PRODUCTION', building.id, 'building');
         } else if (mod.resource === ResourceType.WOOD) {
           state.resources.wood += mod.amount;
+          record('WOOD', mod.amount, 'TECH_PRODUCTION', building.id, 'building');
         }
       }
     }
@@ -497,8 +532,10 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     if (playerBuildingTypes.has(mod.requiresBuilding)) {
       if (mod.resource === ResourceType.IRON) {
         state.resources.iron += mod.amount;
+        record('IRON', mod.amount, 'FLAT_INCOME', null, 'tech');
       } else if (mod.resource === ResourceType.WOOD) {
         state.resources.wood += mod.amount;
+        record('WOOD', mod.amount, 'FLAT_INCOME', null, 'tech');
       }
     }
   }
@@ -512,13 +549,25 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     const wood = def.upkeepWood ?? 0;
     if (iron === 0 && wood === 0) continue;
     // Deduct without pushing resources below zero
+    const ironPaid = Math.min(state.resources.iron, iron);
+    const woodPaid = Math.min(state.resources.wood, wood);
     state.resources.iron = Math.max(0, state.resources.iron - iron);
     state.resources.wood = Math.max(0, state.resources.wood - wood);
+    if (iron > 0) record('IRON', -ironPaid, 'BUILDING_UPKEEP', building.id, 'building', { due: iron, paid: ironPaid, unpaid: iron - ironPaid });
+    if (wood > 0) record('WOOD', -woodPaid, 'BUILDING_UPKEEP', building.id, 'building', { due: wood, paid: woodPaid, unpaid: wood - woodPaid });
   }
 
   const unitUpkeep = computeUnitUpkeep(state);
+  const ironUnitPaid = Math.min(state.resources.iron, unitUpkeep.ironUpkeep);
+  const woodUnitPaid = Math.min(state.resources.wood, unitUpkeep.woodUpkeep);
   state.resources.iron = Math.max(0, state.resources.iron - unitUpkeep.ironUpkeep);
   state.resources.wood = Math.max(0, state.resources.wood - unitUpkeep.woodUpkeep);
+  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+    due: unitUpkeep.ironUpkeep, paid: ironUnitPaid, unpaid: unitUpkeep.ironUpkeep - ironUnitPaid,
+  });
+  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+    due: unitUpkeep.woodUpkeep, paid: woodUnitPaid, unpaid: unitUpkeep.woodUpkeep - woodUnitPaid,
+  });
 
   // Read before the tick loop decrements counters so an N-turn Resonance yields N shield ticks.
   const chamberResonatedAtTickStart = isAnyChamberResonating(state);
@@ -546,7 +595,13 @@ export function collectResources(state: Draft<GameState>, events?: GameEvent[]):
     }
 
     if (building.type === BuildingType.CRYSTAL_CHAMBER && building.isDisabledForTurns <= 0) {
-      grantArcaneCrystals(state, CRYSTAL_CHAMBER_CONFIG.CRYSTALS_PER_CHAMBER_PER_TURN);
+      grantArcaneCrystals(
+        state,
+        CRYSTAL_CHAMBER_CONFIG.CRYSTALS_PER_CHAMBER_PER_TURN,
+        'RESONANCE',
+        resourceTransactions,
+        building.id,
+      );
     }
     building.resonanceTurnsRemaining -= 1;
     if (building.type === BuildingType.CRYSTAL_CHAMBER && building.resonanceTurnsRemaining <= 0) {

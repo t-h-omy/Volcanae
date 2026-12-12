@@ -9,6 +9,7 @@ import type { GameState, TechId, TechEffect, UnitStats, StatModifier, Unit } fro
 import { Faction, BuildingType, UnitTag, TechFlag } from './types';
 import { grantArcaneShieldToAllMages } from './arcaneShieldSystem';
 import { TECH_TREE, TAG_STAT_EFFECTS, computeResearchCost, POPULATION } from './gameConfig';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 // ============================================================================
 // PICK GRANTS
@@ -19,8 +20,21 @@ import { TECH_TREE, TAG_STAT_EFFECTS, computeResearchCost, POPULATION } from './
  * @param state - Immer draft of the game state (will be mutated)
  * @param amount - Number of crystals to grant (driven by TECH config values)
  */
-export function grantArcaneCrystals(state: Draft<GameState>, amount: number): void {
+export function grantArcaneCrystals(
+  state: Draft<GameState>,
+  amount: number,
+  source: 'STRONGHOLD_CAPTURE' | 'LAVA_CONSUMPTION' | 'RESONANCE',
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+  entityId: string | null = null,
+): void {
   state.arcaneCrystals += amount;
+  resourceTransactions?.push({
+    resource: 'CRYSTALS',
+    amount,
+    source,
+    entityId,
+    entityKind: entityId ? 'building' : null,
+  });
 }
 
 // ============================================================================

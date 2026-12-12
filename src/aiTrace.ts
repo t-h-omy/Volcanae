@@ -72,6 +72,7 @@ export const TERM_CODES = Object.freeze({
 } as const);
 
 export const GAMEPLAY_TRACE_SCHEMA_VERSION = 2;
+export const RESOURCE_LEDGER_SCHEMA_VERSION = 1;
 
 export type AiRow = [
   t: number, s: number, uIdx: number, act: number,
@@ -248,6 +249,20 @@ export interface GameplayTraceEvent {
   kind: string;
   gameVersion: string;
   payload: Record<string, unknown>;
+}
+
+export interface GameplayResourceTransaction {
+  id: string;
+  resource: 'IRON' | 'WOOD' | 'CRYSTALS';
+  amount: number;
+  source: string;
+  phase: GameplayTracePhase;
+  actionId: string | null;
+  entityId: string | null;
+  entityKind: string | null;
+  upkeepDue?: number;
+  upkeepPaid?: number;
+  upkeepUnpaid?: number;
 }
 
 export interface GameplayBoundarySnapshot {

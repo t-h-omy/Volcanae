@@ -9,6 +9,7 @@ import {
   ACTION_TABLE,
   AI_ROW_COLUMNS,
   AiTraceCollector,
+  RESOURCE_LEDGER_SCHEMA_VERSION,
   getStopCode,
   type AiRow,
   type AiTraceChunk,
@@ -470,6 +471,7 @@ describe('aiTrace recorder', () => {
       arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
       pendingSpellCast: { mageId: mage.id, spellId: 'STONE_SKIN' },
     });
+
     useGameStore.getState().castSpell({ x: target.position.x, y: target.position.y });
 
     const successfulRun = await vi.waitFor(async () => {
@@ -500,6 +502,66 @@ describe('aiTrace recorder', () => {
       .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
       .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
     expect(actions).toHaveLength(1);
+  });
+
+  it('records debug resource grants and both gross legs of a market trade', async () => {
+    const slotId = 'slot_resource_transactions';
+    const trader = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    const market = makeBuilding(BuildingType.MARKET, Faction.PLAYER, 4, 7, {
+      marketOffersInitialized: true,
+      marketResourceSlots: [{
+        give: { currency: 'IRON', amount: 3 },
+        gain: { currency: 'WOOD', amount: 2 },
+      }],
+      marketSpecialistSlots: [],
+    });
+    const state = makeState({ units: [trader], buildings: [market] });
+    state.resources = { iron: 10, wood: 1 };
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(state);
+
+    useGameStore.getState().debugAddResources();
+    useGameStore.getState().openMarket(trader.id, market.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      const ledgerEvents = currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+      expect(ledgerEvents.length).toBeGreaterThanOrEqual(2);
+      return currentRun;
+    });
+    const transactions = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
+      .flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[]);
+
+    expect(transactions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ resource: 'IRON', amount: 10, source: 'DEBUG' }),
+      expect.objectContaining({ resource: 'WOOD', amount: 10, source: 'DEBUG' }),
+      expect.objectContaining({ resource: 'IRON', amount: -3, source: 'MARKET', entityId: market.id }),
+      expect.objectContaining({ resource: 'WOOD', amount: 2, source: 'MARKET', entityId: market.id }),
+    ]));
+    const marketTransactions = transactions.filter((entry) => entry.source === 'MARKET');
+    expect(marketTransactions).toHaveLength(2);
+    expect(marketTransactions.every((entry) => typeof entry.actionId === 'string')).toBe(true);
+
+    const exported = JSON.parse(await (await buildTraceExport(slotId, 'full'))!.blob.text()) as {
+      rows: unknown[];
+      gameplay: {
+        ledgerSummary: {
+          resourceLedger: {
+            schemaVersion: number;
+            transactions: Array<Record<string, unknown>>;
+            commitDiscrepancies: unknown[];
+          };
+        };
+      };
+    };
+    expect(exported.rows).toHaveLength(0);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.schemaVersion).toBe(RESOURCE_LEDGER_SCHEMA_VERSION);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.transactions).toHaveLength(4);
+    expect(exported.gameplay.ledgerSummary.resourceLedger.commitDiscrepancies).toHaveLength(0);
   });
 
   it('records shield absorption separately from actual HP loss', async () => {
