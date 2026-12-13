@@ -514,6 +514,7 @@ async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void
         }
         if (base.firstTurn < 0 && base.rowCount === 0 && !rawMeta?.gameVersion) {
           base.gameVersion = chunk.gameVersion ?? __APP_VERSION__;
+          base.recordingGameVersion = chunk.gameVersion ?? __APP_VERSION__;
         }
         if (previousChunk) {
           base.rowCount = Math.max(0, base.rowCount - previousChunk.rows.length);

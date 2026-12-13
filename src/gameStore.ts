@@ -1617,6 +1617,8 @@ export const useGameStore = create<GameStore>()(
           enabled: recordingEnabled,
           resumed: true,
           recordingBaseline: recordingEnabled,
+          loadedRosterObserved: true,
+          checkpointAssociation: checkpoint?.verified ? 'verified' : 'unavailable',
           gamePhase: resumedState.phase,
           gameStats: { ...resumedState.gameStats },
         },

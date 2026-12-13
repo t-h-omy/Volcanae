@@ -334,6 +334,7 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   slotId: string;
   runId: string;
   gameVersion: string;
+  recordingGameVersion?: string | null;
   schemaVersion: number;
   difficulty: string;
   gridWidth: number;
@@ -741,6 +742,7 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     slotId,
     runId: crypto.randomUUID(),
     gameVersion: __APP_VERSION__,
+    recordingGameVersion: __APP_VERSION__,
     schemaVersion: AI_TRACE.SCHEMA_VERSION,
     difficulty: '',
     gridWidth: 0,

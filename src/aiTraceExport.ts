@@ -1,5 +1,5 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
-import { getSlotCheckpoint, getSlotMeta, SAVE_VERSION } from './saveSystem';
+import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
 import { getTraceStatus, readRun } from './aiTraceStore';
 import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, RESOURCE_LEDGER_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceMeta, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
@@ -1500,6 +1500,13 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   const slotMeta = await getSlotMeta(slotId);
   const checkpoint = await getSlotCheckpoint(slotId);
   const gameVersionHistory = buildGameVersionHistory(meta, chunks, gameplaySegments);
+  const recordingGameVersion = meta.recordingGameVersion
+    ?? gameVersionHistory[0]?.gameVersion
+    ?? meta.gameVersion
+    ?? null;
+  const recordingGameVersionStatus = meta.recordingGameVersion || gameVersionHistory.length > 0
+    ? 'recorded'
+    : meta.gameVersion ? 'legacy-metadata-only' : 'unavailable';
   const safeSlotName = sanitizeSlotName(slotMeta?.name ?? meta.slotName ?? 'save');
   const timestamp = formatTimestamp(new Date());
   const lastTurn = meta.lastTurn >= 0
@@ -1562,9 +1569,10 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   const payload = {
     meta: {
       runId: meta.runId,
-      game: meta.gameVersion || gameVersionHistory[0]?.gameVersion || null,
+      game: recordingGameVersion,
       exportSchemaVersion: TRACE_EXPORT_SCHEMA_VERSION,
-      recordingGameVersion: meta.gameVersion || gameVersionHistory[0]?.gameVersion || null,
+      recordingGameVersion,
+      recordingGameVersionStatus,
       exportGameVersion: __APP_VERSION__,
       saveFormatVersion: slotMeta?.version ?? null,
       gameVersionHistory,
