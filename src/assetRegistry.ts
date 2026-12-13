@@ -93,6 +93,12 @@ export const ENEMY_UNIT_SPRITE: Partial<Record<UnitType, string>> = withBase({
   EMBER_DEMON: '/sprites/units/Ember_Demon_Enemy.png',
 });
 
+export function getFactionUnitSpritePath(type: UnitType, faction: Faction): string | undefined {
+  if (faction === Faction.ENEMY && ENEMY_UNIT_SPRITE[type]) return ENEMY_UNIT_SPRITE[type];
+  if (faction === Faction.PLAYER && PLAYER_UNIT_SPRITE[type]) return PLAYER_UNIT_SPRITE[type];
+  return UNIT_SPRITE[type];
+}
+
 /** Maps every BuildingType value to a sprite path (empty = missing). */
 export const BRIDGE_SPRITE = withBase({
   EW: '/sprites/buildings/bridge_vertical_100px.png',

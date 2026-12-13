@@ -907,9 +907,10 @@
 /* ── Brandmark Transform Animation ── */
 
 .unit--transforming {
-  animation: transform-to-demon 600ms ease-out forwards;
+  animation: transform-to-demon var(--brandmark-transform-duration) ease-out forwards;
   pointer-events: none;
 }
+:root.reduce-motion .unit--transforming { animation: none; }
 
 @keyframes transform-to-demon {
   0%   { filter: hue-rotate(0deg)   brightness(1);    transform: scale(1);    }

@@ -31,7 +31,7 @@ import { isFogFree } from '../terrain/fogLift';
 import { getTerrainLook } from '../terrain/terrainLook';
 import { useStatusSprite } from '../statusSpriteVariants';
 import TerrainCanvas from './TerrainCanvas';
-import { UNIT_SPRITE, TILE_SPRITE, TILE_STATUS_SPRITE, TERRAIN_RESOURCE_SPRITE, CRYSTAL_KHYRON_ACTIVE_SPRITE, ENEMY_UNIT_SPRITE, PLAYER_UNIT_SPRITE, TUNNEL_HOLE_SPRITE, TUNNEL_EARTHQUAKE_SPRITE, PORTAL_ENTRANCE_SPRITE, PORTAL_EXIT_SPRITE, MAGE_PORTAL_SPRITE, getBuildingSpritePath } from '../assetRegistry';
+import { UNIT_SPRITE, TILE_SPRITE, TILE_STATUS_SPRITE, TERRAIN_RESOURCE_SPRITE, CRYSTAL_KHYRON_ACTIVE_SPRITE, ENEMY_UNIT_SPRITE, PLAYER_UNIT_SPRITE, TUNNEL_HOLE_SPRITE, TUNNEL_EARTHQUAKE_SPRITE, PORTAL_ENTRANCE_SPRITE, PORTAL_EXIT_SPRITE, MAGE_PORTAL_SPRITE, getBuildingSpritePath, getFactionUnitSpritePath } from '../assetRegistry';
 import { isKhyronResonanceActive } from '../khyronSystem';
 import { hasUnitDebuffMarker } from '../tagPillState';
 import { isCorruptionBoundDrainActive } from '../corruptedQorkSystem';
@@ -1861,6 +1861,7 @@ function useLavaDrainHp(currentHp: number, drain: { startedAt: number; durationM
 
 function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
   const { formatNumber, t } = useText();
+  const spriteUnit = useGameStore((state) => state.units[unit.id] ?? unit);
   const drain = useTerrainTransitionStore((state) =>
     state.lavaFlow?.row === unit.position.y ? state.lavaFlow : null
   );
@@ -1883,13 +1884,9 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
 
   // Unit sprite selection — faction-specific overrides take priority over UNIT_SPRITE.
   const unitSpritePath =
-    unit.type === UnitType.CRYSTAL_KHYRON && isKhyronResonanceActive(unit)
+    spriteUnit.type === UnitType.CRYSTAL_KHYRON && isKhyronResonanceActive(spriteUnit)
       ? CRYSTAL_KHYRON_ACTIVE_SPRITE
-      : unit.faction === Faction.ENEMY && ENEMY_UNIT_SPRITE[unit.type]
-      ? ENEMY_UNIT_SPRITE[unit.type]
-      : unit.faction === Faction.PLAYER && PLAYER_UNIT_SPRITE[unit.type]
-        ? PLAYER_UNIT_SPRITE[unit.type]
-        : UNIT_SPRITE[unit.type];
+      : getFactionUnitSpritePath(spriteUnit.type, spriteUnit.faction);
   const [unitSpriteError, setUnitSpriteError] = useState(false);
   const [prevUnitSpritePath, setPrevUnitSpritePath] = useState(unitSpritePath);
   if (unitSpritePath !== prevUnitSpritePath) {
@@ -2063,6 +2060,7 @@ function UnitBadge({ unit, tileSize }: { unit: Unit; tileSize: number }) {
           '--hit-shake-duration': `${ANIMATION.HIT_SHAKE_DURATION_MS}ms`,
           '--die-flash-duration': `${ANIMATION.DIE_FLASH_DURATION_MS}ms`,
           '--die-fade-duration': `${ANIMATION.DIE_FADE_DURATION_MS}ms`,
+          '--brandmark-transform-duration': `${ANIMATION.BRANDMARK_TRANSFORM_MS}ms`,
           '--levelup-anim-duration': `${ANIMATION.LEVEL_UP_ANIM_DURATION_MS}ms`,
           ...(anim?.type === 'RISE' && { '--unit-rise-duration': `${ANIMATION.UNIT_RISE_MS}ms` }),
           '--levelup-scale-peak': ANIMATION.LEVEL_UP_SCALE_PEAK,

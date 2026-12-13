@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
+import { generateInitialGameState } from '../mapGenerator';
 import { resolveAttack } from '../combatSystem';
+import { prepareBrandmarkDeathEvents } from '../gameStore';
+import { finishQueueResolution } from '../useAnimationEngine';
 import { useGameStore } from '../gameStore';
 import { Faction, TileType, UnitTag, UnitType } from '../types';
 import type { GameEvent } from '../gameEvents';
@@ -209,5 +212,129 @@ describe('Brandmark transform placement', () => {
     expect(state.grid[5][4].unitId).toBe(attackerId);
     expect(state.units[attackerId]?.position).toEqual({ x: 4, y: 5 });
     expect(state.units[defenderId]).toBeUndefined();
+  });
+
+  it('adds a death presentation event for deferred end-turn transforms and predicts alternate spawns', () => {
+    const branded = makeUnit(
+      'brandmarked_tick',
+      UnitType.SPEARMAN,
+      Faction.PLAYER,
+      4,
+      5,
+      { currentHp: 0 },
+      [UnitTag.BRANDMARKED],
+    );
+    const previousState = makeState([branded]);
+    const resolvedState = makeState([branded]);
+    resolvedState.grid[5][4].isLava = true;
+    resolvedState.pendingBrandmarkTransforms = [{
+      unitId: branded.id,
+      position: { ...branded.position },
+    }];
+    const damage: GameEvent = {
+      type: 'TILE_DAMAGE',
+      unitId: branded.id,
+      position: branded.position,
+      amount: branded.stats.maxHp,
+      damageSource: 'TAG',
+    };
+
+    const prepared = prepareBrandmarkDeathEvents([damage], resolvedState, previousState);
+    const damageIndex = prepared.findIndex((event) => event.type === 'TILE_DAMAGE');
+    const death = prepared[damageIndex + 1];
+
+    expect(death).toMatchObject({
+      type: 'UNIT_DEATH',
+      unitId: branded.id,
+      brandmarkSpawnPosition: { x: 3, y: 5 },
+    });
+  });
+
+  it('assigns distinct replacement tiles to consecutive deferred Brandmark deaths', () => {
+    const first = makeUnit('brandmark_first', UnitType.SPEARMAN, Faction.PLAYER, 2, 5, { currentHp: 0 }, [UnitTag.BRANDMARKED]);
+    const second = makeUnit('brandmark_second', UnitType.SPEARMAN, Faction.PLAYER, 6, 5, { currentHp: 0 }, [UnitTag.BRANDMARKED]);
+    const previousState = makeState([first, second]);
+    const resolvedState = makeState([first, second]);
+    resolvedState.pendingBrandmarkTransforms = [
+      { unitId: first.id, position: { ...first.position } },
+      { unitId: second.id, position: { ...second.position } },
+    ];
+    const damageEvents: GameEvent[] = [first, second].map((unit) => ({
+      type: 'TILE_DAMAGE',
+      unitId: unit.id,
+      position: unit.position,
+      amount: unit.stats.maxHp,
+      damageSource: 'TAG',
+    }));
+
+    const prepared = prepareBrandmarkDeathEvents(damageEvents, resolvedState, previousState);
+    const deaths = prepared.filter((event) => event.type === 'UNIT_DEATH');
+
+    expect(deaths).toHaveLength(2);
+    expect(deaths.map((event) => event.type === 'UNIT_DEATH' ? event.brandmarkSpawnPosition : null))
+      .toEqual([{ x: 2, y: 5 }, { x: 6, y: 5 }]);
+  });
+
+  it('finds the secondary Brandmark demon tile when the death event has no spawn position', () => {
+    const branded = makeUnit('brandmark_pierce', UnitType.SPEARMAN, Faction.PLAYER, 5, 5, { currentHp: 0 }, [UnitTag.BRANDMARKED]);
+    const demon = makeUnit('brandmark_pierce_demon', UnitType.EMBER_DEMON, Faction.ENEMY, 6, 5);
+    const previousState = makeState([branded]);
+    const resolvedState = makeState([demon]);
+    const death: GameEvent = {
+      type: 'UNIT_DEATH',
+      unitId: branded.id,
+      position: branded.position,
+      faction: branded.faction,
+    };
+
+    const prepared = prepareBrandmarkDeathEvents([death], resolvedState, previousState);
+
+    expect(prepared[0]).toMatchObject({
+      type: 'UNIT_DEATH',
+      brandmarkSpawnPosition: { x: 6, y: 5 },
+    });
+  });
+
+  it('reconciles an animated deferred transform once without changing its spawned demon or stats', () => {
+    const initial = generateInitialGameState();
+    const position = initial.grid
+      .flat()
+      .find((tile) => !tile.unitId && !tile.isLava)!.position;
+    const branded = makeUnit(
+      'brandmark_deferred',
+      UnitType.SPEARMAN,
+      Faction.PLAYER,
+      position.x,
+      position.y,
+      { currentHp: 0 },
+      [UnitTag.BRANDMARKED],
+    );
+    initial.units[branded.id] = branded;
+    initial.grid[position.y][position.x].unitId = branded.id;
+    initial.pendingBrandmarkTransforms = [{ unitId: branded.id, position }];
+    const resolved = produce(initial, (draft) => {
+      draft.gameStats.unitsLost = 0;
+    });
+    useGameStore.setState(initial);
+    const event: GameEvent = {
+      type: 'UNIT_DEATH',
+      unitId: branded.id,
+      position,
+      faction: Faction.PLAYER,
+      brandmarkSpawnPosition: position,
+    };
+
+    useGameStore.getState().applyEvent(event);
+    const demonId = useGameStore.getState().grid[position.y][position.x].unitId!;
+    const spawnMap = new Map([[branded.id, position]]);
+    finishQueueResolution(resolved, [], spawnMap);
+
+    const finalState = useGameStore.getState();
+    expect(finalState.units[branded.id]).toBeUndefined();
+    expect(finalState.units[demonId]?.type).toBe(UnitType.EMBER_DEMON);
+    expect(finalState.units[demonId]?.faction).toBe(Faction.ENEMY);
+    expect(finalState.pendingBrandmarkTransforms).toEqual([]);
+    expect(finalState.gameStats.unitsLost).toBe(1);
+    expect(finalState.grid[position.y][position.x].unitId).toBe(demonId);
   });
 });
