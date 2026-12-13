@@ -236,25 +236,26 @@ describe('enemy XP progression simulation boundaries', () => {
       UnitType.GUARD,
       0,
       0,
-      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired - XP.KILL_UNIT,
     );
     const state = makeState([unit]);
 
     const resolved = produce(state, (draft) => {
-      draft.units[unit.id].stats.currentHp = 0;
+      grantXp(draft, unit.id, XP.KILL_UNIT, true);
+      applyUnitDamage(draft.units[unit.id], draft.units[unit.id].stats.currentHp);
+      const earnedXp = draft.units[unit.id].xp;
+      grantXp(draft, unit.id, XP.KILL_UNIT, true);
+      expect(draft.units[unit.id].xp).toBe(earnedXp);
       processEnemyLevelUps(draft);
-    });
-
-    expect(resolved.units[unit.id].level).toBe(1);
-    expect(resolved.units[unit.id].stats.currentHp).toBe(0);
-
-    const removed = produce(resolved, (draft) => {
+      expect(draft.units[unit.id].level).toBe(1);
+      expect(draft.units[unit.id].stats.currentHp).toBe(0);
       draft.grid[unit.position.y][unit.position.x].unitId = null;
       delete draft.units[unit.id];
       processEnemyLevelUps(draft);
     });
-    expect(removed.units[unit.id]).toBeUndefined();
-    expect(removed.grid[unit.position.y][unit.position.x].unitId).toBeNull();
+
+    expect(resolved.units[unit.id]).toBeUndefined();
+    expect(resolved.grid[unit.position.y][unit.position.x].unitId).toBeNull();
   });
 
   it('applies multiple banked levels to living enemies before the enemy turn actions', () => {
@@ -396,7 +397,12 @@ describe('enemy XP progression simulation boundaries', () => {
     expect(banked.units[unit.id].level).toBe(1);
 
     const manuallyLeveled = produce(banked, (draft) => {
-      applyLevelUps(draft, unit.id, computeLevelFromXp(unit.type, unit.xp), true);
+      applyLevelUps(
+        draft,
+        unit.id,
+        computeLevelFromXp(unit.type, draft.units[unit.id].xp),
+        true,
+      );
     });
     expect(manuallyLeveled.units[unit.id].level).toBe(2);
   });
