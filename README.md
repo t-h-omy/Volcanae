@@ -39,6 +39,10 @@ Gameplay and AI telemetry recording is enabled by default. Use **Record Gameplay
 
 Victory and defeat screens provide one **Save Game Data** action. It downloads a ZIP containing the final save and, when recording is enabled and telemetry is available, the combined AI trace and gameplay telemetry export. If telemetry is unavailable or recording is off, the ZIP contains only the save.
 
+## Mobile Map Controls
+
+Touch map panning begins only after moving more than 10 CSS pixels from the initial touch position, at any zoom level. Smaller movements remain taps, while an established drag stays a drag until release even if your finger returns to its starting position. Pinch zoom, long-press deselection and swipe inertia are unchanged. The threshold is an initial tuning recommendation that still needs validation on a physical touch device.
+
 ## Mobile Construction
 
 At widths up to 768 px, expanding **Construct Building** temporarily hides the selected-unit panel and **End Turn** while keeping the map visible. Tap the construction header again to restore the normal HUD. Changing units or tiles, losing construction eligibility, or opening a blocking hint or cave popup resets the menu.
