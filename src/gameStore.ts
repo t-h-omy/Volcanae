@@ -60,7 +60,7 @@ import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorrup
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
-import { getMagePath, isMageUnit } from './unitTraits';
+import { cannotReceiveHealing, getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { processPendingPortalTeleports } from './portalSystem';
@@ -655,7 +655,7 @@ function recordCommittedGameplayLedger(
   };
   const applyUnitHealing = (id: string, amount: number): void => {
     const tracked = trackedDamageState(id);
-    if (!tracked || !Number.isFinite(amount) || amount <= 0) return;
+    if (!tracked || tracked.stats.currentHp <= 0 || cannotReceiveHealing(tracked) || !Number.isFinite(amount) || amount <= 0) return;
     tracked.stats.currentHp = Math.min(tracked.stats.maxHp, tracked.stats.currentHp + amount);
   };
   const recordUnitHit = (
@@ -2796,10 +2796,11 @@ export const useGameStore = create<GameStore>()(
         unit.hasConsumedGravestoneThisTurn = true;
 
         let gainedLevel: number | null = null;
-        if (unit.level < GHOUL.MAX_LEVEL) {
+        if (unit.tags.includes(UnitTag.GRAVE_CONSUME) && unit.level < GHOUL.MAX_LEVEL) {
           gainedLevel = unit.level + 1;
           applyLevelUps(state, unitId, gainedLevel, true);
-        } else {
+        }
+        if (unit.tags.includes(UnitTag.GRAVE_HEAL) && !unit.tags.includes(UnitTag.BRANDMARKED)) {
           unit.stats.currentHp = unit.stats.maxHp;
         }
         result = { x, y, healed: unit.stats.currentHp - previousHp, level: gainedLevel };
@@ -3848,7 +3849,7 @@ export const useGameStore = create<GameStore>()(
           snapshot = produce(snapshot, (draft) => {
             for (const unit of Object.values(draft.units)) {
               if (unit.faction !== Faction.PLAYER) continue;
-              if (cannotBeHealed(unit)) continue;
+              if (unit.stats.currentHp <= 0 || cannotReceiveHealing(unit)) continue;
               if (!tookNoActionThisTurn(unit)) continue;
               if (unit.stats.currentHp >= unit.stats.maxHp) continue;
               const healedAmount = Math.min(
@@ -5225,12 +5226,11 @@ export const useGameStore = create<GameStore>()(
           case 'UNIT_HEAL': {
             const healedUnit = state.units[event.unitId];
             const position = resolveUnitPresentationPosition(state.units, event.unitId, event.position);
-            if (healedUnit) {
-              healedUnit.stats.currentHp = Math.min(
-                healedUnit.stats.maxHp,
-                healedUnit.stats.currentHp + event.amount,
-              );
-            }
+            if (!healedUnit || healedUnit.stats.currentHp <= 0 || cannotReceiveHealing(healedUnit)) break;
+            healedUnit.stats.currentHp = Math.min(
+              healedUnit.stats.maxHp,
+              healedUnit.stats.currentHp + event.amount,
+            );
             useFloaterStore.getState().addFloater({
               value: event.amount,
               x: position.x,
@@ -5245,7 +5245,7 @@ export const useGameStore = create<GameStore>()(
           case 'GRAVE_BLESSING_HEALING': {
             for (const heal of event.heals) {
               const healedUnit = state.units[heal.unitId];
-              if (!healedUnit) continue;
+              if (!healedUnit || healedUnit.stats.currentHp <= 0 || cannotReceiveHealing(healedUnit)) continue;
               healedUnit.stats.currentHp = Math.min(
                 healedUnit.stats.maxHp,
                 healedUnit.stats.currentHp + heal.amount,

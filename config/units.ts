@@ -482,7 +482,7 @@ export const UNIT_DEFINITIONS: Record<UnitType, UnitDefinition> = {
     maxHp: GHOUL.BASE_MAX_HP, attack: GHOUL.BASE_ATTACK, defense: GHOUL.BASE_DEFENSE,
     movementActions: 1, moveRange: 1, attackRange: 1,
     discoverRadius: 1, triggerRange: 0,
-    tags: [],
+    tags: [UnitTag.GRAVE_CONSUME, UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL],
     cost: { iron: 0, wood: 0 },
     populationCost: { farmers: 0, nobles: 0 },
     levelUp: [
@@ -568,6 +568,8 @@ export const CRYSTAL_KHYRON = {
     UnitTag.RANGED,
     UnitTag.ELITE,
     UnitTag.LANCE_CHARGE,
+    UnitTag.GRAVE_HEAL,
+    UnitTag.KILL_HEAL,
   ] as readonly UnitTag[],
 } as const;
 

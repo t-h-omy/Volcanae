@@ -45,7 +45,8 @@ export function isKhyronResonanceActive(unit: Pick<Unit, 'tags' | 'resonanceActi
 /** Heals every resonating player Khyron at the start of the turn (capped at max HP). */
 export function healResonatingKhyrons(state: Draft<GameState>, events?: GameEvent[]): void {
   for (const unit of Object.values(state.units)) {
-    if (!canKhyronResonate(unit) || !isKhyronResonanceActive(unit)) continue;
+    if (!canKhyronResonate(unit) || !isKhyronResonanceActive(unit)
+      || unit.stats.currentHp <= 0 || unit.tags.includes(UnitTag.BRANDMARKED)) continue;
     const previousHp = unit.stats.currentHp;
     unit.stats.currentHp = Math.min(unit.stats.maxHp, unit.stats.currentHp + ABILITIES.RESONANCE_HEAL_AMOUNT);
     const amount = unit.stats.currentHp - previousHp;

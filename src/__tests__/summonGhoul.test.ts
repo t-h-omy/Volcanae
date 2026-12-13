@@ -13,7 +13,7 @@ import { canUnitAttack, canUnitConsumeGravestone, canUnitMove, explainInvalidHea
 import { shouldLeaveGravestone } from '../combatSystem';
 import { castSpell, getValidSpellTargets } from '../spellSystem';
 import { createInitialSpecialists } from '../specialistSystem';
-import { loadSlot, saveSlotStrict } from '../saveSystem';
+import { loadSlot, migrateState, SAVE_VERSION, saveSlotStrict } from '../saveSystem';
 import {
   BuildingType,
   DestroyBehavior,
@@ -125,6 +125,28 @@ function makeState(units: Unit[] = [], buildings: Building[] = []): GameState {
   state.arcaneCrystals = 20;
   return state;
 }
+
+describe('Ghoul inherent tags', () => {
+  const inherent = [UnitTag.GRAVE_CONSUME, UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL];
+
+  it('defines all three inherent tags', () => {
+    expect(UNIT_DEFINITIONS[UnitType.GHOUL].tags).toEqual(inherent);
+  });
+
+  it.each([SAVE_VERSION - 1, SAVE_VERSION])('repairs version %i saves without losing other tags or duplicating tags', (version) => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 5, y: 5 }, Faction.PLAYER, [], {
+      tags: [UnitTag.NUMB, UnitTag.GRAVE_HEAL],
+    });
+    const other = makeUnit(UnitType.SPEARMAN, { x: 6, y: 5 }, Faction.ENEMY, [], {
+      tags: [UnitTag.NUMB],
+    });
+    const migrated = migrateState({ version, state: makeState([ghoul, other]) })!;
+    expect(migrated.units[ghoul.id].tags).toEqual([UnitTag.NUMB, UnitTag.GRAVE_HEAL, UnitTag.GRAVE_CONSUME, UnitTag.KILL_HEAL]);
+    expect(migrated.units[other.id].tags).toEqual([UnitTag.NUMB]);
+    expect(migrateState({ version: SAVE_VERSION, state: migrated })!.units[ghoul.id].tags)
+      .toEqual([UnitTag.NUMB, UnitTag.GRAVE_HEAL, UnitTag.GRAVE_CONSUME, UnitTag.KILL_HEAL]);
+  });
+});
 
 function gravestoneState(level = 1, hp?: number): { state: GameState; ghoul: Unit; grave: Building } {
   const position = { x: 5, y: 5 };

@@ -16,7 +16,7 @@ import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { expireKhyronResonance, healResonatingKhyrons, isAnyChamberResonating } from './khyronSystem';
 import { buildingNameRef, specialistNameRef, techNameRef, unitNameRef } from './i18n/entityText';
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
-import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
+import { cannotBeHealed, cannotReceiveHealing, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
 import type { GameplayResourceTransaction } from './aiTrace';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
@@ -749,7 +749,7 @@ export function collectResources(
   if (healingChambers.length > 0) {
     const heals: Array<{ unitId: string; position: Position; amount: number }> = [];
     for (const unit of Object.values(state.units)) {
-      if (unit.faction !== Faction.PLAYER || cannotBeHealed(unit)) continue;
+      if (unit.faction !== Faction.PLAYER || cannotReceiveHealing(unit) || unit.stats.currentHp <= 0) continue;
       if (unit.stats.currentHp >= unit.stats.maxHp) continue;
       const inRange = healingChambers.some(({ position }) =>
         isTileWithinEdgeCircleRange(

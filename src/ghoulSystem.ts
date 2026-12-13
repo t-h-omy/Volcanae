@@ -2,14 +2,15 @@ import type { Draft } from 'immer';
 import { GHOUL } from './gameConfig';
 import type { GameEvent } from './gameEvents';
 import type { GameState } from './types';
-import { Faction, UnitType } from './types';
+import { Faction, UnitTag } from './types';
 import { ANIMATION } from '../config/animation';
 import { useCombatAnimationStore } from './combatAnimationStore';
 import { useFloaterStore } from './floaterStore';
 
 export function isPlayerGhoul(state: GameState | Draft<GameState>, unitId: string): boolean {
   const unit = state.units[unitId];
-  return !!unit && unit.type === UnitType.GHOUL && unit.faction === Faction.PLAYER && unit.stats.currentHp > 0;
+  return !!unit && unit.tags.includes(UnitTag.GRAVE_CONSUME)
+    && unit.faction === Faction.PLAYER && unit.stats.currentHp > 0;
 }
 
 export function applyGhoulKillHeal(
@@ -17,9 +18,11 @@ export function applyGhoulKillHeal(
   killerId: string,
   victimHpBeforeHit: number,
   events?: GameEvent[],
+  positionOverride?: { x: number; y: number },
 ): number {
   const killer = state.units[killerId];
-  if (!killer || killer.type !== UnitType.GHOUL || killer.stats.currentHp <= 0) return 0;
+  if (!killer || !killer.tags.includes(UnitTag.KILL_HEAL)
+    || killer.tags.includes(UnitTag.BRANDMARKED) || killer.stats.currentHp <= 0) return 0;
 
   const heal = Math.min(
     killer.stats.maxHp - killer.stats.currentHp,
@@ -28,7 +31,7 @@ export function applyGhoulKillHeal(
   if (heal <= 0) return 0;
 
   killer.stats.currentHp += heal;
-  const position = { ...killer.position };
+  const position = positionOverride ? { ...positionOverride } : { ...killer.position };
   if (events) {
     events.push({ type: 'UNIT_HEAL', unitId: killerId, position, amount: heal });
   } else {

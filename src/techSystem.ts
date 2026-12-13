@@ -161,7 +161,7 @@ function applyTechEffect(state: Draft<GameState>, effect: TechEffect): void {
           const oldMax = unit.stats.maxHp;
           applyStatMod(unit.stats, effect.stat, effect.mode, effect.value);
           // Keep currentHp in sync when maxHp is boosted: increase by the actual delta
-          if (effect.stat === 'maxHp' && unit.stats.maxHp > oldMax) {
+          if (effect.stat === 'maxHp' && unit.stats.maxHp > oldMax && !unit.tags.includes(UnitTag.BRANDMARKED)) {
             unit.stats.currentHp = Math.min(unit.stats.currentHp + (unit.stats.maxHp - oldMax), unit.stats.maxHp);
           }
         }
@@ -220,7 +220,7 @@ export function applyTagStatEffects(unit: Draft<Unit>, tag: UnitTag): void {
   for (const mod of mods) {
     applyStatMod(unit.stats, mod.stat, mod.mode, mod.value);
   }
-  if (unit.stats.maxHp > oldMax) {
+  if (unit.stats.maxHp > oldMax && !unit.tags.includes(UnitTag.BRANDMARKED)) {
     unit.stats.currentHp = Math.min(unit.stats.currentHp + (unit.stats.maxHp - oldMax), unit.stats.maxHp);
   }
 }

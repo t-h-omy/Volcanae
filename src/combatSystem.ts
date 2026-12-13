@@ -1470,7 +1470,13 @@ function resolveAttackInner(
     if (!attackerDead) {
       creditedKillIds.add(attackerId);
       recordKhyronKill(state, attackerId, defenderFaction, defenderTags, defender.stats.attackRange);
-      applyGhoulKillHeal(state, attackerId, defenderHpBeforeHit, outEvents);
+      applyGhoulKillHeal(
+        state,
+        attackerId,
+        defenderHpBeforeHit,
+        outEvents,
+        attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+      );
       grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
     }
     // EMBER_DEMON kill: grant crystal reward when player kills a hostile Ember Demon
