@@ -132,7 +132,7 @@ export const ABILITIES = {
   /** Turns the triggering enemy is stunned by a Scout Trap (this turn + next) */
   SCOUT_TRAP_STUN_TURNS: 1,
   /** Tile range within which a Scout with SCOUT_SET_TRAP can place a Scout Trap (edge-circle, own tile included) */
-  SCOUT_TRAP_PLACE_RANGE: 1,
+  SCOUT_TRAP_PLACE_RANGE: 2,
   /** Tile radius within which a Scout with SCOUT_EXTINGUISH removes BURNING tile status */
   EXTINGUISH_RADIUS: 1,
   /** Attack-range bonus added to Scouts by the Farsight Marshal specialist */
