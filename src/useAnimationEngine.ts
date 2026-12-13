@@ -134,6 +134,8 @@ function eventPosition(event: GameEvent): Position {
       return event.buildingPosition;
     case 'UNIT_DEATH':
       return event.position;
+    case 'UNIT_LEVEL_UP':
+      return event.position;
     case 'BUILDING_CAPTURE':
       return event.position;
     case 'EXPLOSION':
@@ -279,6 +281,9 @@ function isEventVisible(event: GameEvent): boolean {
       return isTileRevealed(event.attackerPosition) || isTileRevealed(event.buildingPosition);
     case 'UNIT_DEATH':
       return !isUnitUnderground(useGameStore.getState().units[event.unitId]) && isTileRevealed(event.position);
+    case 'UNIT_LEVEL_UP':
+      // Apply authoritative state silently until dedicated progression presentation is added.
+      return false;
     case 'BUILDING_CAPTURE':
       return isTileRevealed(event.position);
     case 'EXPLOSION':

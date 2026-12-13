@@ -6,6 +6,7 @@
 import type { Draft } from 'immer';
 import type { GameState, Unit } from './types';
 import { Faction, UnitTag, UnitType } from './types';
+import type { GameEvent } from './gameEvents';
 import { CRYSTAL_KHYRON, UNIT_DEFINITIONS, XP } from './gameConfig';
 import { ANIMATION } from '../config/animation';
 import { useFloaterStore } from './floaterStore';
@@ -231,20 +232,37 @@ export function grantXp(
  * Applies banked levels to living enemy units. This mutates only the supplied
  * draft and is safe to call at a simulation boundary.
  */
-function applyPendingEnemyLevelUp(state: Draft<GameState>, unitId: string): void {
+function applyPendingEnemyLevelUp(
+  state: Draft<GameState>,
+  unitId: string,
+  events?: GameEvent[],
+): void {
   const unit = state.units[unitId];
   if (!unit || unit.faction !== Faction.ENEMY || unit.stats.currentHp <= 0) return;
   if (usesNonXpProgression(unit.type)) return;
   const targetLevel = computeLevelFromXp(unit.type, unit.xp);
-  if (targetLevel > unit.level) applyLevelUps(state, unitId, targetLevel, true);
+  while (unit.level < targetLevel) {
+    const previousLevel = unit.level;
+    const previousHp = unit.stats.currentHp;
+    applyLevelUps(state, unitId, previousLevel + 1, true);
+    if (unit.level === previousLevel) break;
+    events?.push({
+      type: 'UNIT_LEVEL_UP',
+      unitId: unit.id,
+      position: { ...unit.position },
+      level: unit.level,
+      stats: { ...unit.stats },
+      hpRestored: Math.max(0, unit.stats.currentHp - previousHp),
+    });
+  }
 }
 
 /**
  * Applies pending levels at the start of the enemy turn, before its first action.
  */
-export function processEnemyLevelUps(state: Draft<GameState>): void {
+export function processEnemyLevelUps(state: Draft<GameState>, events?: GameEvent[]): void {
   for (const unit of Object.values(state.units)) {
-    applyPendingEnemyLevelUp(state, unit.id);
+    applyPendingEnemyLevelUp(state, unit.id, events);
   }
 }
 
@@ -262,8 +280,9 @@ export function processEnemyLevelUps(state: Draft<GameState>): void {
 export function processEnemyLevelUpsAtActionBoundary(
   state: Draft<GameState>,
   recipientIds: readonly string[],
+  events?: GameEvent[],
 ): void {
   for (const unitId of new Set(recipientIds)) {
-    applyPendingEnemyLevelUp(state, unitId);
+    applyPendingEnemyLevelUp(state, unitId, events);
   }
 }

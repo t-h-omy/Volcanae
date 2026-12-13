@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AI_ROW_COLUMNS, getActionCode, getOutcomeBitMask } from '../aiTrace';
 import { computeUnitAiScores, runEnemyTurn } from '../enemySystem';
-import { CRYSTAL_CAVE_CONFIG, MAP, UNIT_DEFINITIONS } from '../gameConfig';
+import { CRYSTAL_CAVE_CONFIG, LEVEL_UP_VALUES, MAP, UNIT_DEFINITIONS, XP } from '../gameConfig';
 import { edgeCircleDistance } from '../rangeUtils';
 import { createInitialSpecialists } from '../specialistSystem';
+import { useGameStore } from '../gameStore';
 import { BuildingType, DestroyBehavior, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Position, Tile, Unit } from '../types';
 import * as unitActions from '../unitActions';
@@ -162,6 +163,80 @@ describe('enemy AI bridge capture exclusions', () => {
 });
 
 describe('enemy AI Taunt execution', () => {
+  it('replays a lethal enemy attack and its earned level at the same event beats', () => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    attacker.xp = LEVEL_UP_VALUES.XP_TO_LEVEL_2 - XP.KILL_UNIT;
+    attacker.stats.attack = 100;
+    const victim = makeUnit(UnitType.GUARD, { x: 5, y: 6 });
+    victim.tags.push(UnitTag.TAUNT);
+    victim.stats.currentHp = 1;
+    const initial = makeState([attacker, victim]);
+
+    const { events, finalState } = runEnemyTurn(initial);
+    const attackIndex = events.findIndex(
+      event => event.type === 'ENEMY_ATTACK' && event.attackerId === attacker.id,
+    );
+    const deathIndex = events.findIndex(
+      event => event.type === 'UNIT_DEATH' && event.unitId === victim.id,
+    );
+    const levelIndex = events.findIndex(
+      event => event.type === 'UNIT_LEVEL_UP' && event.unitId === attacker.id,
+    );
+
+    expect(attackIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(attackIndex);
+    expect(levelIndex).toBeGreaterThan(deathIndex);
+    expect(finalState.units[victim.id]).toBeUndefined();
+    expect(finalState.units[attacker.id].level).toBe(2);
+    const levelEvent = events[levelIndex];
+    expect(levelEvent).toMatchObject({
+      type: 'UNIT_LEVEL_UP',
+      unitId: attacker.id,
+      level: 2,
+      stats: finalState.units[attacker.id].stats,
+    });
+
+    useGameStore.setState({
+      units: Object.fromEntries(
+        Object.entries(initial.units).map(([id, unit]) => [id, { ...unit, stats: { ...unit.stats } }]),
+      ),
+      grid: initial.grid,
+    });
+    for (const event of [events[attackIndex], events[deathIndex], levelEvent]) {
+      useGameStore.getState().applyEvent(event, { silent: true });
+      if (event.type === 'ENEMY_ATTACK') {
+        expect(useGameStore.getState().units[attacker.id].level).toBe(1);
+        expect(useGameStore.getState().units[victim.id].stats.currentHp).toBe(0);
+      } else if (event.type === 'UNIT_DEATH') {
+        expect(useGameStore.getState().units[victim.id]).toBeUndefined();
+        expect(useGameStore.getState().units[attacker.id].level).toBe(1);
+      } else if (event.type === 'UNIT_LEVEL_UP') {
+        const replayed = useGameStore.getState().units[attacker.id];
+        expect(replayed.level).toBe(finalState.units[attacker.id].level);
+        expect(replayed.stats).toEqual(finalState.units[attacker.id].stats);
+      }
+    }
+  });
+
+  it('replays banked enemy levels before the first enemy action', () => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    attacker.xp = LEVEL_UP_VALUES.XP_TO_LEVEL_2;
+    const victim = makeUnit(UnitType.GUARD, { x: 5, y: 6 });
+    victim.tags.push(UnitTag.TAUNT);
+    const { events, finalState } = runEnemyTurn(makeState([attacker, victim]));
+    const levelIndex = events.findIndex(
+      event => event.type === 'UNIT_LEVEL_UP' && event.unitId === attacker.id,
+    );
+    const actionIndex = events.findIndex(
+      event => (event.type === 'ENEMY_ATTACK' && event.attackerId === attacker.id)
+        || (event.type === 'ENEMY_MOVE' && event.unitId === attacker.id),
+    );
+
+    expect(levelIndex).toBe(0);
+    expect(actionIndex).toBeGreaterThan(levelIndex);
+    expect(finalState.units[attacker.id].level).toBe(2);
+  });
+
   it('excludes an in-range captor and actually attacks Taunt instead', () => {
     const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
     const captor = makeUnit(UnitType.GUARD, { x: 6, y: 5 });

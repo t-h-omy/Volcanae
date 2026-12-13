@@ -26,6 +26,7 @@ import {
 } from '../levelSystem';
 import { applyTagStatEffects, revokeTagStatEffects } from '../techSystem';
 import { applyUnitDamage } from '../unitDamage';
+import { useGameStore } from '../gameStore';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -273,9 +274,10 @@ describe('enemy XP progression simulation boundaries', () => {
     );
     const state = makeState([multiLevel, oneLevel]);
 
+    const levelEvents: import('../gameEvents').GameEvent[] = [];
     const resolved = produce(state, (draft) => {
       draft.units[multiLevel.id].stats.currentHp = 1;
-      processEnemyLevelUps(draft);
+      processEnemyLevelUps(draft, levelEvents);
     });
 
     expect(resolved.units[multiLevel.id].level).toBe(XP.MAX_LEVEL);
@@ -283,6 +285,32 @@ describe('enemy XP progression simulation boundaries', () => {
       resolved.units[multiLevel.id].stats.maxHp,
     );
     expect(resolved.units[oneLevel.id].level).toBe(2);
+    expect(levelEvents).toHaveLength(3);
+    expect(levelEvents.map((event) => event.type)).toEqual([
+      'UNIT_LEVEL_UP',
+      'UNIT_LEVEL_UP',
+      'UNIT_LEVEL_UP',
+    ]);
+    expect(levelEvents.map((event) => event.type === 'UNIT_LEVEL_UP' ? event.level : 0))
+      .toEqual([2, 3, 2]);
+
+    useGameStore.setState({
+      units: { [multiLevel.id]: { ...multiLevel, stats: { ...multiLevel.stats } } },
+      grid: state.grid,
+    });
+    for (const event of levelEvents.slice(0, 2)) {
+      useGameStore.getState().applyEvent(event);
+      const replayed = useGameStore.getState().units[multiLevel.id];
+      expect(replayed.level).toBe(event.type === 'UNIT_LEVEL_UP' ? event.level : 0);
+      expect(replayed.stats).toEqual(event.type === 'UNIT_LEVEL_UP' ? event.stats : {});
+    }
+    const beforeDuplicate = {
+      level: useGameStore.getState().units[multiLevel.id].level,
+      stats: { ...useGameStore.getState().units[multiLevel.id].stats },
+    };
+    useGameStore.getState().applyEvent(levelEvents[1]);
+    expect(useGameStore.getState().units[multiLevel.id].level).toBe(beforeDuplicate.level);
+    expect(useGameStore.getState().units[multiLevel.id].stats).toEqual(beforeDuplicate.stats);
   });
 
   it('applies earned enemy levels at an explicit post-action boundary despite suppressed XP effects', () => {
@@ -293,12 +321,20 @@ describe('enemy XP progression simulation boundaries', () => {
 
     const resolved = produce(state, (draft) => {
       grantXp(draft, unit.id, XP.KILL_UNIT, true);
-      processEnemyLevelUpsAtActionBoundary(draft, [unit.id]);
+      const levelEvents: import('../gameEvents').GameEvent[] = [];
+      processEnemyLevelUpsAtActionBoundary(draft, [unit.id], levelEvents);
 
       expect(draft.units[unit.id].level).toBe(2);
       expect(draft.units[unit.id].stats.currentHp).toBe(
         draft.units[unit.id].stats.maxHp,
       );
+      expect(levelEvents).toHaveLength(1);
+      expect(levelEvents[0]).toMatchObject({
+        type: 'UNIT_LEVEL_UP',
+        unitId: unit.id,
+        level: 2,
+        hpRestored: draft.units[unit.id].stats.maxHp - unit.stats.currentHp,
+      });
     });
 
     expect(resolved.units[unit.id].level).toBe(2);
