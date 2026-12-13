@@ -184,12 +184,9 @@ export function applyLevelUps(
 }
 
 /**
- * Grants XP to a unit and banks it. Level-up is NOT applied automatically:
- * - PLAYER units: XP is banked; the player must manually trigger level-up
- *   via the levelUpUnit store action (button in the unit panel).
- * - ENEMY units during ENEMY_TURN: level up immediately.
- * - ENEMY units during PLAYER_TURN: XP is banked; level-up is deferred to
- *   the call of processEnemyLevelUps at the start of the next enemy turn.
+ * Grants XP to a living unit and banks it. Player units retain manual
+ * progression. Enemy levels are applied separately at a turn-start or
+ * post-action simulation boundary.
  * Mutates the immer draft directly.
  */
 export function grantXp(

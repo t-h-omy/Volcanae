@@ -13,11 +13,19 @@
 
 import { describe, it, expect } from 'vitest';
 import { produce } from 'immer';
-import { UnitType, Faction, UnitTag, TileType } from '../types';
+import { UnitType, Faction, GamePhase, UnitTag, TileType } from '../types';
 import type { GameState, Unit, Tile, GameStats } from '../types';
-import { UNIT_DEFINITIONS, XP, LEVEL_UP_VALUES, POPULATION, TRAINING } from '../gameConfig';
-import { computeLevelFromXp, canGrantXp, applyLevelUps, grantXp } from '../levelSystem';
+import { UNIT_DEFINITIONS, XP, LEVEL_UP_VALUES, POPULATION, TRAINING, MAGE } from '../gameConfig';
+import {
+  computeLevelFromXp,
+  canGrantXp,
+  applyLevelUps,
+  grantXp,
+  processEnemyLevelUps,
+  processEnemyLevelUpsAtActionBoundary,
+} from '../levelSystem';
 import { applyTagStatEffects, revokeTagStatEffects } from '../techSystem';
+import { applyUnitDamage } from '../unitDamage';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -102,6 +110,18 @@ function makePlayerUnit(
     distractionDefPenalty: 0,
     lastMovedTurn: 0,
   };
+}
+
+function makeEnemyUnit(
+  type: UnitType,
+  x: number,
+  y: number,
+  xp = 0,
+  level = 1,
+): Unit {
+  const unit = makePlayerUnit(type, x, y, [], xp, level);
+  unit.faction = Faction.ENEMY;
+  return unit;
 }
 
 function makeState(units: Unit[]): GameState {
@@ -191,6 +211,194 @@ describe('(b) grantXp refuses XP when unit already qualifies for MAX_LEVEL', () 
       grantXp(draft, unit.id, XP.KILL_UNIT, true);
     });
     expect(resolved.units[unit.id].xp).toBe(LEVEL_UP_VALUES.XP_TO_LEVEL_3);
+  });
+});
+
+describe('enemy XP progression simulation boundaries', () => {
+  it('banks enemy XP during the player turn without changing level-dependent stats', () => {
+    const xpToLevelTwo = UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired;
+    const unit = makeEnemyUnit(UnitType.GUARD, 0, 0, xpToLevelTwo - XP.KILL_UNIT);
+    const state = makeState([unit]);
+    state.phase = GamePhase.PLAYER_TURN;
+    const beforeStats = { ...unit.stats };
+
+    const resolved = produce(state, (draft) => {
+      grantXp(draft, unit.id, XP.KILL_UNIT, true);
+    });
+
+    expect(resolved.units[unit.id].xp).toBe(xpToLevelTwo);
+    expect(resolved.units[unit.id].level).toBe(1);
+    expect(resolved.units[unit.id].stats).toEqual(beforeStats);
+  });
+
+  it('does not level or revive an enemy killed before the enemy-turn boundary', () => {
+    const unit = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    const state = makeState([unit]);
+
+    const resolved = produce(state, (draft) => {
+      draft.units[unit.id].stats.currentHp = 0;
+      processEnemyLevelUps(draft);
+    });
+
+    expect(resolved.units[unit.id].level).toBe(1);
+    expect(resolved.units[unit.id].stats.currentHp).toBe(0);
+
+    const removed = produce(resolved, (draft) => {
+      draft.grid[unit.position.y][unit.position.x].unitId = null;
+      delete draft.units[unit.id];
+      processEnemyLevelUps(draft);
+    });
+    expect(removed.units[unit.id]).toBeUndefined();
+    expect(removed.grid[unit.position.y][unit.position.x].unitId).toBeNull();
+  });
+
+  it('applies multiple banked levels to living enemies before the enemy turn actions', () => {
+    const multiLevel = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      LEVEL_UP_VALUES.XP_TO_LEVEL_3,
+    );
+    const oneLevel = makeEnemyUnit(
+      UnitType.GUARD,
+      1,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    const state = makeState([multiLevel, oneLevel]);
+
+    const resolved = produce(state, (draft) => {
+      draft.units[multiLevel.id].stats.currentHp = 1;
+      processEnemyLevelUps(draft);
+    });
+
+    expect(resolved.units[multiLevel.id].level).toBe(XP.MAX_LEVEL);
+    expect(resolved.units[multiLevel.id].stats.currentHp).toBe(
+      resolved.units[multiLevel.id].stats.maxHp,
+    );
+    expect(resolved.units[oneLevel.id].level).toBe(2);
+  });
+
+  it('applies earned enemy levels at an explicit post-action boundary despite suppressed XP effects', () => {
+    const xpToLevelTwo = UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired;
+    const unit = makeEnemyUnit(UnitType.GUARD, 0, 0, xpToLevelTwo - XP.KILL_UNIT);
+    const state = makeState([unit]);
+    state.phase = GamePhase.ENEMY_TURN;
+
+    const resolved = produce(state, (draft) => {
+      grantXp(draft, unit.id, XP.KILL_UNIT, true);
+      processEnemyLevelUpsAtActionBoundary(draft, [unit.id]);
+
+      expect(draft.units[unit.id].level).toBe(2);
+      expect(draft.units[unit.id].stats.currentHp).toBe(
+        draft.units[unit.id].stats.maxHp,
+      );
+    });
+
+    expect(resolved.units[unit.id].level).toBe(2);
+  });
+
+  it('does not level a unit killed by action damage before the action boundary', () => {
+    const unit = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    const state = makeState([unit]);
+
+    const resolved = produce(state, (draft) => {
+      applyUnitDamage(draft.units[unit.id], draft.units[unit.id].stats.currentHp);
+      processEnemyLevelUpsAtActionBoundary(draft, [unit.id]);
+    });
+
+    expect(resolved.units[unit.id].level).toBe(1);
+    expect(resolved.units[unit.id].stats.currentHp).toBe(0);
+  });
+
+  it('levels surviving shielded and Deathless units after damage resolution', () => {
+    const shielded = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    shielded.stats.currentHp = 1;
+    shielded.arcaneShieldHp = 1;
+    const deathless = makeEnemyUnit(
+      UnitType.GUARD,
+      1,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    deathless.tags.push(UnitTag.DEATHLESS);
+    deathless.stats.currentHp = MAGE.DEATHLESS_MINIMUM_HP + 1;
+    const state = makeState([shielded, deathless]);
+
+    const resolved = produce(state, (draft) => {
+      applyUnitDamage(draft.units[shielded.id], 1);
+      applyUnitDamage(
+        draft.units[deathless.id],
+        deathless.stats.maxHp * XP.MAX_LEVEL,
+      );
+      processEnemyLevelUpsAtActionBoundary(draft, [shielded.id, deathless.id]);
+    });
+
+    expect(resolved.units[shielded.id].level).toBe(2);
+    expect(resolved.units[shielded.id].stats.currentHp).toBe(
+      resolved.units[shielded.id].stats.maxHp,
+    );
+    expect(resolved.units[deathless.id].stats.currentHp).toBe(
+      resolved.units[deathless.id].stats.maxHp,
+    );
+    expect(resolved.units[deathless.id].level).toBe(2);
+  });
+
+  it('restores a Brandmarked enemy to its resulting maximum HP on level-up', () => {
+    const unit = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    unit.tags.push(UnitTag.BRANDMARKED);
+    unit.stats.currentHp = 1;
+    const state = makeState([unit]);
+
+    const resolved = produce(state, (draft) => {
+      processEnemyLevelUpsAtActionBoundary(draft, [unit.id]);
+    });
+
+    expect(resolved.units[unit.id].stats.currentHp).toBe(
+      resolved.units[unit.id].stats.maxHp,
+    );
+  });
+
+  it('keeps player XP banked until the existing manual level-up action', () => {
+    const unit = makePlayerUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      [],
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired - XP.KILL_UNIT,
+    );
+    const state = makeState([unit]);
+
+    const banked = produce(state, (draft) => {
+      grantXp(draft, unit.id, XP.KILL_UNIT, true);
+      processEnemyLevelUpsAtActionBoundary(draft, [unit.id]);
+    });
+    expect(banked.units[unit.id].level).toBe(1);
+
+    const manuallyLeveled = produce(banked, (draft) => {
+      applyLevelUps(draft, unit.id, computeLevelFromXp(unit.type, unit.xp), true);
+    });
+    expect(manuallyLeveled.units[unit.id].level).toBe(2);
   });
 });
 
