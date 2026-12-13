@@ -13,10 +13,10 @@
     "mode": "full",
     "turns": [1, 2],
     "terminalOutcome": "DEFEAT",
-    "sizeBytes": 89679,
+    "sizeBytes": 108856,
     "gameplayEventCount": 9,
     "gameplayEventBytes": 4909,
-    "gameplaySegmentAndBoundaryBytes": 14256,
+    "gameplaySegmentAndBoundaryBytes": 14847,
     "averageEventBytes": 545.4444444444445,
     "recordingRuntimeMeasuredByExport": false
   },
@@ -28,7 +28,7 @@
       "status": "matched",
       "adjacentBoundaryComparisons": 4,
       "discrepancies": 0,
-      "terminalUnitIds": ["player-recruit", "enemy-2"]
+      "terminalUnitIds": ["player-recruit", "enemy-2", "mage-1"]
     },
     "lifecycleIdentity": {
       "newFormatDeathCount": 3,
