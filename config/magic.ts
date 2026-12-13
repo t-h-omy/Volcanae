@@ -24,7 +24,7 @@ export const MAGE = {
   /** Separate temporary HP pool granted by Stone Skin. */
   STONE_SKIN_HP: 50,
   /** Attack power used for each Crystal Lightning hit. */
-  CRYSTAL_LIGHTNING_ATTACK_POWER: 20,
+  CRYSTAL_LIGHTNING_ATTACK_POWER: 30,
   // ── Mage unit ────────────────────────────────────────────────────────
   UPKEEP_IRON: 1,
   UPKEEP_WOOD: 1,
