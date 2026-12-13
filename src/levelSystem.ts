@@ -5,7 +5,7 @@
 
 import type { Draft } from 'immer';
 import type { GameState, Unit } from './types';
-import { Faction, GamePhase, UnitTag, UnitType } from './types';
+import { Faction, UnitTag, UnitType } from './types';
 import { CRYSTAL_KHYRON, UNIT_DEFINITIONS, XP } from './gameConfig';
 import { ANIMATION } from '../config/animation';
 import { useFloaterStore } from './floaterStore';
@@ -199,7 +199,7 @@ export function grantXp(
   suppressEffects?: boolean,
 ): void {
   const unit = state.units[unitId];
-  if (!unit) return;
+  if (!unit || unit.stats.currentHp <= 0) return;
 
   // Crystal Khyron progresses only through Resonant Assimilation, never XP
   if (usesNonXpProgression(unit.type)) return;
@@ -209,13 +209,9 @@ export function grantXp(
 
   unit.xp += amount;
 
-  // When effects are suppressed (e.g. during enemy-turn computation), skip all
-  // visual side-effects. The caller is responsible for showing the XP floater
-  // at the correct point in the animation sequence via the event payload.
+  // XP grants only bank progression. Applying a level is a separate simulation
+  // step so it can happen after the whole action, including its deaths, resolves.
   if (suppressEffects) return;
-
-  const targetLevel = computeLevelFromXp(unit.type, unit.xp);
-  const isLevelUp = targetLevel > unit.level;
 
   // Always show a ⭐ floater so the player/enemy can see XP being earned.
   // Uses its own 'xp' type so it gets distinct styling.
@@ -228,43 +224,44 @@ export function grantXp(
     floaterType: 'xp',
   });
 
-  // Brief gold sparkle on the unit — suppressed when a level-up is about to
-  // fire its own (more prominent) LEVEL_UP animation.
-  if (!isLevelUp) {
-    useCombatAnimationStore.getState().setUnitAnimation(unitId, { type: 'XP_GAIN' });
-    setTimeout(() => {
-      useCombatAnimationStore.getState().setUnitAnimation(unitId, null);
-    }, ANIMATION.XP_GAIN_ANIM_DURATION_MS);
-  }
-
-  if (!isLevelUp) return;
-
-  if (unit.faction === Faction.ENEMY && state.phase === GamePhase.ENEMY_TURN) {
-    // Enemy units level up immediately during their own turn.
-    // Suppress visual effects: this runs inside an immer produce callback, so
-    // firing animations/floaters here would use stale state and cause the HP
-    // bar to briefly reappear on units that just levelled up.
-    applyLevelUps(state, unitId, targetLevel, true);
-  }
-  // Player units: XP is banked; player must manually trigger level-up via levelUpUnit action.
-  // Enemy units during player turn: defer to processEnemyLevelUps at start of next enemy turn.
+  useCombatAnimationStore.getState().setUnitAnimation(unitId, { type: 'XP_GAIN' });
+  setTimeout(() => {
+    useCombatAnimationStore.getState().setUnitAnimation(unitId, null);
+  }, ANIMATION.XP_GAIN_ANIM_DURATION_MS);
 }
 
 /**
- * Called at the start of the enemy turn.
- * Finds all enemy units whose XP meets the threshold for their next level
- * and applies level-ups to them.
+ * Applies banked levels to living enemy units. This mutates only the supplied
+ * draft and is safe to call at a simulation boundary.
+ */
+function applyPendingEnemyLevelUp(state: Draft<GameState>, unitId: string): void {
+  const unit = state.units[unitId];
+  if (!unit || unit.faction !== Faction.ENEMY || unit.stats.currentHp <= 0) return;
+  if (usesNonXpProgression(unit.type)) return;
+  const targetLevel = computeLevelFromXp(unit.type, unit.xp);
+  if (targetLevel > unit.level) applyLevelUps(state, unitId, targetLevel, true);
+}
+
+/**
+ * Applies pending levels at the start of the enemy turn, before its first action.
  */
 export function processEnemyLevelUps(state: Draft<GameState>): void {
   for (const unit of Object.values(state.units)) {
-    if (unit.faction !== Faction.ENEMY) continue;
-    if (usesNonXpProgression(unit.type)) continue;
-    const targetLevel = computeLevelFromXp(unit.type, unit.xp);
-    if (targetLevel > unit.level) {
-      // Suppress visual effects: processEnemyLevelUps runs inside runEnemyTurn's
-      // produce callback. Firing animations/floaters there would use stale state
-      // and cause the HP bar to briefly reappear on levelled-up units.
-      applyLevelUps(state, unit.id, targetLevel, true);
-    }
+    applyPendingEnemyLevelUp(state, unit.id);
+  }
+}
+
+/**
+ * Applies pending levels earned during an enemy action. Call only after all
+ * damage, death prevention, secondary effects, and deaths from that action
+ * have resolved. This remains a separate entry point so callers cannot make
+ * progression depend on whether XP presentation effects are suppressed.
+ */
+export function processEnemyLevelUpsAtActionBoundary(
+  state: Draft<GameState>,
+  recipientIds: readonly string[],
+): void {
+  for (const unitId of new Set(recipientIds)) {
+    applyPendingEnemyLevelUp(state, unitId);
   }
 }
