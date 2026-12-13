@@ -214,24 +214,41 @@
   display: contents;
 }
 
+.hud-turn-controls {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 6px;
+  width: min(420px, 48%);
+  margin-left: auto;
+  flex: 0 1 420px;
+}
+
+.hud-turn-controls--actionable {
+  grid-template-columns: 3fr 2fr;
+}
+
 /* ── End Turn Button ── */
 
+.hud-next-unit-btn,
 .hud-end-turn-btn {
-  margin-left: auto;
-  min-width: 120px;
+  box-sizing: border-box;
+  min-width: 0;
   min-height: 48px;
-  padding: 10px 20px;
-  border: none;
+  padding: 8px 10px;
   border-radius: 8px;
-  background: #c0392b;
   color: #fff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background 0.15s;
-  min-width: 0;
-  max-width: 100%;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.hud-end-turn-btn {
+  border: 1px solid #c0392b;
+  background: #c0392b;
 }
 
 .hud-end-turn-btn:hover {
@@ -240,6 +257,48 @@
 
 .hud-end-turn-btn:active {
   background: #a93226;
+}
+
+.hud-end-turn-btn--secondary {
+  border-color: rgba(192, 57, 43, 0.62);
+  background: rgba(117, 41, 34, 0.72);
+}
+
+.hud-end-turn-btn--secondary:hover {
+  background: rgba(153, 49, 39, 0.9);
+}
+
+.hud-next-unit-btn {
+  border: 1px solid rgba(126, 200, 255, 0.56);
+  background: rgba(44, 99, 132, 0.78);
+}
+
+.hud-next-unit-btn:hover:not(:disabled) {
+  background: rgba(59, 129, 169, 0.95);
+}
+
+.hud-next-unit-btn:active:not(:disabled) {
+  background: rgba(35, 79, 106, 0.95);
+}
+
+.hud-next-unit-btn--actionable {
+  animation: pulse-next-unit 2.8s ease-in-out infinite;
+}
+
+.hud-next-unit-btn:disabled {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.42);
+  cursor: default;
+}
+
+@keyframes pulse-next-unit {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.82; }
+}
+
+:root.reduce-motion .hud-next-unit-btn--actionable {
+  animation: none;
 }
 
 /* Enemy-turn indicator — same size/layout as the End Turn button */
@@ -1255,13 +1314,21 @@
   }
 
   .hud-bottom-bar--construction-focus > .hud-selected-unit-slot,
-  .hud-bottom-bar--construction-focus > .hud-end-turn-btn {
+  .hud-bottom-bar--construction-focus > .hud-turn-controls {
     display: none;
   }
 
-  .hud-end-turn-btn {
-    margin-left: 0;
+  .hud-turn-controls {
     width: 100%;
+    max-width: none;
+    flex-basis: auto;
+  }
+
+  .hud-next-unit-btn,
+  .hud-end-turn-btn {
+    min-height: 48px;
+    padding: 8px 6px;
+    font-size: 14px;
   }
 
   .hud-info-panel {

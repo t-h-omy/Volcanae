@@ -23,12 +23,12 @@ describe('mobile construction focus UI contract', () => {
   it('hides the selected unit and End Turn without layout space only at mobile widths', () => {
     expect(bottomBar).toContain("constructionFocusActive ? ' hud-bottom-bar--construction-focus' : ''");
     expect(bottomBar).toMatch(/<div className="hud-selected-unit-slot">\s*<SelectedUnitPanel/);
-    expect(mobileFocus).toMatch(/\.hud-bottom-bar--construction-focus > \.hud-selected-unit-slot,\s*\.hud-bottom-bar--construction-focus > \.hud-end-turn-btn \{\s*display: none;/);
+    expect(mobileFocus).toMatch(/\.hud-bottom-bar--construction-focus > \.hud-selected-unit-slot,\s*\.hud-bottom-bar--construction-focus > \.hud-turn-controls \{\s*display: none;/);
     expect(HUD_CSS.slice(0, HUD_CSS.indexOf('@media (max-width: 768px)'))).not.toContain('.hud-bottom-bar--construction-focus');
     expect(HUD_CSS).toMatch(/\.hud-selected-unit-slot \{\s*display: contents;/);
     // Normal panels and the button remain mounted, so collapsing restores them immediately.
     expect(bottomBar).toMatch(/\{selectedUnit && !cavePopupActive && \(/);
-    expect(bottomBar).toMatch(/\{isPlayerTurn && !isAnimating && !isHintBlocking && \(\s*<button/);
+    expect(bottomBar).toMatch(/\{isPlayerTurn && !isAnimating && !isHintBlocking && \(\s*<div className=\{`hud-turn-controls/);
   });
 
   it('resets expansion before paint on unmount and remounts for selection or tile changes', () => {

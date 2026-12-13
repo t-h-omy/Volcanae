@@ -878,6 +878,7 @@
   "hud.buildingPanel.nobleCost": "{count, plural, one {🎖️ # nobile} other {🎖️ # nobili}}",
   "hud.buildingPanel.recruitAction": "Recluta",
   "hud.bottomBar.endTurn": "Termina turno",
+  "hud.bottomBar.nextUnit": "Unità successiva ({count})",
   "hud.bottomBar.dismissHint": "Nascondi suggerimento",
   "hud.bottomBar.enemyTurn": "Turno nemico…",
   "hud.endGameStats.unitsKilled": "Unità uccise",

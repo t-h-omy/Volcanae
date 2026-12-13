@@ -802,6 +802,7 @@
   "hud.endGameStats.buildingsDestroyedByLava": "Buildings destroyed by lava",
   "hud.unitPanel.spells": "Spells",
   "hud.bottomBar.endTurn": "End Turn",
+  "hud.bottomBar.nextUnit": "Next Unit ({count})",
   "hud.gameIntro.secondSentence": "The Volcael advance from the north, racing it.",
   "hud.unitPanel.move": "Move",
   "hud.gameIntro.thirdSentence": "Push forward and raze every {sanctum}.",
