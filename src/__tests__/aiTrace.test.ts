@@ -2091,6 +2091,256 @@ describe('aiTrace recorder', () => {
     randomSpy.mockRestore();
   });
 
+  it('records a live multi-turn campaign without changing player actions or enemy simulation', async () => {
+    const slotId = 'slot_live_multiturn';
+    const seededState = (): GameState => {
+      const player = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 8, 7, { id: 'live-player' });
+      const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 8, { id: 'live-mage' });
+      const weakEnemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 8, 6, { id: 'live-weak-enemy' });
+      weakEnemy.stats.currentHp = 1;
+      const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 8, 4, { id: 'live-enemy' });
+      const demons = [
+        makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 3, 7, { id: 'live-demon-a' }),
+        makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 5, 7, { id: 'live-demon-b' }),
+      ];
+      demons.forEach((unit) => { unit.stats.currentHp = 1; });
+      const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2, { id: 'live-barracks' });
+      const farm = makeBuilding(BuildingType.FARM, Faction.PLAYER, 4, 2, {
+        id: 'live-farm',
+        populationCount: 10,
+      });
+      const state = makeState({
+        units: [player, mage, weakEnemy, enemy, ...demons],
+        buildings: [
+          barracks,
+          farm,
+          makeBuilding(BuildingType.CRYSTAL_CHAMBER, Faction.PLAYER, 4, 7, { id: 'live-chamber' }),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 12, { id: 'live-player-stronghold' }),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1, { id: 'live-enemy-stronghold' }),
+        ],
+        turn: 1,
+      });
+      state.resources = { iron: 100, wood: 100 };
+      state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST;
+      state.unlockedSpells = ['CRYSTAL_LIGHTNING'];
+      state.spawnFreezeUntilTurn = 100;
+      state.turnsUntilLavaAdvance = 10;
+      return state;
+    };
+    const outcomeSnapshots: Array<{
+      phase: GamePhase;
+      turn: number;
+      units: GameState['units'];
+      buildings: GameState['buildings'];
+      resources: GameState['resources'];
+      crystals: number;
+      gameStats: GameState['gameStats'];
+      ember: number;
+      lavaFrontRow: number;
+      turnsUntilLavaAdvance: number;
+      gameOverCause: GameState['gameOverCause'];
+    }> = [];
+    const recruitmentCost = getUnitRecruitCost(seededState(), UnitType.SPEARMAN)!;
+    let randomState = 0x51f15e;
+    const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+      randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+      return randomState / 0x1_0000_0000;
+    });
+
+    const snapshot = () => {
+      const state = useGameStore.getState();
+      outcomeSnapshots.push({
+        phase: state.phase,
+        turn: state.turn,
+        units: state.units,
+        buildings: state.buildings,
+        resources: state.resources,
+        crystals: state.arcaneCrystals,
+        gameStats: state.gameStats,
+        ember: state.ember,
+        lavaFrontRow: state.lavaFrontRow,
+        turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
+        gameOverCause: state.gameOverCause,
+      });
+    };
+    const applyCommittedAnimationState = () => {
+      const resolved = useAnimationStore.getState().resolvedState;
+      if (resolved) {
+        useGameStore.getState().setGameState(resolved, {
+          deferAutosave: true,
+          gameplayAlreadyRecorded: true,
+        });
+      }
+      useAnimationStore.getState().clear();
+    };
+    const executeScenario = async (recordingEnabled: boolean) => {
+      useAnimationStore.getState().clear();
+      useDevOptionsStore.setState({ recordAiTrace: recordingEnabled });
+      useMenuStore.setState({ activeSaveId: slotId });
+      const initialState = seededState();
+      useGameStore.setState(initialState);
+      await saveSlot({ id: slotId, name: 'Live telemetry scenario', state: initialState });
+      useGameStore.getState().saveGame();
+      await vi.waitFor(async () => {
+        expect(await getSlotCheckpoint(slotId)).toMatchObject({
+          turn: 1,
+          phase: GamePhase.PLAYER_TURN,
+          verified: true,
+        });
+      });
+      const initialCheckpoint = await getSlotCheckpoint(slotId);
+
+      useGameStore.setState({ resources: { iron: recruitmentCost.iron + 50, wood: recruitmentCost.wood + 50 } });
+      useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
+      snapshot();
+
+      useGameStore.getState().attackUnit('live-player', 'live-weak-enemy');
+      applyCommittedAnimationState();
+      expect(useGameStore.getState().phase).toBe(GamePhase.PLAYER_TURN);
+      snapshot();
+
+      useGameStore.setState({
+        pendingSpellCast: { mageId: 'live-mage', spellId: 'CRYSTAL_LIGHTNING' },
+      });
+      useGameStore.getState().castSpell({ x: 4, y: 7 });
+      applyCommittedAnimationState();
+      snapshot();
+
+      for (let turn = 0; turn < 2; turn += 1) {
+        useGameStore.getState().endPlayerTurn();
+        applyCommittedAnimationState();
+        snapshot();
+      }
+      const finalState = useGameStore.getState();
+      const finalOutcome = {
+        phase: finalState.phase,
+        turn: finalState.turn,
+        units: finalState.units,
+        buildings: finalState.buildings,
+        resources: finalState.resources,
+        crystals: finalState.arcaneCrystals,
+        gameStats: finalState.gameStats,
+        ember: finalState.ember,
+        lavaFrontRow: finalState.lavaFrontRow,
+        turnsUntilLavaAdvance: finalState.turnsUntilLavaAdvance,
+        gameOverCause: finalState.gameOverCause,
+      };
+      const completedRandomState = randomState;
+      await flushTraceWrites(slotId);
+      const run = await readRun(slotId);
+      return {
+        initialCheckpoint,
+        finalOutcome,
+        completedRandomState,
+        run,
+      };
+    };
+
+    let recorded: Awaited<ReturnType<typeof executeScenario>>;
+    try {
+      recorded = await executeScenario(true);
+      const liveExport = await buildTraceExport(slotId, 'full');
+      expect(liveExport).not.toBeNull();
+      const exported = JSON.parse(await liveExport!.blob.text()) as {
+        rows: unknown[][];
+        gameplay: {
+          events: Array<{ kind: string; payload: Record<string, unknown> }>;
+          boundaries: Array<Record<string, unknown>>;
+          ledgerSummary: { perTurn: Array<Record<string, unknown>> };
+        };
+        validation: { overallStatus: string };
+      };
+      const liveEvents = recorded.run.gameplaySegments.flatMap((segment) => segment.events);
+      const ledgers = liveEvents.filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+      expect(ledgers.length).toBeGreaterThanOrEqual(3);
+      expect(ledgers.flatMap((event) => event.payload.acquisitions as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: expect.any(String), type: UnitType.SPEARMAN, acquisitionKind: 'PAID_RECRUITMENT' }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.damage as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            source: expect.objectContaining({ id: 'live-player' }),
+            target: expect.objectContaining({ id: 'live-weak-enemy' }),
+            mechanism: 'direct',
+            actualHpDeltaKnown: true,
+          }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ actionKind: 'CAST_SPELL', spellId: 'CRYSTAL_LIGHTNING' }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ resource: 'IRON', source: 'RECRUITMENT', amount: -recruitmentCost.iron }),
+          expect.objectContaining({ resource: 'WOOD', source: 'RECRUITMENT', amount: -recruitmentCost.wood }),
+          expect.objectContaining({ resource: 'CRYSTALS', source: 'SPELL_CAST', amount: -MAGE.SPELL_CAST_CRYSTAL_COST }),
+          expect.objectContaining({ resource: 'CRYSTALS', source: 'EMBER_DEMON_KILL', amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[])
+        .filter((transaction) => transaction.source === 'EMBER_DEMON_KILL')).toHaveLength(2);
+      expect(recorded.run.chunks.flatMap((chunk) => chunk.rows).length).toBeGreaterThan(0);
+      expect(exported.rows.length).toBeGreaterThan(0);
+      expect(exported.gameplay.events.some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      expect(exported.gameplay.boundaries.some((boundary) => boundary.checkpointKind === 'PRE_ENEMY')).toBe(true);
+      expect(exported.gameplay.boundaries.some((boundary) => boundary.checkpointKind === 'TURN_CLOSING')).toBe(true);
+      expect(exported.gameplay.ledgerSummary.perTurn.length).toBeGreaterThan(0);
+      expect(exported.validation.overallStatus, JSON.stringify(exported.validation)).not.toBe('mismatch');
+
+      const recordedFinalState = recorded.finalOutcome;
+      const recordedFinalRandomState = recorded.completedRandomState;
+      const initialState = seededState();
+      await saveSlot({
+        id: slotId,
+        name: 'Live telemetry scenario',
+        state: initialState,
+        checkpoint: recorded.initialCheckpoint,
+      });
+      await useGameStore.getState().loadIntoGame(slotId);
+      await flushTraceWrites(slotId);
+      expect(useGameStore.getState().turn).toBe(1);
+      const afterRollback = await readRun(slotId);
+      expect(afterRollback.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.turn > 1 && event.kind === 'GAMEPLAY_LEDGER')).toBe(false);
+      expect(afterRollback.chunks.every((chunk) => chunk.turn <= 1)).toBe(true);
+
+      randomState = 0x51f15e;
+      useDevOptionsStore.setState({ recordAiTrace: false });
+      useMenuStore.setState({ activeSaveId: `${slotId}_unrecorded` });
+      const unrecordedState = seededState();
+      useGameStore.setState(unrecordedState);
+      useAnimationStore.getState().clear();
+      const unrecordedSnapshotsStart = outcomeSnapshots.length;
+      const unrecordedCost = getUnitRecruitCost(unrecordedState, UnitType.SPEARMAN)!;
+      useGameStore.setState({ resources: { iron: unrecordedCost.iron + 50, wood: unrecordedCost.wood + 50 } });
+      useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
+      snapshot();
+      useGameStore.getState().attackUnit('live-player', 'live-weak-enemy');
+      applyCommittedAnimationState();
+      snapshot();
+      useGameStore.setState({ pendingSpellCast: { mageId: 'live-mage', spellId: 'CRYSTAL_LIGHTNING' } });
+      useGameStore.getState().castSpell({ x: 4, y: 7 });
+      applyCommittedAnimationState();
+      snapshot();
+      for (let turn = 0; turn < 2; turn += 1) {
+        useGameStore.getState().endPlayerTurn();
+        applyCommittedAnimationState();
+        snapshot();
+      }
+      const unrecordedFinalState = outcomeSnapshots.slice(unrecordedSnapshotsStart);
+      expect(unrecordedFinalState).toEqual(outcomeSnapshots.slice(0, unrecordedSnapshotsStart));
+      expect(useGameStore.getState().gameStats).toEqual(recordedFinalState.gameStats);
+      expect(useGameStore.getState().units).toEqual(recordedFinalState.units);
+      expect(useGameStore.getState().buildings).toEqual(recordedFinalState.buildings);
+      expect(useGameStore.getState().resources).toEqual(recordedFinalState.resources);
+      expect(useGameStore.getState().arcaneCrystals).toBe(recordedFinalState.crystals);
+      expect(randomState).toBe(recordedFinalRandomState);
+    } finally {
+      randomSpy.mockRestore();
+      useAnimationStore.getState().clear();
+    }
+  });
+
   it('summarizes threatened enemy buildings with def 0 when nearby units do not respond', () => {
     const enemyBuilding = makeBuilding(BuildingType.WATCHTOWER, Faction.ENEMY, 6, 10, {
       combatStats: { attack: 5, defense: 5, attackRange: 2, maxHp: 50 },
