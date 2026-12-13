@@ -221,7 +221,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
     textParams: { stunTurns: MAGE.GRAVE_TRAP_STUN_TURNS },
   },
   CRYSTAL_TOWER: (() => {
-    const combatStats = { maxHp: 200, attack: 40, defense: 55, attackRange: 2, maxAttacksPerTurn: 1 };
+    const combatStats = { maxHp: 200, attack: 40, defense: 55, attackRange: 3, maxAttacksPerTurn: 1 };
     return {
       discoverRadius: 3,
       destroyBehavior: DestroyBehavior.RUIN,
