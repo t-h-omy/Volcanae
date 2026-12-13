@@ -428,6 +428,15 @@ describe("GARRISON_OVERWATCH — kill and event correctness", () => {
       expect(attackEvent.defenderHpLost).toBeGreaterThan(0);
     }
   });
+
+  it("marks overwatch damage as reactive", () => {
+    const { state, towerBuildingId } = buildOverwatchState();
+    const { events } = runEnemyTurn(state);
+
+    expect(events.find(
+      (event) => event.type === "BUILDING_ATTACK" && event.buildingId === towerBuildingId,
+    )).toMatchObject({ mechanism: "reactive" });
+  });
 });
 
 describe("GARRISON_OVERWATCH — per-turn tracking", () => {

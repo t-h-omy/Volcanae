@@ -713,6 +713,66 @@ describe('aiTrace recorder', () => {
     expect(actions).toHaveLength(1);
   });
 
+  it('records a spell cost separately from multiple crystal rewards committed by the spell', async () => {
+    const slotId = 'slot_spell_crystal_transactions';
+    const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 8);
+    const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, Faction.PLAYER, 4, 7);
+    const demons = [
+      makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 3, 7),
+      makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 5, 7),
+    ];
+    for (const demon of demons) demon.stats.currentHp = 1;
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, ...demons],
+        buildings: [
+          chamber,
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+      }),
+      unlockedSpells: ['CRYSTAL_LIGHTNING'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'CRYSTAL_LIGHTNING' },
+    });
+
+    useGameStore.getState().castSpell({ x: chamber.position.x, y: chamber.position.y });
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgers = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgers).toHaveLength(1);
+    const ledger = ledgers[0].payload;
+    const transactions = ledger.resourceTransactions as Record<string, unknown>[];
+    expect(transactions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        resource: 'CRYSTALS',
+        amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+        source: 'SPELL_CAST',
+        entityId: mage.id,
+      }),
+      ...demons.map((demon) => expect.objectContaining({
+        resource: 'CRYSTALS',
+        amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+        source: 'EMBER_DEMON_KILL',
+        entityId: demon.id,
+      })),
+    ]));
+    expect(transactions.filter((transaction) => transaction.source === 'SPELL_CAST')).toHaveLength(1);
+    expect(transactions.filter((transaction) => transaction.source === 'EMBER_DEMON_KILL')).toHaveLength(2);
+    expect((ledger.action as Record<string, unknown>).cost).toBe(MAGE.SPELL_CAST_CRYSTAL_COST);
+    expect(ledger.resourceStockDelta).toMatchObject({
+      arcaneCrystals: 2 * MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD - MAGE.SPELL_CAST_CRYSTAL_COST,
+    });
+  });
+
   it('records debug resource grants and both gross legs of a market trade', async () => {
     const slotId = 'slot_resource_transactions';
     const trader = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
