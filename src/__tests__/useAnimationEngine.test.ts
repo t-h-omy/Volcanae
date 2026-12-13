@@ -702,6 +702,25 @@ describe('buildCaveSpecialistExclusionSet', () => {
       await vi.runAllTimersAsync();
       expect(apply.mock.calls.map(([event]) => event)).toContain(unrelated);
       expect(addLine).toHaveBeenCalledTimes(2);
+      expect(addLine.mock.calls.map(([vfx]) => vfx.variant)).toEqual(['PIERCE_LINE', 'PIERCE_LINE']);
+    });
+
+    it('uses the Lancer thrust for a standalone Lancer Pierce event', async () => {
+      const attacker = {
+        id: 'lancer',
+        type: UnitType.LANCER,
+        faction: Faction.PLAYER,
+        position: firstPosition,
+        tags: [UnitTag.PIERCE],
+        stats: { currentHp: 10, maxHp: 10 },
+      } as unknown as Unit;
+      useGameStore.setState({ units: { [attacker.id]: attacker } });
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      replay([pierceDamage(firstPosition, secondPosition)]);
+
+      await vi.runAllTimersAsync();
+
+      expect(addLine).toHaveBeenCalledWith(expect.objectContaining({ variant: 'LANCER_THRUST' }));
     });
 
     it('does not group pierce from a later attack at identical coordinates', async () => {

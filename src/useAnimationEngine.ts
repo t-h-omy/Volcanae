@@ -2222,7 +2222,8 @@ export function useAnimationEngine(): void {
         if (event.type === 'PIERCE_DAMAGE') {
           if (visible) {
             const tileSize = getTileSize();
-            // Lance stretches from the attacker all the way to the tile behind the defender.
+            const pierceAttacker = Object.values(useGameStore.getState().units)
+              .find((unit) => samePosition(unit.position, event.attackerPosition));
             const fromPx = {
               x: event.attackerPosition.x * tileSize + tileSize / 2,
               y: event.attackerPosition.y * tileSize + tileSize / 2,
@@ -2235,7 +2236,7 @@ export function useAnimationEngine(): void {
               id: crypto.randomUUID(),
               fromPx,
               toPx,
-              variant: 'LANCER_THRUST',
+              variant: pierceAttacker?.type === UnitType.LANCER ? 'LANCER_THRUST' : 'PIERCE_LINE',
               durationMs: isReducedMotion() ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS : ANIMATION.PIERCE_LINE_MS,
             });
             await wait(isReducedMotion() ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS : ANIMATION.PIERCE_LINE_MS);
