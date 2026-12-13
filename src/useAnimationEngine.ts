@@ -29,6 +29,7 @@ import { canKhyronResonate } from './khyronSystem';
 import { edgeCircleDistance } from './rangeUtils';
 import { isReducedMotion } from './graphicsOptionsStore';
 import { resolveUnitPresentationPosition } from './unitPresentation';
+import { getProjectileVariantForBuilding, getProjectileVariantForUnit } from './projectilePresentation';
 import { useTerrainTransitionStore } from './terrain/terrainTransitionStore';
 import {
   collectLavaVictims,
@@ -487,23 +488,14 @@ function normaliseDirection(from: Position, to: Position): { x: number; y: numbe
 }
 
 /**
- * Returns the projectile character for a given unit type.
- * (Will be replaced with sprite images in a future task.)
- */
-function projectileChar(unitType: string): string {
-  if (unitType === UnitType.ARCHER || unitType === UnitType.LAVA_ARCHER) return '🏹';
-  if (unitType === UnitType.SIEGE || unitType === UnitType.LAVA_SIEGE) return '💣';
-  return '•';
-}
-
-/**
  * True when this attacker should visually shoot a fire-spit line instead of
  * a generic emoji projectile. Driven by tags, not by UnitType, so any future
  * unit with BURN + RANGED automatically participates.
  */
-function usesFireSpitVfx(attacker: { tags: UnitTag[] } | undefined): boolean {
+function usesFireSpitVfx(attacker: Pick<Unit, 'type' | 'tags'> | undefined): boolean {
   if (!attacker) return false;
-  return attacker.tags.includes(UnitTag.BURN) && attacker.tags.includes(UnitTag.RANGED);
+  return attacker.type === UnitType.LAVA_ARCHER
+    || (attacker.tags.includes(UnitTag.BURN) && attacker.tags.includes(UnitTag.RANGED));
 }
 
 // ============================================================================
@@ -529,6 +521,9 @@ async function playAttackAnimation(
   const defender = gameState.units[event.defenderId];
   const tileSize = getTileSize();
   const dyingIds = new Set<string>();
+  const pierceLineDuration = isReducedMotion()
+    ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+    : ANIMATION.PIERCE_LINE_MS;
 
   // Determine ranged status from the attacker in current display state
   const isRanged = attacker?.tags.includes(UnitTag.RANGED) ?? false;
@@ -542,6 +537,9 @@ async function playAttackAnimation(
         ANIMATION.RANGED_PROJECTILE_MIN_MS,
         ANIMATION.RANGED_PROJECTILE_MAX_MS,
       );
+      const projectileTravelDuration = isReducedMotion()
+        ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+        : projectileDuration;
 
       const fromPx = {
         x: event.attackerPosition.x * tileSize + tileSize / 2,
@@ -565,24 +563,27 @@ async function playAttackAnimation(
       );
 
       if (usesFireSpitVfx(attacker)) {
+        const fireSpitTravelDuration = isReducedMotion()
+          ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+          : fireSpitDuration;
         store.addLineVfx({
           id: crypto.randomUUID(),
           fromPx,
           toPx,
           variant: 'FIRE_SPIT',
-          durationMs: fireSpitDuration,
+          durationMs: fireSpitTravelDuration,
         });
-        await wait(fireSpitDuration);
+        await wait(fireSpitTravelDuration);
       } else {
         store.addProjectile({
           id: crypto.randomUUID(),
           fromPx,
           toPx,
-          emoji: projectileChar(attacker?.type ?? ''),
+          variant: getProjectileVariantForUnit(attacker?.type ?? ''),
           rotationDeg: angleBetween(fromPx, toPx),
-          durationMs: projectileDuration,
+          durationMs: projectileTravelDuration,
         });
-        await wait(projectileDuration);
+        await wait(projectileTravelDuration);
       }
       useCombatAnimationStore.getState().setUnitAnimation(event.attackerId, null);
     } else {
@@ -660,17 +661,17 @@ async function playAttackAnimation(
       store.addLineVfx({
         id: crypto.randomUUID(),
         fromPx: {
-          x: secondary.attackerPosition.x * tileSize + tileSize / 2,
-          y: secondary.attackerPosition.y * tileSize + tileSize / 2,
+          x: (attacker?.type === UnitType.LANCER ? event.attackerPosition.x : secondary.attackerPosition.x) * tileSize + tileSize / 2,
+          y: (attacker?.type === UnitType.LANCER ? event.attackerPosition.y : secondary.attackerPosition.y) * tileSize + tileSize / 2,
         },
         toPx: {
           x: secondary.position.x * tileSize + tileSize / 2,
           y: secondary.position.y * tileSize + tileSize / 2,
         },
-        variant: 'PIERCE_LINE',
-        durationMs: ANIMATION.PIERCE_LINE_MS,
+        variant: attacker?.type === UnitType.LANCER ? 'LANCER_THRUST' : 'PIERCE_LINE',
+        durationMs: pierceLineDuration,
       });
-      impactDuration = Math.max(impactDuration, ANIMATION.PIERCE_LINE_MS);
+      impactDuration = Math.max(impactDuration, pierceLineDuration);
     } else {
       if (secondary.unitId) store.setUnitAnimation(secondary.unitId, { type: 'HIT' });
       if (!cleaveStarted) {
@@ -684,6 +685,24 @@ async function playAttackAnimation(
       }
       impactDuration = Math.max(impactDuration, ANIMATION.CLEAVE_VFX_DURATION_MS);
     }
+  }
+
+  if (visible && attacker?.type === UnitType.LANCER
+    && !secondaries.some((secondary) => secondary.type === 'PIERCE_DAMAGE')) {
+    store.addLineVfx({
+      id: crypto.randomUUID(),
+      fromPx: {
+        x: event.attackerPosition.x * tileSize + tileSize / 2,
+        y: event.attackerPosition.y * tileSize + tileSize / 2,
+      },
+      toPx: {
+        x: event.defenderPosition.x * tileSize + tileSize / 2,
+        y: event.defenderPosition.y * tileSize + tileSize / 2,
+      },
+      variant: 'LANCER_THRUST',
+      durationMs: pierceLineDuration,
+    });
+    impactDuration = Math.max(impactDuration, pierceLineDuration);
   }
 
   if (visible) {
@@ -769,6 +788,9 @@ async function playBuildingAttackAnimation(
       ANIMATION.RANGED_PROJECTILE_MIN_MS,
       ANIMATION.RANGED_PROJECTILE_MAX_MS,
     );
+    const projectileTravelDuration = isReducedMotion()
+      ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+      : projectileDuration;
 
     const fromPx = {
       x: event.buildingPosition.x * tileSize + tileSize / 2,
@@ -783,12 +805,12 @@ async function playBuildingAttackAnimation(
       id: crypto.randomUUID(),
       fromPx,
       toPx,
-      emoji: '🗡️',
+      variant: getProjectileVariantForBuilding(gameState.buildings[event.buildingId]?.type ?? ''),
       rotationDeg: angleBetween(fromPx, toPx),
-      durationMs: projectileDuration,
+      durationMs: projectileTravelDuration,
     });
 
-    await wait(projectileDuration);
+    await wait(projectileTravelDuration);
   }
 
   // Apply damage to display state
@@ -897,6 +919,9 @@ async function playUnitAttackBuildingAnimation(
   const gameState = useGameStore.getState();
   const tileSize = getTileSize();
   const dyingIds = new Set<string>();
+  const pierceLineDuration = isReducedMotion()
+    ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+    : ANIMATION.PIERCE_LINE_MS;
 
   const attacker = gameState.units[event.attackerId];
   const isRanged = attacker?.tags.includes(UnitTag.RANGED) ?? false;
@@ -910,6 +935,9 @@ async function playUnitAttackBuildingAnimation(
         ANIMATION.RANGED_PROJECTILE_MIN_MS,
         ANIMATION.RANGED_PROJECTILE_MAX_MS,
       );
+      const projectileTravelDuration = isReducedMotion()
+        ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+        : projectileDuration;
 
       const fromPx = {
         x: event.attackerPosition.x * tileSize + tileSize / 2,
@@ -932,24 +960,27 @@ async function playUnitAttackBuildingAnimation(
       );
 
       if (usesFireSpitVfx(attacker)) {
+        const fireSpitTravelDuration = isReducedMotion()
+          ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+          : fireSpitDuration;
         store.addLineVfx({
           id: crypto.randomUUID(),
           fromPx,
           toPx,
           variant: 'FIRE_SPIT',
-          durationMs: fireSpitDuration,
+          durationMs: fireSpitTravelDuration,
         });
-        await wait(fireSpitDuration);
+        await wait(fireSpitTravelDuration);
       } else {
         store.addProjectile({
           id: crypto.randomUUID(),
           fromPx,
           toPx,
-          emoji: projectileChar(attacker?.type ?? ''),
+          variant: getProjectileVariantForUnit(attacker?.type ?? ''),
           rotationDeg: angleBetween(fromPx, toPx),
-          durationMs: projectileDuration,
+          durationMs: projectileTravelDuration,
         });
-        await wait(projectileDuration);
+        await wait(projectileTravelDuration);
       }
       useCombatAnimationStore.getState().setUnitAnimation(event.attackerId, null);
     } else {
@@ -990,10 +1021,10 @@ async function playUnitAttackBuildingAnimation(
         x: secondary.position.x * tileSize + tileSize / 2,
         y: secondary.position.y * tileSize + tileSize / 2,
       },
-      variant: 'PIERCE_LINE',
-      durationMs: ANIMATION.PIERCE_LINE_MS,
+      variant: attacker?.type === UnitType.LANCER ? 'LANCER_THRUST' : 'PIERCE_LINE',
+      durationMs: pierceLineDuration,
     });
-    pierceDuration = Math.max(pierceDuration, ANIMATION.PIERCE_LINE_MS);
+    pierceDuration = Math.max(pierceDuration, pierceLineDuration);
   }
 
   if (visible) {
@@ -2030,6 +2061,9 @@ export function useAnimationEngine(): void {
               ANIMATION.RANGED_PROJECTILE_MIN_MS,
               ANIMATION.RANGED_PROJECTILE_MAX_MS,
             );
+            const projectileTravelDuration = isReducedMotion()
+              ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS
+              : projectileDuration;
 
             const fromPx = {
               x: event.attackingBuildingPosition.x * tileSize + tileSize / 2,
@@ -2044,12 +2078,14 @@ export function useAnimationEngine(): void {
               id: crypto.randomUUID(),
               fromPx,
               toPx,
-              emoji: '🗡️',
+              variant: getProjectileVariantForBuilding(
+                useGameStore.getState().buildings[event.attackingBuildingId]?.type ?? '',
+              ),
               rotationDeg: angleBetween(fromPx, toPx),
-              durationMs: projectileDuration,
+              durationMs: projectileTravelDuration,
             });
 
-            await wait(projectileDuration);
+            await wait(projectileTravelDuration);
           }
 
           useGameStore.getState().applyEvent(event);
@@ -2199,10 +2235,10 @@ export function useAnimationEngine(): void {
               id: crypto.randomUUID(),
               fromPx,
               toPx,
-              variant: 'PIERCE_LINE',
-              durationMs: ANIMATION.PIERCE_LINE_MS,
+              variant: 'LANCER_THRUST',
+              durationMs: isReducedMotion() ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS : ANIMATION.PIERCE_LINE_MS,
             });
-            await wait(ANIMATION.PIERCE_LINE_MS);
+            await wait(isReducedMotion() ? ANIMATION.RANGED_PROJECTILE_REDUCED_MS : ANIMATION.PIERCE_LINE_MS);
             useGameStore.getState().applyEvent(event);
             if (event.unitId) {
               useCombatAnimationStore.getState().setUnitAnimation(event.unitId, { type: 'HIT' });

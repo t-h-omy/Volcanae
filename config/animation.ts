@@ -74,6 +74,8 @@ export const ANIMATION = {
   RANGED_PROJECTILE_MIN_MS: 200,
   /** Maximum ranged projectile travel time (ms) */
   RANGED_PROJECTILE_MAX_MS: 700,
+  /** Travel time for projectile impacts while reduced motion is enabled (ms). */
+  RANGED_PROJECTILE_REDUCED_MS: 120,
   /** Ranged attacker recoil duration (ms) */
   RANGED_RECOIL_DURATION_MS: 180,
   /** Ice-slide animation: how long the unit pauses visually on the frozen tile (ms) */

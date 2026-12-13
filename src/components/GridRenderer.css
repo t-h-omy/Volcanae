@@ -1029,17 +1029,201 @@
   100% { transform: scale(0) translateY(16px);   opacity: 0; }
 }
 
-.projectile-emoji {
+.projectile-flight {
   position: absolute;
   top: 0;
   left: 0;
-  font-size: 18px;
-  line-height: 1;
   pointer-events: none;
   will-change: transform;
-  /* Center the emoji on the position */
-  margin-left: -9px;
-  margin-top: -9px;
+}
+
+.projectile-graphic {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 30px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+}
+
+.projectile-core,
+.projectile-head,
+.projectile-trail {
+  position: absolute;
+  display: block;
+}
+
+.projectile-graphic--arrow .projectile-core,
+.projectile-graphic--fire-arrow .projectile-core {
+  left: -10px;
+  top: 6px;
+  width: 22px;
+  height: 2px;
+  background: linear-gradient(90deg, #5b3321, #e1c08b 70%, #fff0c8);
+}
+
+.projectile-graphic--arrow .projectile-head,
+.projectile-graphic--fire-arrow .projectile-head,
+.projectile-graphic--crossbow-bolt .projectile-head,
+.projectile-graphic--iron-dart .projectile-head {
+  right: -1px;
+  top: 3px;
+  width: 9px;
+  height: 8px;
+  background: #e7e1d1;
+  clip-path: polygon(0 0, 100% 50%, 0 100%, 30% 50%);
+}
+
+.projectile-graphic--arrow .projectile-trail,
+.projectile-graphic--fire-arrow .projectile-trail {
+  left: -13px;
+  top: 3px;
+  width: 7px;
+  height: 8px;
+  background: linear-gradient(90deg, #b83a14, #ffd27a);
+  clip-path: polygon(0 0, 100% 35%, 55% 50%, 100% 65%, 0 100%, 30% 50%);
+}
+
+.projectile-graphic--fire-arrow .projectile-core {
+  box-shadow: 0 0 5px #ff8a32;
+}
+
+.projectile-graphic--fire-arrow .projectile-trail {
+  box-shadow: 0 0 7px #ff6a2a;
+}
+
+.projectile-graphic--crossbow-bolt .projectile-core,
+.projectile-graphic--iron-dart .projectile-core {
+  left: -8px;
+  top: 6px;
+  width: 20px;
+  height: 3px;
+  background: linear-gradient(90deg, #4a4640, #bbc4c8 65%, #f6f7ee);
+  border-radius: 2px;
+}
+
+.projectile-graphic--crossbow-bolt .projectile-trail {
+  left: -12px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  background: #6f8790;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.projectile-graphic--iron-dart .projectile-trail {
+  left: -8px;
+  top: 5px;
+  width: 5px;
+  height: 4px;
+  background: #6c6252;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.projectile-graphic--siege-stone .projectile-core,
+.projectile-graphic--molten-boulder .projectile-core {
+  left: -8px;
+  top: -2px;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(32, 24, 21, 0.9);
+  border-radius: 42% 58% 55% 45%;
+  background: radial-gradient(circle at 34% 30%, #c9b9a2 0 15%, #756a5f 35%, #352f2b 82%);
+}
+
+.projectile-graphic--siege-stone .projectile-trail {
+  left: -15px;
+  top: 4px;
+  width: 7px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8d8171;
+  box-shadow: -5px 3px 0 -1px #5e554d;
+}
+
+.projectile-graphic--molten-boulder .projectile-core {
+  border-color: #572015;
+  background: radial-gradient(circle at 38% 30%, #ffe98a 0 10%, #ff8b32 28%, #ba3218 61%, #36221c 86%);
+  box-shadow: 0 0 7px 2px rgba(255, 91, 28, 0.85);
+}
+
+.projectile-graphic--molten-boulder .projectile-trail {
+  left: -16px;
+  top: 2px;
+  width: 12px;
+  height: 11px;
+  background: linear-gradient(90deg, transparent, #b83a14 40%, #ffd27a);
+  clip-path: polygon(0 50%, 40% 15%, 100% 0, 74% 50%, 100% 100%, 32% 80%);
+}
+
+.projectile-graphic--crystal-orb {
+  width: 34px;
+  height: 24px;
+}
+
+.projectile-graphic--crystal-orb .projectile-core {
+  left: -1px;
+  top: -2px;
+  width: 17px;
+  height: 17px;
+  border: 2px solid #d5faff;
+  border-radius: 38% 62% 44% 56%;
+  background: radial-gradient(circle at 35% 30%, #fff 0 12%, #aaf7ff 28%, #28a9ed 62%, #2465bb 100%);
+  box-shadow: 0 0 5px 2px #72dcff, 0 0 11px rgba(41, 143, 255, 0.9);
+  transform: rotate(45deg);
+}
+
+.projectile-graphic--crystal-orb .projectile-trail {
+  left: -15px;
+  top: 5px;
+  width: 18px;
+  height: 12px;
+  background: linear-gradient(90deg, transparent, rgba(47, 111, 204, 0.45), #a8f7ff);
+  clip-path: polygon(0 50%, 50% 0, 100% 38%, 66% 53%, 100% 68%, 34% 100%);
+}
+
+.projectile-graphic--corrupt-glob .projectile-core {
+  left: -5px;
+  top: 0;
+  width: 17px;
+  height: 14px;
+  border: 2px solid #261b30;
+  border-radius: 48% 52% 38% 62%;
+  background: radial-gradient(circle at 35% 25%, #c79b52, #6e512b 48%, #271e2c 82%);
+}
+
+.projectile-graphic--corrupt-glob .projectile-trail {
+  left: -16px;
+  top: 4px;
+  width: 12px;
+  height: 8px;
+  background: linear-gradient(90deg, transparent, rgba(103, 70, 38, 0.9));
+  clip-path: polygon(0 50%, 100% 0, 68% 50%, 100% 100%);
+}
+
+.projectile-graphic--gargoyle-slash .projectile-core {
+  left: -4px;
+  top: 1px;
+  width: 25px;
+  height: 13px;
+  border-top: 4px solid #c9d4db;
+  border-radius: 50%;
+  transform: rotate(-20deg);
+  box-shadow: 0 -2px 3px rgba(126, 212, 255, 0.7);
+}
+
+.projectile-graphic--gargoyle-slash .projectile-head {
+  right: -2px;
+  top: -1px;
+  width: 8px;
+  height: 8px;
+  background: #e8f7ff;
+  clip-path: polygon(0 0, 100% 0, 45% 100%);
+}
+
+:root.reduce-motion .projectile-graphic {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.8));
 }
 
 /* Crystal Chamber resonance glow */
@@ -1874,6 +2058,42 @@
   filter:
     drop-shadow(0 0 3px rgba(255, 210, 122, 0.95))
     drop-shadow(0 0 8px rgba(184, 58, 20, 0.75));
+}
+
+.line-vfx--lancer-thrust,
+.line-vfx--lancer-thrust-core {
+  fill: none;
+  stroke-linecap: square;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  animation: lancerThrust var(--line-vfx-duration, 320ms) cubic-bezier(0.15, 0.65, 0.25, 1) forwards;
+}
+
+.line-vfx--lancer-thrust {
+  stroke: #e85a24;
+  stroke-width: 13px;
+  filter: drop-shadow(0 0 4px rgba(255, 91, 28, 0.9));
+}
+
+.line-vfx--lancer-thrust-core {
+  stroke: #ffe091;
+  stroke-width: 4px;
+  filter: drop-shadow(0 0 3px rgba(255, 235, 180, 0.95));
+}
+
+@keyframes lancerThrust {
+  0% { opacity: 0; stroke-dashoffset: 1; }
+  16% { opacity: 1; stroke-dashoffset: 0; }
+  64% { opacity: 0.95; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dashoffset: 0; }
+}
+
+:root.reduce-motion .line-vfx--lancer-thrust,
+:root.reduce-motion .line-vfx--lancer-thrust-core {
+  animation-name: spellCastReducedMotion;
+  stroke-dashoffset: 0;
+  filter: none;
 }
 
 @keyframes fireSpitLayer {

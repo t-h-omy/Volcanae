@@ -2482,12 +2482,11 @@ function DamageFloaterLayer({ tileSize }: { tileSize: number }) {
 
 function ProjectileLayer() {
   const projectiles = useCombatAnimationStore((s) => s.projectiles);
-  const removeProjectile = useCombatAnimationStore((s) => s.removeProjectile);
 
   return (
     <div className="projectile-layer">
       {projectiles.map((p) => (
-        <ProjectileSprite key={p.id} projectile={p} onDone={() => removeProjectile(p.id)} />
+        <ProjectileSprite key={p.id} projectile={p} />
       ))}
     </div>
   );
@@ -2495,12 +2494,12 @@ function ProjectileLayer() {
 
 function ProjectileSprite({
   projectile,
-  onDone,
 }: {
   projectile: Projectile;
-  onDone: () => void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const removeProjectile = useCombatAnimationStore((s) => s.removeProjectile);
+  const onDone = useCallback(() => removeProjectile(projectile.id), [removeProjectile, projectile.id]);
 
   useEffect(() => {
     const el = ref.current;
@@ -2520,7 +2519,7 @@ function ProjectileSprite({
   return (
     <span
       ref={ref}
-      className="projectile-emoji"
+      className="projectile-flight"
       style={
         {
           transform: `translate(${projectile.fromPx.x}px, ${projectile.fromPx.y}px) rotate(${projectile.rotationDeg}deg)`,
@@ -2529,7 +2528,14 @@ function ProjectileSprite({
         } as React.CSSProperties
       }
     >
-      {projectile.emoji}
+      <span
+        aria-hidden="true"
+        className={`projectile-graphic projectile-graphic--${projectile.variant.toLowerCase().replace(/_/g, '-')}`}
+      >
+        <span className="projectile-trail" />
+        <span className="projectile-core" />
+        <span className="projectile-head" />
+      </span>
     </span>
   );
 }
@@ -3243,6 +3249,28 @@ function LineVfxLayer({ tileSize }: { tileSize: number }) {
                   pathLength={1}
                 />
               ))}
+            </g>
+          );
+        }
+        if (vfx.variant === 'LANCER_THRUST') {
+          const lineProps = {
+            x1: vfx.fromPx.x,
+            y1: vfx.fromPx.y,
+            x2: vfx.toPx.x,
+            y2: vfx.toPx.y,
+            pathLength: 1,
+          };
+          return (
+            <g key={vfx.id} style={style}>
+              <line
+                {...lineProps}
+                className={`line-vfx line-vfx--lancer-thrust${toneClass}`}
+                onAnimationEnd={() => removeLineVfx(vfx.id)}
+              />
+              <line
+                {...lineProps}
+                className={`line-vfx line-vfx--lancer-thrust-core${toneClass}`}
+              />
             </g>
           );
         }

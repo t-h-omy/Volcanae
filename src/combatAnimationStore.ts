@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import type { Faction, UnitType } from './types';
 import type { MagicPath } from './types';
+import type { ProjectileVariant } from './projectilePresentation';
 
 // ============================================================================
 // TYPES
@@ -70,7 +71,7 @@ export interface Projectile {
   id: string;
   fromPx: { x: number; y: number };
   toPx: { x: number; y: number };
-  emoji: string;
+  variant: ProjectileVariant;
   rotationDeg: number;
   durationMs: number;
 }
@@ -142,6 +143,7 @@ export type LineVfxVariant =
   | 'FIRE_SPIT'
   | 'SPELL_CAST'
   | 'PIERCE_LINE'
+  | 'LANCER_THRUST'
   | 'CRYSTAL_LIGHTNING'
   | 'BLOOD_RUSH'
   | 'SOUL_WISP'
