@@ -175,6 +175,9 @@ describe('buildCaveSpecialistExclusionSet', () => {
       expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(0);
       expect(useCombatAnimationStore.getState().unitAnimations.has('enemy')).toBe(false);
       expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      useAnimationStore.getState().enqueue([stun(firstPosition)], useGameStore.getState());
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledWith(stun(firstPosition));
       await vi.runAllTimersAsync();
     });
 

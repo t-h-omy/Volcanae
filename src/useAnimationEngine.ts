@@ -929,6 +929,7 @@ export function useAnimationEngine(): void {
     let alive = true;
     let activeRevision: number | null = null;
     let activeLevelCleanup: (() => void) | null = null;
+    let cancelLevelWait: (() => void) | null = null;
     const cancelled = Symbol('animation engine unmounted');
     const ensureAlive = () => {
       if (!alive) throw cancelled;
@@ -1110,7 +1111,15 @@ export function useAnimationEngine(): void {
               activeLevelCleanup = null;
             };
             holdView(durationMs);
-            await wait(durationMs);
+            await new Promise<void>((resolve) => {
+              const timer = globalThis.setTimeout(resolve, durationMs);
+              cancelLevelWait = () => {
+                globalThis.clearTimeout(timer);
+                resolve();
+              };
+            });
+            cancelLevelWait = null;
+            ensureAlive();
             activeLevelCleanup?.();
             if (useAnimationStore.getState().queueRevision !== revision) {
               processing = false;
@@ -2596,7 +2605,10 @@ export function useAnimationEngine(): void {
       });
     };
     const unsubscribe = useAnimationStore.subscribe((state) => {
-      if (state.queueRevision !== activeRevision) activeLevelCleanup?.();
+      if (state.queueRevision !== activeRevision) {
+        activeLevelCleanup?.();
+        cancelLevelWait?.();
+      }
       startProcessing();
     });
 
@@ -2604,6 +2616,7 @@ export function useAnimationEngine(): void {
       alive = false;
       unsubscribe();
       activeLevelCleanup?.();
+      cancelLevelWait?.();
       const store = useAnimationStore.getState();
       if (store.processingRevision === activeRevision && store.queueRevision === activeRevision) {
         store.setIsAnimating(false);
