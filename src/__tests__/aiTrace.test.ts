@@ -2132,6 +2132,7 @@ describe('aiTrace recorder', () => {
       turn: number;
       units: GameState['units'];
       buildings: GameState['buildings'];
+      grid: GameState['grid'];
       resources: GameState['resources'];
       crystals: number;
       gameStats: GameState['gameStats'];
@@ -2154,6 +2155,7 @@ describe('aiTrace recorder', () => {
         turn: state.turn,
         units: state.units,
         buildings: state.buildings,
+        grid: state.grid,
         resources: state.resources,
         crystals: state.arcaneCrystals,
         gameStats: state.gameStats,
@@ -2162,6 +2164,24 @@ describe('aiTrace recorder', () => {
         turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
         gameOverCause: state.gameOverCause,
       });
+    };
+    const normalizeGeneratedRecruitmentId = (value: unknown): unknown => {
+      const replace = (item: unknown, inheritedId: string | undefined = undefined): unknown => {
+        const recruitId = item && typeof item === 'object' && 'units' in item
+          ? Object.keys((item as { units: Record<string, unknown> }).units)
+            .find((entityId) => entityId.startsWith('unit_recruited_')) ?? inheritedId
+          : inheritedId;
+        if (item === recruitId && recruitId) return '<generated-recruit-id>';
+        if (Array.isArray(item)) return item.map((child) => replace(child, recruitId));
+        if (item && typeof item === 'object') {
+          return Object.fromEntries(Object.entries(item).map(([key, child]) => [
+            key === recruitId && recruitId ? '<generated-recruit-id>' : key,
+            replace(child, recruitId),
+          ]));
+        }
+        return item;
+      };
+      return replace(value);
     };
     const applyCommittedAnimationState = () => {
       const resolved = useAnimationStore.getState().resolvedState;
@@ -2190,7 +2210,6 @@ describe('aiTrace recorder', () => {
       });
       const initialCheckpoint = await getSlotCheckpoint(slotId);
 
-      useGameStore.setState({ resources: { iron: recruitmentCost.iron + 50, wood: recruitmentCost.wood + 50 } });
       useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
       snapshot();
 
@@ -2217,6 +2236,7 @@ describe('aiTrace recorder', () => {
         turn: finalState.turn,
         units: finalState.units,
         buildings: finalState.buildings,
+        grid: finalState.grid,
         resources: finalState.resources,
         crystals: finalState.arcaneCrystals,
         gameStats: finalState.gameStats,
@@ -2311,8 +2331,6 @@ describe('aiTrace recorder', () => {
       useGameStore.setState(unrecordedState);
       useAnimationStore.getState().clear();
       const unrecordedSnapshotsStart = outcomeSnapshots.length;
-      const unrecordedCost = getUnitRecruitCost(unrecordedState, UnitType.SPEARMAN)!;
-      useGameStore.setState({ resources: { iron: unrecordedCost.iron + 50, wood: unrecordedCost.wood + 50 } });
       useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
       snapshot();
       useGameStore.getState().attackUnit('live-player', 'live-weak-enemy');
@@ -2328,12 +2346,10 @@ describe('aiTrace recorder', () => {
         snapshot();
       }
       const unrecordedFinalState = outcomeSnapshots.slice(unrecordedSnapshotsStart);
-      expect(unrecordedFinalState).toEqual(outcomeSnapshots.slice(0, unrecordedSnapshotsStart));
-      expect(useGameStore.getState().gameStats).toEqual(recordedFinalState.gameStats);
-      expect(useGameStore.getState().units).toEqual(recordedFinalState.units);
-      expect(useGameStore.getState().buildings).toEqual(recordedFinalState.buildings);
-      expect(useGameStore.getState().resources).toEqual(recordedFinalState.resources);
-      expect(useGameStore.getState().arcaneCrystals).toBe(recordedFinalState.crystals);
+      expect(normalizeGeneratedRecruitmentId(unrecordedFinalState))
+        .toEqual(normalizeGeneratedRecruitmentId(outcomeSnapshots.slice(0, unrecordedSnapshotsStart)));
+      expect(normalizeGeneratedRecruitmentId(unrecordedFinalState.at(-1)))
+        .toEqual(normalizeGeneratedRecruitmentId(recordedFinalState));
       expect(randomState).toBe(recordedFinalRandomState);
     } finally {
       randomSpy.mockRestore();

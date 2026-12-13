@@ -265,6 +265,7 @@ export interface GameplayResourceTransaction {
   upkeepDue?: number;
   upkeepPaid?: number;
   upkeepUnpaid?: number;
+  unitTypeCounts?: Record<string, number>;
 }
 
 export interface GameplayBoundarySnapshot {

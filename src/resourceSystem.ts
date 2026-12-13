@@ -589,7 +589,7 @@ export function collectResources(
     source: string,
     entityId: string | null,
     entityKind: string | null,
-    upkeep?: { due: number; paid: number; unpaid: number },
+    upkeep?: { due: number; paid: number; unpaid: number; unitTypeCounts?: Record<string, number> },
   ): void => {
     resourceTransactions?.push({
       resource,
@@ -601,6 +601,7 @@ export function collectResources(
         upkeepDue: upkeep.due,
         upkeepPaid: upkeep.paid,
         upkeepUnpaid: upkeep.unpaid,
+        ...(upkeep.unitTypeCounts ? { unitTypeCounts: upkeep.unitTypeCounts } : {}),
       } : {}),
     });
   };
@@ -689,15 +690,20 @@ export function collectResources(
   }
 
   const unitUpkeep = computeUnitUpkeep(state);
+  const unitTypeCounts = Object.fromEntries(
+    [...getPlayerUnitUpkeepByType(state)].map(([type, upkeep]) => [type, upkeep.count]),
+  );
   const ironUnitPaid = Math.min(state.resources.iron, unitUpkeep.ironUpkeep);
   const woodUnitPaid = Math.min(state.resources.wood, unitUpkeep.woodUpkeep);
   state.resources.iron = Math.max(0, state.resources.iron - unitUpkeep.ironUpkeep);
   state.resources.wood = Math.max(0, state.resources.wood - unitUpkeep.woodUpkeep);
-  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, null, {
     due: unitUpkeep.ironUpkeep, paid: ironUnitPaid, unpaid: unitUpkeep.ironUpkeep - ironUnitPaid,
+    unitTypeCounts,
   });
-  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, null, {
     due: unitUpkeep.woodUpkeep, paid: woodUnitPaid, unpaid: unitUpkeep.woodUpkeep - woodUnitPaid,
+    unitTypeCounts,
   });
 
   // Read before the tick loop decrements counters so an N-turn Resonance yields N shield ticks.
