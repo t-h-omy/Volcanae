@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.13",
+    "date": "2026-12-13",
+    "category": "fixed",
+    "title": "More forgiving map taps",
+    "text": "Small finger movements now remain taps, making it easier to select objects without accidentally panning the map."
+  },
+  {
     "version": "0.137.12",
     "date": "2026-12-13",
     "category": "new",

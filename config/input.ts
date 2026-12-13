@@ -5,6 +5,8 @@
  */
 
 export const INPUT = {
+  /** Touch pan activation distance from pointer-down in CSS pixels, independent of zoom */
+  TOUCH_DRAG_THRESHOLD_PX: 10,
   /** Inertia friction multiplier applied per animation frame (0-1, closer to 1 = longer glide) */
   SWIPE_FRICTION: 0.95,
   /** Minimum velocity (px/ms) below which inertia stops */

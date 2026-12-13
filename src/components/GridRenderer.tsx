@@ -531,7 +531,10 @@ export default function GridRenderer() {
     if (!ds.isDragActive) return;
     const dx = e.clientX - ds.startX;
     const dy = e.clientY - ds.startY;
-    if (!ds.isDragging && Math.abs(dx) + Math.abs(dy) > 4) {
+    const exceedsDragThreshold = e.pointerType === 'touch'
+      ? Math.hypot(dx, dy) > INPUT.TOUCH_DRAG_THRESHOLD_PX
+      : Math.abs(dx) + Math.abs(dy) > 4;
+    if (!ds.isDragging && exceedsDragThreshold) {
       ds.isDragging = true;
       // Cancel the long-press-deselect timer the moment dragging/scrolling begins
       // so that a touch scroll lasting > 500 ms does not clear the selection and

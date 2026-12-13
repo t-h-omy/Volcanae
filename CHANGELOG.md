@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.13 - Mobile map tap tolerance
+
+Touch panning now starts only beyond a named 10 CSS pixel threshold measured from pointer-down with Euclidean distance, keeping small finger movements as taps while preserving recognized drags, mouse panning, pinch zoom, long presses and swipe inertia.
+
 ### v0.137.12 - Next Unit action flow
 
 The Next Unit control cycles through units with legal actions, while End Turn stays available and secondary until no actions remain.
