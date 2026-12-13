@@ -54,6 +54,10 @@ export const RENDER = {
     LEVEL_UP_FLOATER: '#f1c40f',
     /** Colour of the XP-gain floater text */
     XP_FLOATER: '#e8c94f',
+    /** Amber brackets used for temporary Taunt guidance. */
+    TAUNT_GUIDANCE: '#ffd15c',
+    /** Restrained dark red used for targets blocked by Taunt. */
+    TAUNT_BLOCKED: '#812d30',
     /** Colour of the revive floater text */
     REVIVE_FLOATER: '#c77dff',
     /** Colour of the ember-level floater text */

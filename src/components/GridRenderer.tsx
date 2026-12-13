@@ -56,7 +56,7 @@ import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
 import { attachCameraContainer, setCameraTarget } from '../cameraRig';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
 import type { CameraRecenterKey } from '../cameraBounds';
-import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
+import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
 import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, isLeashAnchored } from '../spellSystem';
 import { explainBlockedMagePortalEntry } from '../portalSystem';
 import { getMagePath, isMageUnit } from '../unitTraits';
@@ -174,6 +174,11 @@ export default function GridRenderer() {
   const deathGhosts = useCombatAnimationStore((s) => s.slideKillGhosts);
   const selectedUnitId = useGameStore((s) => s.selectedUnitId);
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const turn = useGameStore((s) => s.turn);
+  const isAnimating = useAnimationStore((s) => s.isAnimating);
+  const [tauntGuidanceVisible, setTauntGuidanceVisible] = useState(false);
+  const [tauntGuidanceEpoch, setTauntGuidanceEpoch] = useState(0);
+  const tauntGuidanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selectUnit = useGameStore((s) => s.selectUnit);
   const selectBuilding = useGameStore((s) => s.selectBuilding);
@@ -235,7 +240,6 @@ export default function GridRenderer() {
   }, [_recruitUnits, _recruitBuildings, _recruitSpecialists, _recruitSpecialistStorage]);
 
   // ── Animation store selectors ──
-  const isAnimating = useAnimationStore((s) => s.isAnimating);
   const cameraTarget = useAnimationStore((s) => s.cameraTarget);
   const cameraMoveDurationMs = useAnimationStore((s) => s.cameraMoveDurationMs);
   const resonanceOverview = useAnimationStore((s) => s.resonanceOverview);
@@ -623,6 +627,15 @@ export default function GridRenderer() {
   const selectedUnit = selectedUnitId ? units[selectedUnitId] : undefined;
   const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
 
+  useEffect(() => {
+    setTauntGuidanceVisible(false);
+    if (tauntGuidanceTimer.current !== null) clearTimeout(tauntGuidanceTimer.current);
+    tauntGuidanceTimer.current = null;
+    return () => {
+      if (tauntGuidanceTimer.current !== null) clearTimeout(tauntGuidanceTimer.current);
+    };
+  }, [selectedUnitId, turn, isAnimating]);
+
   const reachableSet = useMemo<Set<string>>(() => {
     if (pendingSpellCast || pendingTrapSetterId || !selectedUnit || selectedUnit.faction !== Faction.PLAYER) return new Set();
     return getMovableTiles(selectedUnit, useGameStore.getState());
@@ -645,6 +658,18 @@ export default function GridRenderer() {
     if (pendingSpellCast || !selectedUnit || selectedUnit.faction !== Faction.PLAYER) return new Set();
     return getTauntBlockedAttackTargetKeys(selectedUnit, units, grid, useGameStore.getState());
   }, [selectedUnit, units, grid, pendingSpellCast]);
+
+  const tauntGuidanceTargetSet = useMemo<Set<string>>(() => {
+    if (!tauntGuidanceVisible || pendingSpellCast || !selectedUnit || selectedUnit.faction !== Faction.PLAYER) {
+      return new Set();
+    }
+    const legalTargets = getAttackableUnitTargets(selectedUnit, units, grid, useGameStore.getState());
+    return new Set(
+      getTauntRestrictedAttackTargets(legalTargets)
+        .filter((target) => target.tags.includes(UnitTag.TAUNT))
+        .map((target) => posKey(target.position.x, target.position.y)),
+    );
+  }, [tauntGuidanceVisible, selectedUnit, units, grid, pendingSpellCast]);
 
   // Heal target highlighting: when a healer is in heal-mode, show healable tiles
   const healableSet = useMemo<Set<string>>(() => {
@@ -1000,6 +1025,15 @@ export default function GridRenderer() {
               { x, y },
             );
             if (reason) {
+              if (reason.key === 'reason.attack.tauntRequired') {
+                if (tauntGuidanceTimer.current !== null) clearTimeout(tauntGuidanceTimer.current);
+                setTauntGuidanceVisible(true);
+                setTauntGuidanceEpoch((epoch) => epoch + 1);
+                tauntGuidanceTimer.current = setTimeout(() => {
+                  setTauntGuidanceVisible(false);
+                  tauntGuidanceTimer.current = null;
+                }, ANIMATION.TAUNT_GUIDANCE_MS);
+              }
               triggerInvalidActionVfx(x, y);
               showInvalidReasonFloater(x, y, reason);
               return;
@@ -1195,6 +1229,8 @@ export default function GridRenderer() {
                 isReachable={isReachable}
                 isAttackable={isAttackable}
                 isTauntAttackBlocked={tauntBlockedAttackSet.has(key)}
+                isTauntGuidanceTarget={tauntGuidanceTargetSet.has(key)}
+                tauntGuidanceEpoch={tauntGuidanceEpoch}
                 isHealable={isHealable}
                 isSpellTarget={isSpellTarget}
                 isPortalFirstEndpoint={pendingPortalFirstSet.has(key)}
@@ -1290,6 +1326,8 @@ interface TileCellProps {
   isReachable: boolean;
   isAttackable: boolean;
   isTauntAttackBlocked: boolean;
+  isTauntGuidanceTarget: boolean;
+  tauntGuidanceEpoch: number;
   isHealable: boolean;
   isSpellTarget: boolean;
   isPortalFirstEndpoint: boolean;
@@ -1328,6 +1366,8 @@ function TileCellInner({
   isReachable,
   isAttackable,
   isTauntAttackBlocked,
+  isTauntGuidanceTarget,
+  tauntGuidanceEpoch,
   isHealable,
   isSpellTarget,
   isPortalFirstEndpoint,
@@ -1622,7 +1662,25 @@ function TileCellInner({
       {/* blocked spell target overlay — Transpose swap that fails terrain legality */}
       {isSpellBlocked && <div className="tile-overlay tile--spell-blocked" />}
 
-      {isTauntAttackBlocked && <div className="tile-overlay tile--attack-taunt-blocked" />}
+      {isTauntAttackBlocked && (
+        <div
+          className="tile-overlay tile--attack-taunt-blocked"
+          style={{
+            '--taunt-blocked-color': RENDER.COLORS.TAUNT_BLOCKED,
+            '--taunt-blocked-duration': `${ANIMATION.TAUNT_BLOCKED_PULSE_MS}ms`,
+          } as React.CSSProperties}
+        />
+      )}
+      {isTauntGuidanceTarget && (
+        <div
+          key={tauntGuidanceEpoch}
+          className="tile-overlay tile--taunt-guidance"
+          style={{
+            '--taunt-guidance-duration': `${ANIMATION.TAUNT_GUIDANCE_MS}ms`,
+            '--taunt-guidance-color': RENDER.COLORS.TAUNT_GUIDANCE,
+          } as React.CSSProperties}
+        />
+      )}
 
       {/* slide-preview overlay — secondary destination when moving onto a FROZEN tile */}
       {isSlidePreview && <div className="tile-overlay tile--slide-preview" />}
@@ -2424,12 +2482,11 @@ function DamageFloaterLayer({ tileSize }: { tileSize: number }) {
 
 function ProjectileLayer() {
   const projectiles = useCombatAnimationStore((s) => s.projectiles);
-  const removeProjectile = useCombatAnimationStore((s) => s.removeProjectile);
 
   return (
     <div className="projectile-layer">
       {projectiles.map((p) => (
-        <ProjectileSprite key={p.id} projectile={p} onDone={() => removeProjectile(p.id)} />
+        <ProjectileSprite key={p.id} projectile={p} />
       ))}
     </div>
   );
@@ -2437,12 +2494,12 @@ function ProjectileLayer() {
 
 function ProjectileSprite({
   projectile,
-  onDone,
 }: {
   projectile: Projectile;
-  onDone: () => void;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const removeProjectile = useCombatAnimationStore((s) => s.removeProjectile);
+  const onDone = useCallback(() => removeProjectile(projectile.id), [removeProjectile, projectile.id]);
 
   useEffect(() => {
     const el = ref.current;
@@ -2462,7 +2519,7 @@ function ProjectileSprite({
   return (
     <span
       ref={ref}
-      className="projectile-emoji"
+      className="projectile-flight"
       style={
         {
           transform: `translate(${projectile.fromPx.x}px, ${projectile.fromPx.y}px) rotate(${projectile.rotationDeg}deg)`,
@@ -2471,7 +2528,14 @@ function ProjectileSprite({
         } as React.CSSProperties
       }
     >
-      {projectile.emoji}
+      <span
+        aria-hidden="true"
+        className={`projectile-graphic projectile-graphic--${projectile.variant.toLowerCase().replace(/_/g, '-')}`}
+      >
+        <span className="projectile-trail" />
+        <span className="projectile-core" />
+        <span className="projectile-head" />
+      </span>
     </span>
   );
 }
@@ -3185,6 +3249,28 @@ function LineVfxLayer({ tileSize }: { tileSize: number }) {
                   pathLength={1}
                 />
               ))}
+            </g>
+          );
+        }
+        if (vfx.variant === 'LANCER_THRUST') {
+          const lineProps = {
+            x1: vfx.fromPx.x,
+            y1: vfx.fromPx.y,
+            x2: vfx.toPx.x,
+            y2: vfx.toPx.y,
+            pathLength: 1,
+          };
+          return (
+            <g key={vfx.id} style={style}>
+              <line
+                {...lineProps}
+                className={`line-vfx line-vfx--lancer-thrust${toneClass}`}
+                onAnimationEnd={() => removeLineVfx(vfx.id)}
+              />
+              <line
+                {...lineProps}
+                className={`line-vfx line-vfx--lancer-thrust-core${toneClass}`}
+              />
             </g>
           );
         }

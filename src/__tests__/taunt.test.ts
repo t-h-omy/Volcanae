@@ -8,7 +8,10 @@ import type { GameEvent } from '../gameEvents';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
 import {
   explainInvalidAttackTarget,
+  getAttackableUnitTargets,
   getAttackTargets,
+  getTauntBlockedAttackTargetKeys,
+  getTauntRestrictedAttackTargets,
 } from '../unitActions';
 import { t } from '../i18n/i18n';
 import { BuildingType, DestroyBehavior, Faction, SpellId, TileType, UnitTag, UnitType } from '../types';
@@ -225,6 +228,28 @@ describe('Taunt registration and spell', () => {
 });
 
 describe('Taunt attack targeting', () => {
+  it('marks only legal non-Taunt targets as blocked and keeps every legal Taunt target available', () => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    attacker.stats.attackRange = 3;
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    const firstTaunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const secondTaunt = makeUnit(UnitType.GUARD, { x: 5, y: 4 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const distantTaunt = makeUnit(UnitType.GUARD, { x: 0, y: 5 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const hiddenTaunt = makeUnit(UnitType.GUARD, { x: 4, y: 5 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const state = makeState([attacker, ordinary, firstTaunt, secondTaunt, distantTaunt, hiddenTaunt]);
+    state.grid[hiddenTaunt.position.y][hiddenTaunt.position.x].isRevealed = false;
+
+    const legalTargets = getAttackableUnitTargets(attacker, state.units, state.grid, state);
+    const restrictedTargets = getTauntRestrictedAttackTargets(legalTargets);
+
+    expect(restrictedTargets.map((target) => target.id)).toEqual([firstTaunt.id, secondTaunt.id]);
+    expect(getTauntBlockedAttackTargetKeys(attacker, state.units, state.grid, state)).toEqual(
+      new Set([`${ordinary.position.x},${ordinary.position.y}`]),
+    );
+    expect(explainInvalidAttackTarget(attacker, state.units, state.grid, state, distantTaunt.position)).toBeNull();
+    expect(explainInvalidAttackTarget(attacker, state.units, state.grid, state, hiddenTaunt.position)).toBeNull();
+  });
+
   it('keeps hostile unit targets unrestricted when no legal Taunt target exists', () => {
     const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
     const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });

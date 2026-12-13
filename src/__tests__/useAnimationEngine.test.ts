@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ANIMATION } from '../../config/animation';
+import { RENDER } from '../../config/render';
 import { useAnimationStore } from '../animationStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useFloaterStore } from '../floaterStore';
@@ -517,6 +518,133 @@ describe('buildCaveSpecialistExclusionSet', () => {
       expect(useAnimationStore.getState().isAnimating).toBe(false);
     });
 
+    it('shortens projectile travel under reduced motion without shifting the impact beat', async () => {
+      vi.spyOn(graphicsOptions, 'isReducedMotion').mockReturnValue(true);
+      const addProjectile = vi.spyOn(useCombatAnimationStore.getState(), 'addProjectile');
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      replay([buildingAttack()], false);
+
+      await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS);
+      expect(addProjectile).toHaveBeenCalledWith(expect.objectContaining({
+        durationMs: ANIMATION.RANGED_PROJECTILE_REDUCED_MS,
+      }));
+      await vi.advanceTimersByTimeAsync(ANIMATION.RANGED_PROJECTILE_REDUCED_MS - 1);
+      expect(apply).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(apply).toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+    });
+
+    it('uses the Crystal Drake orb and applies attack damage on projectile arrival', async () => {
+      const attacker = {
+        id: 'crystal-drake',
+        type: UnitType.CRYSTAL_DRAKE,
+        faction: Faction.PLAYER,
+        position: firstPosition,
+        tags: [UnitTag.RANGED],
+        stats: { currentHp: 10, maxHp: 10 },
+      } as unknown as Unit;
+      const defender = {
+        id: 'target',
+        type: UnitType.GUARD,
+        faction: Faction.ENEMY,
+        position: secondPosition,
+        tags: [],
+        stats: { currentHp: 10, maxHp: 10 },
+      } as unknown as Unit;
+      useGameStore.setState({ units: { [attacker.id]: attacker, [defender.id]: defender } });
+      const attack: GameEvent = {
+        type: 'PLAYER_ATTACK',
+        attackerId: attacker.id,
+        defenderId: defender.id,
+        attackerPosition: firstPosition,
+        defenderPosition: secondPosition,
+        attackerHpLost: 0,
+        defenderHpLost: 1,
+        advancedToPosition: null,
+      };
+      const addProjectile = vi.spyOn(useCombatAnimationStore.getState(), 'addProjectile');
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      replay([attack], false);
+
+      await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS);
+      expect(addProjectile).toHaveBeenCalledWith(expect.objectContaining({ variant: 'CRYSTAL_ORB' }));
+      await vi.advanceTimersByTimeAsync(ANIMATION.RANGED_PROJECTILE_MIN_MS - 1);
+      expect(apply).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(apply).toHaveBeenCalledWith(attack, { silent: false });
+      await vi.runAllTimersAsync();
+    });
+
+    it.each([UnitType.LAVA_ARCHER, UnitType.KINDLER])(
+      'uses a fire-spit line for %s instead of a generic projectile',
+      async (unitType) => {
+        const attacker = {
+          id: 'fire-attacker',
+          type: unitType,
+          faction: Faction.ENEMY,
+          position: firstPosition,
+          tags: unitType === UnitType.KINDLER
+            ? [UnitTag.BURN, UnitTag.RANGED]
+            : [UnitTag.RANGED, UnitTag.LAVA],
+          stats: { currentHp: 10, maxHp: 10 },
+        } as unknown as Unit;
+        useGameStore.setState({ units: { [attacker.id]: attacker } });
+        const attack: GameEvent = {
+          type: 'ENEMY_ATTACK',
+          attackerId: attacker.id,
+          defenderId: 'target',
+          attackerPosition: firstPosition,
+          defenderPosition: secondPosition,
+          attackerHpLost: 0,
+          defenderHpLost: 1,
+          advancedToPosition: null,
+        };
+        const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+        const addProjectile = vi.spyOn(useCombatAnimationStore.getState(), 'addProjectile');
+        replay([attack], false);
+
+        await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS);
+        expect(addLine).toHaveBeenCalledWith(expect.objectContaining({ variant: 'FIRE_SPIT' }));
+        expect(addProjectile).not.toHaveBeenCalled();
+        await vi.runAllTimersAsync();
+      },
+    );
+
+    it('extends the Lancer fire thrust through its Pierce target on the attack impact beat', async () => {
+      const attacker = {
+        id: 'lancer',
+        type: UnitType.LANCER,
+        faction: Faction.ENEMY,
+        position: firstPosition,
+        tags: [UnitTag.PIERCE],
+        stats: { currentHp: 10, maxHp: 10 },
+      } as unknown as Unit;
+      useGameStore.setState({ units: { [attacker.id]: attacker } });
+      const attack: GameEvent = {
+        type: 'ENEMY_ATTACK',
+        attackerId: attacker.id,
+        defenderId: 'target',
+        attackerPosition: firstPosition,
+        defenderPosition: secondPosition,
+        attackerHpLost: 0,
+        defenderHpLost: 1,
+        advancedToPosition: null,
+      };
+      const secondary = pierceDamage(firstPosition, secondPosition, { x: 3, y: 1 });
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      replay([attack, secondary], false);
+
+      await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS + ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      expect(addLine).toHaveBeenCalledWith(expect.objectContaining({
+        variant: 'LANCER_THRUST',
+        fromPx: expect.objectContaining({ x: firstPosition.x * RENDER.TILE_SIZE_DESKTOP + RENDER.TILE_SIZE_DESKTOP / 2 }),
+        toPx: expect.objectContaining({ x: 3 * RENDER.TILE_SIZE_DESKTOP + RENDER.TILE_SIZE_DESKTOP / 2 }),
+      }));
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledWith(secondary, { silent: false });
+      await vi.runAllTimersAsync();
+    });
+
     it('moves to an enemy attack and holds the combat result before ending the queue', async () => {
       const event: GameEvent = {
         type: 'ENEMY_ATTACK', attackerId: 'enemy', defenderId: 'target',
@@ -574,6 +702,25 @@ describe('buildCaveSpecialistExclusionSet', () => {
       await vi.runAllTimersAsync();
       expect(apply.mock.calls.map(([event]) => event)).toContain(unrelated);
       expect(addLine).toHaveBeenCalledTimes(2);
+      expect(addLine.mock.calls.map(([vfx]) => vfx.variant)).toEqual(['PIERCE_LINE', 'PIERCE_LINE']);
+    });
+
+    it('uses the Lancer thrust for a standalone Lancer Pierce event', async () => {
+      const attacker = {
+        id: 'lancer',
+        type: UnitType.LANCER,
+        faction: Faction.PLAYER,
+        position: firstPosition,
+        tags: [UnitTag.PIERCE],
+        stats: { currentHp: 10, maxHp: 10 },
+      } as unknown as Unit;
+      useGameStore.setState({ units: { [attacker.id]: attacker } });
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      replay([pierceDamage(firstPosition, secondPosition)]);
+
+      await vi.runAllTimersAsync();
+
+      expect(addLine).toHaveBeenCalledWith(expect.objectContaining({ variant: 'LANCER_THRUST' }));
     });
 
     it('does not group pierce from a later attack at identical coordinates', async () => {

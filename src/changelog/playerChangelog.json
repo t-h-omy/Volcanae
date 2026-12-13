@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.11",
+    "date": "2026-12-13",
+    "category": "changed",
+    "title": "Clearer combat visuals",
+    "text": "Taunt guidance now marks legal targets, and ranged attacks show distinct weapon effects."
+  },
+  {
     "version": "0.137.10",
     "date": "2026-12-13",
     "category": "fixed",
