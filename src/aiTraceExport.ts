@@ -90,6 +90,7 @@ const ANALYSIS_GUIDE = [
   'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
   'allObservedEventDeltas is null when no legacy counter deltas were observed. A numeric subtotal includes an explicit coverage status and is a campaign total only when allObservedEventDeltasCampaignTotal is true.',
   'validation.status describes validation coverage and hard reconciliation failures. Per-check status distinguishes unavailable evidence from a confirmed discrepancy.',
+  'validation.schemaVersion identifies the validation payload. Version 2 adds dimension-specific campaign, segment and turn results.',
   'validation.roster compares unit IDs, type, and faction across adjacent complete boundary snapshots. Acquisitions, exits, replacements, and faction changes are matched independently of death counters.',
   'validation.roster.terminalRoster is the authoritative roster snapshot at game over when one exists. activeRosterIdentityGaps lists malformed or unresolved active snapshot entries.',
   'validation.lifecycleIdentity checks only new gameplay schema exits. Historical AI unit rows may have blank type or unknown faction and remain unknown rather than being repaired from assumptions.',
@@ -1081,6 +1082,30 @@ function buildGameplayValidation(
         identityIssues.push({ turn: event.turn, eventId: event.id ?? null, field, reason: 'missing-or-blank' });
       }
     }
+    if (!Number.isSafeInteger(event.sequence) || event.sequence < 1) {
+      identityIssues.push({
+        turn: event.turn,
+        eventId: event.id ?? null,
+        field: 'sequence',
+        reason: 'invalid-event-sequence',
+      });
+    }
+    if (!['PLAYER', 'ENEMY', 'TRANSITION'].includes(event.phase)) {
+      identityIssues.push({
+        turn: event.turn,
+        eventId: event.id ?? null,
+        field: 'phase',
+        reason: 'invalid-event-phase',
+      });
+    }
+    if (!isNonEmptyString(event.kind)) {
+      identityIssues.push({
+        turn: event.turn,
+        eventId: event.id ?? null,
+        field: 'kind',
+        reason: 'missing-or-blank',
+      });
+    }
     const payload = event.payload as Record<string, unknown>;
     const checkIdentity = (
       entry: Record<string, unknown>,
@@ -1177,6 +1202,15 @@ function buildGameplayValidation(
         : null;
       if (source) {
         checkIdentity(source, 'damage.source', index, ['id', 'type', 'faction'], event.turn);
+        if (damage.sourceUnknown === true) {
+          attributionIssues.push({
+            turn: event.turn,
+            eventId: event.id,
+            entityId: source.id ?? null,
+            status: 'mismatch',
+            reason: 'source-identity-present-but-marked-unknown',
+          });
+        }
         if (!isNonEmptyString(source.id) || !isNonEmptyString(source.type) ||
           !isNonEmptyString(source.faction)) {
           attributionIssues.push({
@@ -1268,6 +1302,15 @@ function buildGameplayValidation(
         });
       } else {
         checkIdentity(source, 'buildingDamage.source', index, ['id', 'type'], event.turn);
+        if (damage.sourceUnknown === true) {
+          attributionIssues.push({
+            turn: event.turn,
+            eventId: event.id,
+            entityId: source.id ?? null,
+            status: 'mismatch',
+            reason: 'building-source-present-but-marked-unknown',
+          });
+        }
         if (isNonEmptyString(source.id)) {
           sourceReferences.push({ event, collection: 'buildingDamage.source', entityId: source.id });
         }
@@ -1468,6 +1511,8 @@ function buildGameplayValidation(
   const duplicateCommitIds = duplicateValues(sequencedEvents
     .map((event) => event.commitId)
     .filter(isNonEmptyString));
+  const duplicateEventSequences = duplicateValues(sequencedEvents
+    .map((event) => String(event.sequence)));
   const duplicateResourceTransactionIds = duplicateValues(ledgerSummary.resourceLedger.transactions
     .map((transaction) => transaction.id)
     .filter(isNonEmptyString));
@@ -1477,6 +1522,7 @@ function buildGameplayValidation(
   const duplicateIdentifiers = {
     eventIds: duplicateEventIds,
     commitIds: duplicateCommitIds,
+    sequences: duplicateEventSequences,
     actionIds: duplicateActionIds,
     resourceTransactionIds: duplicateResourceTransactionIds,
   };
@@ -1686,6 +1732,7 @@ function buildGameplayValidation(
       status: statusOf({
         mismatches: strictIdentityDefects.length > 0 ||
           duplicateEventIds.length > 0 || duplicateCommitIds.length > 0 ||
+          duplicateEventSequences.length > 0 ||
           duplicateResourceTransactionIds.length > 0 ||
           duplicateActionIds.length > 0 ||
           duplicateOutcomeIssues.some((issue) => issue.status === 'mismatch') ||
@@ -1886,7 +1933,7 @@ function buildGameplayValidation(
             : 'matched';
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     status: hasHardDiscrepancy || hasDimensionMismatch
       ? 'discrepancy'
       : overallStatus === 'matched' ? 'matched' : 'partial-or-unavailable',

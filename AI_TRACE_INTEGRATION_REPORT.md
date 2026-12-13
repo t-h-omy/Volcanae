@@ -18,7 +18,7 @@ The export analysis guide is embedded in `analysisGuide` and documents definitio
 
 Legacy counter totals are `null` when no deltas were observed. When a subtotal exists, its coverage and campaign-total status are explicit. Historical gameplay is unavailable when coverage is absent or partial, and old AI rows, unit definitions, flags and summaries remain preserved without inferred lifecycle history.
 
-Validation adds `overallStatus` and dimension results for coverage, identity, lifecycle, reconciliation, attribution, aggregation and continuity. Each dimension reports campaign-level findings with turn or segment details where evidence permits. `matched`, `mismatch`, `partial`, `unavailable` and `unverified` are distinct: a missing legacy observation is not a mismatch, and unknown source attribution is not proof of an incorrect total. The legacy `status` field remains for existing consumers, but it no longer reports success when a dimension has a mismatch or incomplete verification. Complete phase intervals remain separately marked even when the expected event-family manifest is unavailable, in which case overall validation is `unverified`.
+Validation schema version 2 adds `overallStatus` and dimension results for coverage, identity, lifecycle, reconciliation, attribution, aggregation and continuity. Each dimension reports campaign-level findings with turn or segment details where evidence permits. `matched`, `mismatch`, `partial`, `unavailable` and `unverified` are distinct: a missing legacy observation is not a mismatch, and unknown source attribution is not proof of an incorrect total. The legacy `status` field remains for existing consumers, but it no longer reports success when a dimension has a mismatch or incomplete verification. Complete phase intervals remain separately marked even when the expected event-family manifest is unavailable, in which case overall validation is `unverified`.
 
 Identity checks treat blank required fields in current-schema records as defects while leaving absent historical metadata unknown. A dangling target reference is a mismatch only when complete current-schema boundaries bracket the event and no lifecycle or registry record resolves it. Source identities missing from the observed registry are reported as unverified. Repeated action, event, commit or transaction identifiers are diagnostics; multiple damage rows for one action are allowed. Identical damage rows without stable outcome IDs are flagged as ambiguous, not assumed to be duplicate hits.
 
@@ -26,7 +26,7 @@ Resource validation compares actual signed transactions with observed stock chan
 
 ## Fixture measurements
 
-The deterministic fixture export is 108,856 bytes. Its nine persisted events use 4,909 bytes, while gameplay segment and boundary data use 14,847 bytes. That is about 545 serialized event bytes per commit under this fixture.
+The deterministic fixture export is 109,231 bytes. Its nine persisted events use 5,138 bytes, while gameplay segment and boundary data use 14,847 bytes. That is about 571 serialized event bytes per commit under this fixture.
 
 One local Vitest run measured about 15.5 ms for the fixture's nine trace writes using fake IndexedDB. This is a local write-path observation, not a device performance benchmark. Export metadata reports serialized storage overhead. Runtime overhead is not inferred by production exports. No threshold is imposed.
 
@@ -34,8 +34,8 @@ The fixture reconciles two complete turns, 12 adjacent-boundary resource checks,
 
 ## Validation run
 
-- `npm test -- --run src/__tests__/legacyTraceCompatibility.test.ts src/__tests__/aiTraceExport.test.ts src/__tests__/aiTrace.test.ts` passed, 76 tests across 3 files.
-- `npm test -- --run` ran 1,949 tests across 176 files. 1,948 passed and one unrelated Khyron resonance animation test failed because it observed an extra overview close/open transition.
+- `npm test -- --run src/__tests__/aiTraceExport.test.ts src/__tests__/legacyTraceCompatibility.test.ts src/__tests__/aiTrace.test.ts` passed, 80 tests across 3 files.
+- `npm test -- --run` ran 1,953 tests across 176 files. 1,952 passed and one unrelated Khyron resonance animation test failed because it observed an extra overview close/open transition.
 - `npm run lint` passed with 0 errors and 11 React hook warnings in unrelated UI components.
 - `npm run build` passed. It runs `tsc -b` followed by the Vite production build. Vite reported the existing large-chunk warning and Browserslist reported stale `caniuse-lite` data.
 
