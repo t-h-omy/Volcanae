@@ -1,18 +1,20 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { GHOUL, MAGE, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
 import { generateInitialGameState } from '../mapGenerator';
 import { useGameStore } from '../gameStore';
+import { useFloaterStore } from '../floaterStore';
 import { resolveAttack } from '../combatSystem';
 import { resolveInfestedDeath } from '../infestedSystem';
 import { moveUnit as moveUnitLogic } from '../movementSystem';
-import { canGrantXp, grantXp, usesGravestoneProgression, usesNonXpProgression } from '../levelSystem';
+import { canGrantXp, grantXp, processEnemyLevelUps, usesGravestoneProgression, usesNonXpProgression } from '../levelSystem';
 import { canUnitAttack, canUnitConsumeGravestone, canUnitMove, explainInvalidHealTarget, getHealTargets, isUnitDisplayExhausted } from '../unitActions';
 import { shouldLeaveGravestone } from '../combatSystem';
 import { castSpell, getValidSpellTargets } from '../spellSystem';
 import { createInitialSpecialists } from '../specialistSystem';
+import { applyTagStatEffects } from '../techSystem';
 import { loadSlot, migrateState, SAVE_VERSION, saveSlotStrict } from '../saveSystem';
 import {
   BuildingType,
@@ -116,6 +118,7 @@ function makeState(units: Unit[] = [], buildings: Building[] = []): GameState {
       tile.isRevealed = true;
     }
   }
+  state.portals = {};
   state.units = Object.fromEntries(units.map((unit) => [unit.id, unit]));
   state.buildings = Object.fromEntries(buildings.map((building) => [building.id, building]));
   for (const unit of units) state.grid[unit.position.y][unit.position.x].unitId = unit.id;
@@ -124,6 +127,12 @@ function makeState(units: Unit[] = [], buildings: Building[] = []): GameState {
   state.unlockedSpells = [SpellId.SUMMON_GHOUL];
   state.arcaneCrystals = 20;
   return state;
+}
+
+function makeWoundedSpearman(tags: UnitTag[], faction: Faction = Faction.PLAYER): Unit {
+  const unit = makeUnit(UnitType.SPEARMAN, { x: 5, y: 5 }, faction, [], { tags });
+  unit.stats.currentHp -= 1;
+  return unit;
 }
 
 describe('Ghoul inherent tags', () => {
@@ -324,11 +333,70 @@ describe('Summon Ghoul', () => {
     expect(canUnitConsumeGravestone({ ...ghoul, hasMovedThisTurn: true }, state)).toBe(true);
     expect(canUnitConsumeGravestone({ ...ghoul, hasAttackedThisTurn: true }, state)).toBe(false);
     expect(canUnitConsumeGravestone({ ...ghoul, faction: Faction.ENEMY }, state)).toBe(false);
-    expect(canUnitConsumeGravestone({ ...ghoul, type: UnitType.SKELETON }, state)).toBe(false);
+    expect(canUnitConsumeGravestone({
+      ...ghoul,
+      type: UnitType.SKELETON,
+      tags: ghoul.tags.filter((tag) => !(
+        [UnitTag.GRAVE_CONSUME, UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL] as UnitTag[]
+      ).includes(tag)),
+    }, state)).toBe(false);
 
     const enemyGraveState = makeState([ghoul], [makeGravestone(ghoul.position, Faction.ENEMY)]);
     expect(canUnitConsumeGravestone(ghoul, enemyGraveState)).toBe(false);
     expect(canUnitConsumeGravestone(ghoul, makeState([ghoul]))).toBe(false);
+  });
+
+  it('uses grave tags independently and applies both effects from one grave consumption', () => {
+    const graveHealOnly = makeWoundedSpearman([UnitTag.GRAVE_HEAL]);
+    const healGrave = makeGravestone(graveHealOnly.position);
+    const healingState = makeState([graveHealOnly], [healGrave]);
+    expect(usesGravestoneProgression(graveHealOnly)).toBe(false);
+    expect(canGrantXp(graveHealOnly.type, graveHealOnly.xp, graveHealOnly.tags)).toBe(true);
+    expect(canUnitConsumeGravestone(graveHealOnly, healingState)).toBe(true);
+    useGameStore.setState(healingState);
+    useGameStore.getState().consumeGravestone(graveHealOnly.id);
+    expect(useGameStore.getState().units[graveHealOnly.id]).toMatchObject({
+      level: 1,
+      stats: { currentHp: UNIT_DEFINITIONS.SPEARMAN.maxHp },
+      hasConsumedGravestoneThisTurn: true,
+    });
+    expect(useGameStore.getState().buildings[healGrave.id]).toBeUndefined();
+
+    const progressionOnly = makeWoundedSpearman([UnitTag.GRAVE_CONSUME]);
+    const progressionGrave = makeGravestone(progressionOnly.position);
+    const progressionState = makeState([progressionOnly], [progressionGrave]);
+    expect(usesGravestoneProgression(progressionOnly)).toBe(true);
+    expect(canGrantXp(progressionOnly.type, progressionOnly.xp, progressionOnly.tags)).toBe(false);
+    expect(canUnitConsumeGravestone(progressionOnly, progressionState)).toBe(true);
+    useGameStore.setState(progressionState);
+    useGameStore.getState().consumeGravestone(progressionOnly.id);
+    const progressed = useGameStore.getState();
+    expect(progressed.units[progressionOnly.id]).toMatchObject({
+      level: 2,
+      stats: { currentHp: progressed.units[progressionOnly.id].stats.maxHp },
+      hasConsumedGravestoneThisTurn: true,
+    });
+    expect(progressed.buildings[progressionGrave.id]).toBeUndefined();
+
+    const dualPurpose = makeWoundedSpearman([UnitTag.GRAVE_CONSUME, UnitTag.GRAVE_HEAL]);
+    const dualGrave = makeGravestone(dualPurpose.position);
+    useGameStore.setState(makeState([dualPurpose], [dualGrave]));
+    useGameStore.getState().consumeGravestone(dualPurpose.id);
+    expect(useGameStore.getState().units[dualPurpose.id]).toMatchObject({
+      level: 2,
+      stats: { currentHp: useGameStore.getState().units[dualPurpose.id].stats.maxHp },
+      hasConsumedGravestoneThisTurn: true,
+    });
+    expect(useGameStore.getState().buildings[dualGrave.id]).toBeUndefined();
+
+    const blockedHealOnly = makeWoundedSpearman([UnitTag.GRAVE_HEAL, UnitTag.BRANDMARKED]);
+    const blockedGrave = makeGravestone(blockedHealOnly.position);
+    const blockedState = makeState([blockedHealOnly], [blockedGrave]);
+    expect(canUnitConsumeGravestone(blockedHealOnly, blockedState)).toBe(false);
+    useGameStore.setState(blockedState);
+    useGameStore.getState().consumeGravestone(blockedHealOnly.id);
+    expect(useGameStore.getState().buildings[blockedGrave.id]).toBeDefined();
+    expect(useGameStore.getState().units[blockedHealOnly.id].stats.currentHp).toBe(blockedHealOnly.stats.currentHp);
   });
 
   it('consumes a Gravestone to reach level 2 with exact stats, a full heal, and an ended action', () => {
@@ -393,7 +461,7 @@ describe('Summon Ghoul', () => {
 
     expect(result.units[ghoul.id].stats.currentHp).toBe(20);
     expect(events.filter((event) => event.type === 'UNIT_HEAL')).toEqual([
-      { type: 'UNIT_HEAL', unitId: ghoul.id, position: ghoul.position, amount: 10 },
+      { type: 'UNIT_HEAL', unitId: ghoul.id, position: victim.position, amount: 10 },
     ]);
 
     const cappedGhoul = makeUnit(UnitType.GHOUL, { x: 5, y: 5 }, Faction.PLAYER, [UnitTag.SUMMONED], {
@@ -407,6 +475,43 @@ describe('Summon Ghoul', () => {
     });
     expect(cappedResult.units[cappedGhoul.id].stats.currentHp).toBe(GHOUL.BASE_MAX_HP);
     expect(cappedEvents.filter((event) => event.type === 'UNIT_HEAL')).toMatchObject([{ amount: 5 }]);
+  });
+
+  it('uses KILL_HEAL on any eligible tag holder but never on a Brandmarked killer', () => {
+    const killer = makeUnit(UnitType.SPEARMAN, { x: 5, y: 5 }, Faction.PLAYER, [], { tags: [UnitTag.KILL_HEAL] });
+    killer.stats.currentHp -= 40;
+    killer.stats.attack = 500;
+    const victim = makeUnit(UnitType.LAVA_GRUNT, { x: 6, y: 5 }, Faction.ENEMY);
+    victim.stats.attack = 0;
+    victim.stats.defense = 0;
+    const victimHpBeforeHit = victim.stats.currentHp;
+    const events: GameEvent[] = [];
+    const result = produce(makeState([killer, victim]), (draft) => {
+      resolveAttack(draft, killer.id, victim.id, true, events);
+    });
+    const expectedHeal = Math.min(
+      killer.stats.maxHp - killer.stats.currentHp,
+      Math.floor(victimHpBeforeHit * GHOUL.KILL_HEAL_PERCENT / 100),
+    );
+    expect(result.units[killer.id].stats.currentHp).toBe(killer.stats.currentHp + expectedHeal);
+    expect(events.filter((event) => event.type === 'UNIT_HEAL')).toMatchObject([
+      { unitId: killer.id, position: victim.position, amount: expectedHeal },
+    ]);
+
+    const brandedKiller = makeUnit(UnitType.SPEARMAN, { x: 5, y: 5 }, Faction.PLAYER, [], {
+      tags: [UnitTag.KILL_HEAL, UnitTag.BRANDMARKED],
+    });
+    brandedKiller.stats.currentHp -= 40;
+    brandedKiller.stats.attack = 500;
+    const brandedVictim = makeUnit(UnitType.LAVA_GRUNT, { x: 6, y: 5 }, Faction.ENEMY);
+    brandedVictim.stats.attack = 0;
+    brandedVictim.stats.defense = 0;
+    const brandedEvents: GameEvent[] = [];
+    const brandedResult = produce(makeState([brandedKiller, brandedVictim]), (draft) => {
+      resolveAttack(draft, brandedKiller.id, brandedVictim.id, true, brandedEvents);
+    });
+    expect(brandedResult.units[brandedKiller.id].stats.currentHp).toBe(brandedKiller.stats.currentHp);
+    expect(brandedEvents.some((event) => event.type === 'UNIT_HEAL')).toBe(false);
   });
 
   it('heals separately for Cleave kills and heals after a Ghoul counterattack kill during the enemy turn', () => {
@@ -424,6 +529,8 @@ describe('Summon Ghoul', () => {
     expect(afterCleave.units[ghoul.id].stats.currentHp).toBe(30);
     expect(cleaveEvents.filter((event) => event.type === 'UNIT_HEAL')).toHaveLength(2);
     expect(cleaveEvents.filter((event) => event.type === 'UNIT_HEAL').map((event) => event.amount)).toEqual([10, 10]);
+    expect(cleaveEvents.filter((event) => event.type === 'UNIT_HEAL').map((event) => event.position))
+      .toEqual([{ x: 4, y: 5 }, { x: 4, y: 5 }]);
 
     const counterGhoul = makeUnit(UnitType.GHOUL, { x: 5, y: 5 }, Faction.PLAYER, [UnitTag.SUMMONED], {
       stats: { ...UNIT_DEFINITIONS.GHOUL, currentHp: 40, attack: 100 },
@@ -496,6 +603,83 @@ describe('Summon Ghoul', () => {
     expect(castSucceeded).toBe(true);
     expect(afterExplosion.units[explodeGhoul.id].stats.currentHp).toBe(50);
     expect(afterExplosion.units[explosionVictim.id]).toBeUndefined();
+  });
+
+  it('blocks ordinary healing of Brandmarked units in targeting and replay', () => {
+    const healer = makeUnit(UnitType.SCOUT, { x: 4, y: 5 }, Faction.PLAYER, [UnitTag.PATCHUP]);
+    const branded = makeWoundedSpearman([UnitTag.BRANDMARKED]);
+    const state = makeState([healer, branded]);
+    expect(getHealTargets(state, healer.id)).not.toContain(branded.id);
+    const unbrandedState = produce(state, (draft) => {
+      draft.units[branded.id].tags = draft.units[branded.id].tags.filter((tag) => tag !== UnitTag.BRANDMARKED);
+    });
+    expect(getHealTargets(unbrandedState, healer.id)).toContain(branded.id);
+
+    const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater').mockImplementation(() => {});
+    try {
+      useGameStore.setState(state);
+      useGameStore.getState().healUnit(healer.id, branded.id);
+      expect(useGameStore.getState().units[healer.id].hasAttackedThisTurn).toBe(false);
+      expect(useGameStore.getState().units[branded.id].stats.currentHp).toBe(branded.stats.currentHp);
+      useGameStore.getState().applyEvent({
+        type: 'UNIT_HEAL',
+        unitId: branded.id,
+        position: branded.position,
+        amount: 1,
+      });
+      expect(useGameStore.getState().units[branded.id].stats.currentHp).toBe(branded.stats.currentHp);
+      expect(floater).not.toHaveBeenCalled();
+    } finally {
+      floater.mockRestore();
+    }
+  });
+
+  it('does not restore Brandmarked HP when a tag raises maximum HP', () => {
+    const branded = makeWoundedSpearman([UnitTag.BRANDMARKED]);
+    const beforeHp = branded.stats.currentHp;
+    const beforeMaxHp = branded.stats.maxHp;
+    const after = produce(makeState([branded]), (draft) => {
+      draft.units[branded.id].tags.push(UnitTag.KNIGHT);
+      applyTagStatEffects(draft.units[branded.id], UnitTag.KNIGHT);
+    });
+    expect(after.units[branded.id].stats.maxHp).toBeGreaterThan(beforeMaxHp);
+    expect(after.units[branded.id].stats.currentHp).toBe(beforeHp);
+  });
+
+  it('restores Brandmarked units only on actual level-up for both factions and replays enemy HP', () => {
+    const xpRequired = UNIT_DEFINITIONS.SPEARMAN.levelUp[0].xpRequired;
+    const player = makeWoundedSpearman([UnitTag.BRANDMARKED]);
+    player.xp = xpRequired;
+    useGameStore.setState(makeState([player]));
+    useGameStore.getState().levelUpUnit(player.id);
+    expect(useGameStore.getState().units[player.id]).toMatchObject({
+      level: 2,
+      stats: { currentHp: useGameStore.getState().units[player.id].stats.maxHp },
+    });
+
+    const enemy = makeWoundedSpearman([UnitTag.BRANDMARKED], Faction.ENEMY);
+    enemy.xp = xpRequired;
+    const enemyState = makeState([enemy]);
+    const events: GameEvent[] = [];
+    const leveledState = produce(enemyState, (draft) => processEnemyLevelUps(draft, events));
+    const levelEvent = events.find((event) => event.type === 'UNIT_LEVEL_UP');
+    expect(levelEvent).toMatchObject({
+      type: 'UNIT_LEVEL_UP',
+      unitId: enemy.id,
+      hpRestored: enemy.stats.maxHp - enemy.stats.currentHp + (
+        leveledState.units[enemy.id].stats.maxHp - enemy.stats.maxHp
+      ),
+    });
+    useGameStore.setState(enemyState);
+    useGameStore.getState().applyEvent(levelEvent!);
+    expect(useGameStore.getState().units[enemy.id].stats.currentHp).toBe(leveledState.units[enemy.id].stats.currentHp);
+
+    const deadEnemy = { ...enemy, id: 'dead-branded', stats: { ...enemy.stats, currentHp: 0 } };
+    const deadState = makeState([deadEnemy]);
+    const deadEvents: GameEvent[] = [];
+    const afterDeadLeveling = produce(deadState, (draft) => processEnemyLevelUps(draft, deadEvents));
+    expect(afterDeadLeveling.units[deadEnemy.id]).toMatchObject({ level: 1, stats: { currentHp: 0 } });
+    expect(deadEvents).toEqual([]);
   });
 
   it('consumes a Gravestone at level 3 for a full heal without changing stats or level', () => {

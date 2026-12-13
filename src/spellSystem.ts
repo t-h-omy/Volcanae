@@ -1527,11 +1527,11 @@ function handleSummonGhoul(
   tile.buildingId = null;
 
   const ghoulId = generateId('unit_ghoul');
-  const ghoulTags: UnitTag[] = [UnitTag.SUMMONED, UnitTag.READY];
+  const definition = UNIT_DEFINITIONS.GHOUL;
+  const ghoulTags: UnitTag[] = [...definition.tags, UnitTag.SUMMONED, UnitTag.READY];
   for (const tag of getTagsFromActiveSpecialistsForSourceTag(state, UnitTag.SUMMONED)) {
     if (!ghoulTags.includes(tag)) ghoulTags.push(tag);
   }
-  const definition = UNIT_DEFINITIONS.GHOUL;
   state.units[ghoulId] = {
     id: ghoulId,
     type: UnitType.GHOUL,

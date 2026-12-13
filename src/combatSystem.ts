@@ -894,6 +894,7 @@ function resolveKnockback(
   // before this function runs, so we accept its last-known position and faction.
   attackerPositionOverride?: { x: number; y: number },
   attackerFactionOverride?: Faction,
+  killHealPositionOverride?: { x: number; y: number },
 ): void {
   const attacker = state.units[attackerId];
   const defender = state.units[defenderId];
@@ -966,7 +967,7 @@ function resolveKnockback(
       position: { x: destX, y: destY },
       faction: defenderFaction,
     });
-    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
     creditedKillIds.add(attackerId);
     deathEffects.push(defender);
     return;
@@ -995,7 +996,7 @@ function resolveKnockback(
         position: { x: destX, y: destY },
         faction: defenderFaction,
       });
-      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
       creditedKillIds.add(attackerId);
       deathEffects.push(defender);
       return;
@@ -1029,7 +1030,7 @@ function resolveKnockback(
       position: { x: destX, y: destY },
       faction: defenderFaction,
     });
-    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
     creditedKillIds.add(attackerId);
     deathEffects.push(defender);
     return;
@@ -1075,7 +1076,7 @@ function resolveKnockback(
         position: deathPos,
         faction: defenderFaction,
       });
-      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
       creditedKillIds.add(attackerId);
       deathEffects.push(defender);
       return;
@@ -1612,6 +1613,7 @@ function resolveAttackInner(
     resolveKnockback(
       state, attackerId, defenderId, knockbackDeathEffects, creditedKillIds,
       outEvents, attackerPosition, attackerFaction,
+      attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
     );
   }
 
@@ -1723,7 +1725,13 @@ function resolveAttackInner(
             position: { x: nx, y: ny },
             faction: splashTarget.faction,
           });
-          applyGhoulKillHeal(state, attackerId, splashTargetHpBeforeHit, outEvents);
+          applyGhoulKillHeal(
+            state,
+            attackerId,
+            splashTargetHpBeforeHit,
+            outEvents,
+            attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+          );
           creditedKillIds.add(attackerId);
           resolveInfestedDeath(state, splashTarget, outEvents);
         } else {
@@ -1812,7 +1820,13 @@ function resolveAttackInner(
               position: { x: cx, y: cy },
               faction: cleaveTarget.faction,
             });
-            applyGhoulKillHeal(state, attackerId, cleaveTargetHpBeforeHit, cleaveEvents);
+            applyGhoulKillHeal(
+              state,
+              attackerId,
+              cleaveTargetHpBeforeHit,
+              cleaveEvents,
+              attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+            );
           });
         } else {
           updateBerserkLatch(cleaveTarget);
@@ -1896,7 +1910,13 @@ function resolveAttackInner(
                   position: { ...behindPos },
                   faction: rearUnit.faction,
                 });
-                applyGhoulKillHeal(state, attackerId, rearUnitHpBeforeHit, pierceEvents);
+                applyGhoulKillHeal(
+                  state,
+                  attackerId,
+                  rearUnitHpBeforeHit,
+                  pierceEvents,
+                  attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+                );
                 creditedKillIds.add(attackerId);
                 pierceDeathEffects.push(rearUnit);
               });

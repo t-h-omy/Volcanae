@@ -717,17 +717,19 @@ describe('Resonance healing', () => {
     const untagged = khyron(2, 4, []);
     untagged.resonanceActive = true;
     untagged.stats.currentHp = 1;
+    const branded = khyron(7, 4, [UnitTag.RESONANCE, UnitTag.BRANDMARKED]);
+    branded.stats.currentHp = 1;
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 3, y: 4 }, Faction.PLAYER, [UnitTag.RESONANCE]);
     mage.resonanceActive = true;
     mage.stats.currentHp = 1;
-    const state = makeState([injured, full, inactive, enemy, untagged, mage]);
+    const state = makeState([injured, full, inactive, enemy, untagged, mage, branded]);
     const events: GameEvent[] = [];
     healResonatingKhyrons(state, events);
     expect(events).toEqual([{
       type: 'UNIT_HEAL', unitId: injured.id, position: { x: 4, y: 4 }, amount: 5,
     }]);
     expect(injured.stats.currentHp).toBe(injured.stats.maxHp);
-    for (const unit of [inactive, enemy, untagged, mage]) {
+    for (const unit of [inactive, enemy, untagged, mage, branded]) {
       expect(unit.stats.currentHp).toBe(1);
     }
     injured.position.x += 1;

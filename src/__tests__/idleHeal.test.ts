@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { ABILITIES, MAP, UNIT_DEFINITIONS } from '../gameConfig';
+import { ABILITIES, MAP, MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import { createInitialSpecialists } from '../specialistSystem';
 import { useAnimationStore } from '../animationStore';
 import { useGameStore } from '../gameStore';
@@ -311,6 +311,8 @@ describe('SP-24 Field Chirurgeon idle heal', () => {
 
     const mage = makeUnit('mage', UnitType.CRYSTAL_MAGE, { x: 8, y: 8 }, { spellsCastThisTurn: 1 });
     mage.stats.currentHp = mage.stats.maxHp - 20;
+    const branded = makeUnit('branded', UnitType.SWORDSMAN, { x: 1, y: MAP.GRID_HEIGHT - 1 }, { tags: [UnitTag.BRANDMARKED] });
+    branded.stats.currentHp = branded.stats.maxHp - 20;
     const expectedIdleHp = idle.stats.maxHp - 5;
     const expectedCappedHp = capHeal.stats.maxHp;
     const expectedMovedHp = moved.stats.currentHp;
@@ -318,8 +320,9 @@ describe('SP-24 Field Chirurgeon idle heal', () => {
     const expectedConstructedHp = constructed.stats.currentHp;
     const expectedCapturedHp = captured.stats.currentHp;
     const expectedMageHp = mage.stats.currentHp;
+    const expectedBrandedHp = branded.stats.currentHp - MAGE.BRANDMARK_HP_LOSS_PER_TURN;
 
-    const state = makeState([idle, capHeal, moved, attacked, constructed, captured, mage]);
+    const state = makeState([idle, capHeal, moved, attacked, constructed, captured, mage, branded]);
     useGameStore.setState(state);
 
     useGameStore.getState().endPlayerTurn();
@@ -351,6 +354,9 @@ describe('SP-24 Field Chirurgeon idle heal', () => {
     expect(resolvedState!.units.constructed.stats.currentHp).toBe(expectedConstructedHp);
     expect(resolvedState!.units.captured.stats.currentHp).toBe(expectedCapturedHp);
     expect(resolvedState!.units.mage.stats.currentHp).toBe(expectedMageHp);
+    expect(resolvedState!.units.branded.stats.currentHp).toBe(expectedBrandedHp);
+    expect(resolvedState!.units.branded.tags).toContain(UnitTag.BRANDMARKED);
+    expect(queuedEvents.some((event) => event.unitId === branded.id)).toBe(false);
   });
 
   it('applies heal events through applyEvent with a heal floater', () => {

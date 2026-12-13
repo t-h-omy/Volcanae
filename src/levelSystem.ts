@@ -93,7 +93,7 @@ export function emitLevelUpEffects(unit: Unit, totalHeal: number): void {
  * defenderXpGained on events when grantXp would have silently refused the XP.
  */
 export function canGrantXp(unitType: string, currentXp: number, tags?: readonly UnitTag[]): boolean {
-  if (usesNonXpProgression({ type: unitType, tags })) return false;
+  if (usesNonXpProgression({ type: unitType as UnitType, tags })) return false;
   return computeLevelFromXp(unitType, currentXp) < XP.MAX_LEVEL;
 }
 

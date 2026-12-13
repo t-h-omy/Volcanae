@@ -1305,7 +1305,7 @@ function triggerPreventiveStrike(
     const defenderPos = { x: enemyUnit.position.x, y: enemyUnit.position.y };
     const defenderType = enemyUnit.type;
     // Capture pre-attack XP qualification so the event reflects what grantXp actually granted.
-    const attackerCanReceiveXp = canGrantXp(unit.type, unit.xp);
+    const attackerCanReceiveXp = canGrantXp(unit.type, unit.xp, unit.tags);
 
     // Calculate one-directional Preventive Strike damage:
     // PREVENTIVE_STRIKE_DAMAGE_PERCENT% of the damage the siege unit would deal in a
@@ -3137,8 +3137,8 @@ function executeAction(
             const advancedToPosition = attackDamage?.advancedTo ?? null;
             // Attacker earns XP for killing the defender; defender earns XP for a counter-kill.
             // Use pre-attack XP to mirror the grantXp early-return for MAX_LEVEL units.
-            const attackerCanReceiveXp = canGrantXp(stateBeforeAction.units[attackerId]?.type ?? '', stateBeforeAction.units[attackerId]?.xp ?? 0);
-            const defenderCanReceiveXp = canGrantXp(stateBeforeAction.units[defenderId]?.type ?? '', stateBeforeAction.units[defenderId]?.xp ?? 0);
+            const attackerCanReceiveXp = canGrantXp(stateBeforeAction.units[attackerId]?.type ?? '', stateBeforeAction.units[attackerId]?.xp ?? 0, stateBeforeAction.units[attackerId]?.tags);
+            const defenderCanReceiveXp = canGrantXp(stateBeforeAction.units[defenderId]?.type ?? '', stateBeforeAction.units[defenderId]?.xp ?? 0, stateBeforeAction.units[defenderId]?.tags);
             const attackerXpGained = !defenderAfter && attackerAfter && attackerCanReceiveXp ? XP.KILL_UNIT : null;
             const defenderXpGained = !attackerAfter && defenderAfter && defenderCanReceiveXp ? XP.KILL_UNIT : null;
             const defenderSpawnBrandmarkReplacement = targetUnit.tags.includes(UnitTag.BRANDMARKED);
@@ -3220,8 +3220,8 @@ function executeAction(
           const attackerAfter = state.units[attackerId];
           const defenderAfter = state.units[defenderId];
           // Use pre-attack XP to mirror the grantXp early-return for MAX_LEVEL units.
-          const attackerCanReceiveXp = canGrantXp(stateBeforeAction.units[attackerId]?.type ?? '', stateBeforeAction.units[attackerId]?.xp ?? 0);
-          const defenderCanReceiveXp = canGrantXp(stateBeforeAction.units[defenderId]?.type ?? '', stateBeforeAction.units[defenderId]?.xp ?? 0);
+          const attackerCanReceiveXp = canGrantXp(stateBeforeAction.units[attackerId]?.type ?? '', stateBeforeAction.units[attackerId]?.xp ?? 0, stateBeforeAction.units[attackerId]?.tags);
+          const defenderCanReceiveXp = canGrantXp(stateBeforeAction.units[defenderId]?.type ?? '', stateBeforeAction.units[defenderId]?.xp ?? 0, stateBeforeAction.units[defenderId]?.tags);
           const attackerXpGained = !defenderAfter && attackerAfter && attackerCanReceiveXp ? XP.KILL_UNIT : null;
           const defenderXpGained = !attackerAfter && defenderAfter && defenderCanReceiveXp ? XP.KILL_UNIT : null;
           const defenderSpawnBrandmarkReplacement = targetUnit.tags.includes(UnitTag.BRANDMARKED);
@@ -3862,8 +3862,8 @@ function resolveCaveMonsterAttack(
   const defenderTileStatusBefore = state.grid[defenderPos.y]?.[defenderPos.x]?.status;
   const defenderFaction = defender.faction;
   // Capture pre-attack XP qualification to mirror the grantXp early-return for MAX_LEVEL units.
-  const attackerCanReceiveXp = canGrantXp(attacker.type, attacker.xp);
-  const defenderCanReceiveXp = canGrantXp(defender.type, defender.xp);
+  const attackerCanReceiveXp = canGrantXp(attacker.type, attacker.xp, attacker.tags);
+  const defenderCanReceiveXp = canGrantXp(defender.type, defender.xp, defender.tags);
 
   const secondaryEvents: GameEvent[] = [];
   const attackDamage = resolveAttack(state, attackerId, defenderId, !!events, secondaryEvents);

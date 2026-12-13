@@ -16,7 +16,7 @@ import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { expireKhyronResonance, healResonatingKhyrons, isAnyChamberResonating } from './khyronSystem';
 import { buildingNameRef, specialistNameRef, techNameRef, unitNameRef } from './i18n/entityText';
 import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem';
-import { cannotBeHealed, cannotReceiveHealing, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
+import { cannotReceiveHealing, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
 import type { GameplayResourceTransaction } from './aiTrace';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';

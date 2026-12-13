@@ -1181,6 +1181,14 @@ export function useAnimationEngine(): void {
         }
 
         const visible = isEventVisible(event);
+        if (event.type === 'UNIT_HEAL') {
+          const unit = useGameStore.getState().units[event.unitId];
+          if (unit && ((unit.stats?.currentHp !== undefined && unit.stats.currentHp <= 0)
+            || unit.tags?.includes(UnitTag.BRANDMARKED))) {
+            useGameStore.getState().applyEvent(event, { silent: true });
+            continue;
+          }
+        }
         if (event.type === 'UNIT_LEVEL_UP') {
           const revision = activeRevision;
           if (visible) await panToEvent(event);

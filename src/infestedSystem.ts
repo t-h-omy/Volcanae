@@ -50,7 +50,7 @@ function creditBurstKill(
 
   const mage = sourceMageId ? state.units[sourceMageId] : null;
   if (mage) recordKhyronKill(state, mage.id, victim.faction, victim.tags, victim.stats.attackRange);
-  if (mage && canGrantXp(mage.type, mage.xp)) {
+  if (mage && canGrantXp(mage.type, mage.xp, mage.tags)) {
     grantXp(state, mage.id, XP.KILL_UNIT, true);
   }
   if (

@@ -9,7 +9,7 @@ import * as graphicsOptions from '../graphicsOptionsStore';
 import { useGameStore } from '../gameStore';
 import { useTerrainTransitionStore } from '../terrain/terrainTransitionStore';
 import { buildCaveSpecialistExclusionSet, useAnimationEngine } from '../useAnimationEngine';
-import { BuildingType, Faction } from '../types';
+import { BuildingType, Faction, UnitTag } from '../types';
 import type { Building, GameState, Position } from '../types';
 import type { GameEvent } from '../gameEvents';
 
@@ -492,6 +492,27 @@ describe('buildCaveSpecialistExclusionSet', () => {
         variant: 'HEAL', x: secondPosition.x, y: secondPosition.y,
       }));
       await vi.runAllTimersAsync();
+    });
+
+    it('silently ignores heal replay for Brandmarked units', async () => {
+      useGameStore.setState({
+        units: {
+          target: {
+            position: secondPosition,
+            stats: { currentHp: 1 },
+            tags: [UnitTag.BRANDMARKED],
+          },
+        },
+      } as unknown as Partial<GameState>);
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      const event: GameEvent = { type: 'UNIT_HEAL', unitId: 'target', position: firstPosition, amount: 1 };
+      replay([event]);
+      await vi.runAllTimersAsync();
+      expect(apply).toHaveBeenCalledWith(event, { silent: true });
+      expect(camera).not.toHaveBeenCalled();
+      expect(vfx).not.toHaveBeenCalledWith(expect.objectContaining({ variant: 'HEAL' }));
     });
 
     it('does not wait for a hold when the next event has the same coordinates', async () => {

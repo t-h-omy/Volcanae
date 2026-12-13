@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.9",
+    "date": "2026-12-13",
+    "category": "fixed",
+    "title": "Brandmark healing",
+    "text": "Brandmarked units can now heal only when leveling up, while Ghoul grave and kill-healing abilities can be passed independently."
+  },
+  {
     "version": "0.137.8",
     "date": "2026-12-13",
     "category": "fixed",

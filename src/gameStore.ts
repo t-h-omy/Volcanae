@@ -83,7 +83,6 @@ import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, r
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
-import { cannotBeHealed } from './unitTraits';
 import type { GameplayResourceTransaction } from './aiTrace';
 import {
   recordCapturedGameplayResourceTransactions,
@@ -655,7 +654,8 @@ function recordCommittedGameplayLedger(
   };
   const applyUnitHealing = (id: string, amount: number): void => {
     const tracked = trackedDamageState(id);
-    if (!tracked || tracked.stats.currentHp <= 0 || cannotReceiveHealing(tracked) || !Number.isFinite(amount) || amount <= 0) return;
+    if (!tracked || tracked.stats.currentHp <= 0 || tracked.tags.includes(UnitTag.BRANDMARKED)
+      || !Number.isFinite(amount) || amount <= 0) return;
     tracked.stats.currentHp = Math.min(tracked.stats.maxHp, tracked.stats.currentHp + amount);
   };
   const recordUnitHit = (
@@ -2020,7 +2020,7 @@ export const useGameStore = create<GameStore>()(
         // display flicker where applyEvent would optimistically add XP that the resolved
         // state never granted.
         const attackerXpBefore = snapshot.units[attackerId]?.xp ?? 0;
-        const defenderCanReceiveXp = canGrantXp(snapshot.units[targetId]?.type ?? '', snapshot.units[targetId]?.xp ?? 0);
+        const defenderCanReceiveXp = canGrantXp(snapshot.units[targetId]?.type ?? '', snapshot.units[targetId]?.xp ?? 0, snapshot.units[targetId]?.tags);
         const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
           ? attackerAfter.xp - attackerXpBefore
           : null;
@@ -4496,7 +4496,7 @@ export const useGameStore = create<GameStore>()(
             // XP floaters — shown here (after the kill animation) rather than during computation.
             // Also update unit.xp immediately so the xp text on the sprite reflects the gain
             // right away instead of waiting for setGameState(resolvedState) at turn end.
-            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0)) {
+            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0, attacker?.tags)) {
               if (attacker) attacker.xp += event.attackerXpGained;
               addFloater({
                 value: event.attackerXpGained,
@@ -4507,7 +4507,7 @@ export const useGameStore = create<GameStore>()(
                 floaterType: 'xp',
               });
             }
-            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0)) {
+            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0, defender?.tags)) {
               if (defender) defender.xp += event.defenderXpGained;
               addFloater({
                 value: event.defenderXpGained,
@@ -4578,7 +4578,7 @@ export const useGameStore = create<GameStore>()(
             // XP floaters — shown here rather than during computation.
             // Also update unit.xp immediately so the xp text on the sprite reflects the gain
             // right away instead of waiting for setGameState(resolvedState) at turn end.
-            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0)) {
+            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0, attacker?.tags)) {
               if (attacker) attacker.xp += event.attackerXpGained;
               addFloater({
                 value: event.attackerXpGained,
@@ -4589,7 +4589,7 @@ export const useGameStore = create<GameStore>()(
                 floaterType: 'xp',
               });
             }
-            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0)) {
+            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0, defender?.tags)) {
               if (defender) defender.xp += event.defenderXpGained;
               addFloater({
                 value: event.defenderXpGained,
@@ -5226,7 +5226,7 @@ export const useGameStore = create<GameStore>()(
           case 'UNIT_HEAL': {
             const healedUnit = state.units[event.unitId];
             const position = resolveUnitPresentationPosition(state.units, event.unitId, event.position);
-            if (!healedUnit || healedUnit.stats.currentHp <= 0 || cannotReceiveHealing(healedUnit)) break;
+            if (!healedUnit || healedUnit.stats.currentHp <= 0 || healedUnit.tags.includes(UnitTag.BRANDMARKED)) break;
             healedUnit.stats.currentHp = Math.min(
               healedUnit.stats.maxHp,
               healedUnit.stats.currentHp + event.amount,
