@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import HUD_TSX from '../components/HUD.tsx?raw';
+import MAIN_MENU_TSX from '../components/MainMenu.tsx?raw';
 import EXPORT_CONTROLS_TSX from '../components/AiTraceExportControls.tsx?raw';
 
 const devOptions = HUD_TSX.slice(
@@ -8,32 +9,35 @@ const devOptions = HUD_TSX.slice(
 );
 
 describe('AI trace UI contracts', () => {
-  it('keeps all trace statistics out of compact end-screen exports', () => {
-    const stats = EXPORT_CONTROLS_TSX.slice(
-      EXPORT_CONTROLS_TSX.indexOf('{!compact && ('),
-      EXPORT_CONTROLS_TSX.indexOf('<div className={`ai-trace-export-actions'),
-    );
-    for (const label of ['Turns', 'Rows', 'Size', 'Status']) {
-      expect(stats).toContain(`>${label}</span>`);
-    }
-    expect(stats).toMatch(/<\/>\s*\)\}/);
-    expect(HUD_TSX).toContain('<AiTraceExportControls slotId={slotId} compact />');
-  });
-
-  it('offers just the full export button in compact mode', () => {
-    const actions = EXPORT_CONTROLS_TSX.slice(EXPORT_CONTROLS_TSX.indexOf('<div className={`ai-trace-export-actions'));
-    const secondaryStart = actions.indexOf('{!compact && (');
-    const primary = actions.slice(0, secondaryStart);
-    const secondary = actions.slice(secondaryStart);
-    expect(primary.match(/<button /g)).toHaveLength(1);
-    expect(primary).toContain("handleExport('full')");
-    expect(secondary).toContain("handleExport('noTerms')");
-    expect(secondary).toContain("handleExport('flaggedOnly')");
-  });
-
-  it('puts current trace details and finished runs inside a closed-by-default submenu', () => {
+  it('keeps trace export tools in Developer Options without a recording checkbox or HUD badge', () => {
     expect(devOptions).toContain('const [traceMenuOpen, setTraceMenuOpen] = useState(false)');
     expect(devOptions).toContain('onClick={() => setTraceMenuOpen(true)}>📼 AI Trace');
+    expect(devOptions).not.toContain('setRecordAiTrace');
+    expect(devOptions).not.toContain('Record AI decisions');
+    expect(HUD_TSX).not.toContain('<AiTraceBadge');
+    expect(HUD_TSX).not.toContain('EndScreenAiTraceExport');
+    expect(HUD_TSX).toContain("t('options.recordGameplayData')");
+    expect(MAIN_MENU_TSX).toContain("t('options.recordGameplayData')");
+    expect(EXPORT_CONTROLS_TSX).toContain("handleExport('noTerms')");
+    expect(EXPORT_CONTROLS_TSX).toContain("handleExport('flaggedOnly')");
+  });
+
+  it('uses the same single save-data export control for victory and defeat', () => {
+    const gameOver = HUD_TSX.slice(
+      HUD_TSX.indexOf('function GameOverOverlay()'),
+      HUD_TSX.indexOf('function VictoryOverlay()'),
+    );
+    const victory = HUD_TSX.slice(
+      HUD_TSX.indexOf('function VictoryOverlay()'),
+      HUD_TSX.indexOf('// GAME INTRO POPUP'),
+    );
+    expect(gameOver.match(/<EndGameExportButton /g)).toHaveLength(1);
+    expect(victory.match(/<EndGameExportButton /g)).toHaveLength(1);
+    expect(HUD_TSX).toContain("hud.gameOver.saveGameData");
+    expect(HUD_TSX).not.toContain('EndScreenAiTraceExport');
+  });
+
+  it('keeps current trace details and finished runs in the Developer Options submenu', () => {
     const submenu = devOptions.slice(
       devOptions.indexOf('{traceMenuOpen && ('),
       devOptions.lastIndexOf('{!traceMenuOpen && ('),
@@ -43,9 +47,6 @@ describe('AI trace UI contracts', () => {
     expect(submenu).toContain('onClick={() => setTraceMenuOpen(false)}>Back to Dev Options');
     expect(devOptions).toContain('if (traceMenuOpen) setTraceMenuOpen(false)');
     expect(devOptions).toContain('if (traceMenuOpen) void refreshTraceState()');
-  });
-
-  it('returns to Dev Options before closing the overlay on Back from AI Trace', () => {
     expect(devOptions).toContain(`const handleDevOptionsBack = useCallback(() => {
     if (traceMenuOpen) setTraceMenuOpen(false);
     else onClose();

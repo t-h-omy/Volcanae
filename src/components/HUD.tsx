@@ -98,8 +98,7 @@ import { useZoneClearedStore } from '../zoneClearedStore';
 import { useCaveScreamsStore } from '../caveScreamsStore';
 import { useSpecialistHireStore } from '../specialistHireStore';
 import { useMarketPanelStore } from '../marketPanelStore';
-import { saveSlot, saveSlotStrict, deleteSlot, exportSlot, getSlotMeta, listSlots, getNextDefaultSlotName, idbAvailable } from '../saveSystem';
-import { SAVE } from '../gameConfig';
+import { saveSlot, saveSlotStrict, deleteSlot, getSlotMeta, listSlots, getNextDefaultSlotName, idbAvailable } from '../saveSystem';
 import { generateId } from '../mapGenerator';
 import { stopGameMusic } from '../useMusicPlayer';
 import { shouldShowTurnPopupEmberRose } from '../turnPopup';
@@ -111,8 +110,8 @@ import { useTerrainRenderStore } from '../terrain/terrainRenderStore';
 import { deleteRun, listSealedRuns, readMeta as readAiTraceMeta } from '../aiTraceStore';
 import { exportAiTrace, formatAiTraceBytes } from '../aiTraceExportClient';
 import type { AiTraceMeta } from '../aiTrace';
-import { AiTraceBadge } from './AiTraceBadge';
 import { AiTraceExportControls } from './AiTraceExportControls';
+import { exportEndGameArchive, type EndGameTelemetryStatus } from '../endGameExport';
 import { useText } from '../i18n/useText';
 import './HUD.css';
 import TerrainTuningPanel from './TerrainTuningPanel';
@@ -228,19 +227,6 @@ function getDisplayVersion(full: string): string {
 
 const displayVersion = getDisplayVersion(__APP_VERSION__);
 
-async function downloadSaveExport(slotId: string): Promise<void> {
-  const blob = await exportSlot(slotId);
-  if (!blob) return;
-  const meta = await getSlotMeta(slotId);
-  const safeName = (meta?.name ?? 'save').replace(/[^\w\s\-().]/g, '_').trim() || 'save';
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${safeName}${SAVE.EXPORT_FILE_EXT}`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
 // ============================================================================
 // DEV OPTIONS OVERLAY
 // ============================================================================
@@ -252,7 +238,6 @@ function DevOptionsOverlay({ onClose }: { onClose: () => void }) {
   const showRecruitingScores = useDevOptionsStore((s) => s.showRecruitingScores);
   const setShowRecruitingScores = useDevOptionsStore((s) => s.setShowRecruitingScores);
   const recordAiTrace = useDevOptionsStore((s) => s.recordAiTrace);
-  const setRecordAiTrace = useDevOptionsStore((s) => s.setRecordAiTrace);
   const activeSaveId = useMenuStore((s) => s.activeSaveId);
   const turn = useGameStore((s) => s.turn);
   const debugAdvanceLava = useGameStore((s) => s.debugAdvanceLava);
@@ -406,15 +391,6 @@ function DevOptionsOverlay({ onClose }: { onClose: () => void }) {
                 className="hud-dev-option-toggle"
                 checked={showRecruitingScores}
                 onChange={(e) => setShowRecruitingScores(e.target.checked)}
-              />
-            </label>
-            <label className="hud-dev-option-row">
-              <span className="hud-dev-option-label">Record AI decisions (diagnostics)</span>
-              <input
-                type="checkbox"
-                className="hud-dev-option-toggle"
-                checked={recordAiTrace}
-                onChange={(e) => setRecordAiTrace(e.target.checked)}
               />
             </label>
             <button className="hud-dev-action-btn" onClick={() => setTraceMenuOpen(true)}>📼 AI Trace</button>
@@ -738,6 +714,8 @@ function OptionsOverlay({ onClose }: { onClose: () => void }) {
   const phase = useGameStore((s) => s.phase);
   const hintsEnabled = useHintOptionsStore((s) => s.hintsEnabled);
   const setHintsEnabled = useHintOptionsStore((s) => s.setHintsEnabled);
+  const recordGameplayData = useDevOptionsStore((s) => s.recordAiTrace);
+  const setRecordGameplayData = useDevOptionsStore((s) => s.setRecordAiTrace);
   const resetShowCounts = useHintOptionsStore((s) => s.resetShowCounts);
   const [resetDone, setResetDone] = useState(false);
 
@@ -846,6 +824,17 @@ function OptionsOverlay({ onClose }: { onClose: () => void }) {
               aria-label={t(hintsEnabled ? 'hud.options.disableHints' : 'hud.options.enableHints')}
             >
               {t(hintsEnabled ? 'common.on' : 'common.off')}
+            </button>
+          </div>
+          <div className="hud-options-hints-row">
+            <span className="hud-options-hints-label">{t('options.recordGameplayData')}</span>
+            <button
+              className={`hud-options-hints-toggle${recordGameplayData ? ' hud-options-hints-toggle--on' : ''}`}
+              onClick={() => setRecordGameplayData(!recordGameplayData)}
+              aria-pressed={recordGameplayData}
+              aria-label={t('options.recordGameplayData')}
+            >
+              {t(recordGameplayData ? 'common.on' : 'common.off')}
             </button>
           </div>
           <div className="hud-options-hints-row">
@@ -3983,23 +3972,54 @@ function EndGameStats({ stats }: { stats: GameStats }) {
   );
 }
 
-function EndScreenAiTraceExport({ slotId }: { slotId: string }) {
-  const [traceRows, setTraceRows] = useState<number>(0);
+function EndGameExportButton({ slotId }: { slotId: string }) {
+  const { t } = useText();
+  const recordingEnabled = useDevOptionsStore((state) => state.recordAiTrace);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [message, setMessage] = useState<{
+    key:
+      | 'hud.gameOver.gameDataSaveFailed'
+      | 'hud.gameOver.gameDataSaved'
+      | 'hud.gameOver.gameDataSavedRecordingOff'
+      | 'hud.gameOver.gameDataSavedTelemetryUnavailable';
+    error?: boolean;
+  } | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    readAiTraceMeta(slotId).then((meta) => {
-      if (!cancelled) setTraceRows(meta?.rowCount ?? 0);
-    }).catch(() => {
-      if (!cancelled) setTraceRows(0);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [slotId]);
+  const handleExport = useCallback(async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const telemetryStatus: EndGameTelemetryStatus = await exportEndGameArchive(slotId, recordingEnabled);
+      setMessage({
+        key: telemetryStatus === 'included'
+          ? 'hud.gameOver.gameDataSaved'
+          : telemetryStatus === 'disabled'
+            ? 'hud.gameOver.gameDataSavedRecordingOff'
+            : 'hud.gameOver.gameDataSavedTelemetryUnavailable',
+      });
+    } catch {
+      setMessage({ key: 'hud.gameOver.gameDataSaveFailed', error: true });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [recordingEnabled, slotId]);
 
-  if (traceRows <= 0) return null;
-  return <AiTraceExportControls slotId={slotId} compact />;
+  return (
+    <>
+      <button className="hud-play-again-btn" onClick={() => void handleExport()} disabled={busy}>
+        📤 {t(busy ? 'hud.gameOver.savingGameData' : 'hud.gameOver.saveGameData')}
+      </button>
+      {message && (
+        <p className="hud-overlay-sub" role={message.error ? 'alert' : 'status'} aria-live="polite">
+          {t(message.key)}
+        </p>
+      )}
+    </>
+  );
 }
 
 function GameOverOverlay() {
@@ -4028,11 +4048,6 @@ function GameOverOverlay() {
     useMenuStore.getState().toMenu();
   }, [discardFinishedGame]);
 
-  const handleExport = useCallback(async () => {
-    if (!activeSaveId) return;
-    await downloadSaveExport(activeSaveId);
-  }, [activeSaveId]);
-
   useBackDismiss(null, BACK_PRIORITY.END_GAME);
 
   return (
@@ -4043,12 +4058,7 @@ function GameOverOverlay() {
         {causeText && <p className="hud-overlay-cause">{causeText}</p>}
         <EndGameStats stats={gameStats} />
         {activeSaveId && (
-          <>
-            <button className="hud-play-again-btn" onClick={() => void handleExport()}>
-              📤 {t('hud.gameOver.exportRun')}
-            </button>
-            <EndScreenAiTraceExport slotId={activeSaveId} />
-          </>
+          <EndGameExportButton slotId={activeSaveId} />
         )}
         <button className="hud-play-again-btn" onClick={handleNewGame}>
           <FitText text={`🔄 ${t('hud.gameMenu.newGame')}`} />
@@ -4079,11 +4089,6 @@ function VictoryOverlay() {
     useMenuStore.getState().toMenu();
   }, [discardFinishedGame]);
 
-  const handleExport = useCallback(async () => {
-    if (!activeSaveId) return;
-    await downloadSaveExport(activeSaveId);
-  }, [activeSaveId]);
-
   useBackDismiss(null, BACK_PRIORITY.END_GAME);
 
   return (
@@ -4093,12 +4098,7 @@ function VictoryOverlay() {
         <p className="hud-overlay-sub">{t('hud.victory.completedIn', { turns: turn })}</p>
         <EndGameStats stats={gameStats} />
         {activeSaveId && (
-          <>
-            <button className="hud-play-again-btn" onClick={() => void handleExport()}>
-              📤 {t('hud.gameOver.exportRun')}
-            </button>
-            <EndScreenAiTraceExport slotId={activeSaveId} />
-          </>
+          <EndGameExportButton slotId={activeSaveId} />
         )}
         <button className="hud-play-again-btn" onClick={handleNewGame}>
           <FitText text={`🔄 ${t('hud.gameMenu.newGame')}`} />
@@ -5324,7 +5324,6 @@ export default function HUD({ popupTurn }: { popupTurn?: number | null }) {
         arcaneCrystals={arcaneCrystals}
         showTechBadge={showTechBadge}
       />
-      <AiTraceBadge />
       <TerrainTuningPanel />
       <BottomBar onOpenTechTreeAt={openTechTreeAt} />
       {showTechTree && (

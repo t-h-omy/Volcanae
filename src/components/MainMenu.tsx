@@ -14,6 +14,7 @@ import { useGameStore } from '../gameStore';
 import { useSoundOptionsStore } from '../soundOptionsStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { useGraphicsOptionsStore, useReducedMotion } from '../graphicsOptionsStore';
+import { useDevOptionsStore } from '../devOptionsStore';
 import {
   listSlots,
   slotCount,
@@ -787,6 +788,8 @@ function OptionsPanel({
   const quality = useGraphicsOptionsStore((s) => s.quality);
   const setQuality = useGraphicsOptionsStore((s) => s.setQuality);
   const webglStatus = useTerrainRenderStore((s) => s.webglStatus);
+  const recordGameplayData = useDevOptionsStore((s) => s.recordAiTrace);
+  const setRecordGameplayData = useDevOptionsStore((s) => s.setRecordAiTrace);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [usage, setUsage] = useState<{ usage: number; quota: number } | null>(null);
 
@@ -845,6 +848,20 @@ function OptionsPanel({
               onChange={(e) => handleVolumeChange(parseFloat(e.target.value))}
               aria-label={t('menu.options.soundFxVolume')}
             />
+          </div>
+
+          <div className="mm-options-divider" />
+
+          <div className="mm-hints-row">
+            <span className="mm-hints-label">{t('options.recordGameplayData')}</span>
+            <button
+              className={`mm-hints-toggle${recordGameplayData ? ' mm-hints-toggle--on' : ''}`}
+              onClick={() => setRecordGameplayData(!recordGameplayData)}
+              aria-pressed={recordGameplayData}
+              aria-label={t('options.recordGameplayData')}
+            >
+              {t(recordGameplayData ? 'common.on' : 'common.off')}
+            </button>
           </div>
 
           <div className="mm-options-divider" />

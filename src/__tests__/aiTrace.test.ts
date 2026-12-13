@@ -17,6 +17,7 @@ import {
 import {
   appendChunk,
   deleteTurnsAfter,
+  flushTraceWrites,
   getTraceCheckpoint,
   getTraceStatus,
   listSealedRuns,
@@ -1989,22 +1990,67 @@ describe('aiTrace recorder', () => {
 
   it('persists devOptionsStore and tolerates corrupt localStorage entries', async () => {
     const first = await import('../devOptionsStore');
-    expect(first.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+    expect(first.useDevOptionsStore.getState().recordAiTrace).toBe(true);
     first.useDevOptionsStore.getState().setShowAiScores(true);
     first.useDevOptionsStore.getState().setShowRecruitingScores(true);
-    first.useDevOptionsStore.getState().setRecordAiTrace(true);
+    first.useDevOptionsStore.getState().setRecordAiTrace(false);
 
     vi.resetModules();
     const second = await import('../devOptionsStore');
     expect(second.useDevOptionsStore.getState().showAiScores).toBe(true);
     expect(second.useDevOptionsStore.getState().showRecruitingScores).toBe(true);
-    expect(second.useDevOptionsStore.getState().recordAiTrace).toBe(true);
+    expect(second.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+
+    localStorage.setItem('volcanae_dev_options', JSON.stringify({
+      showAiScores: false,
+      showRecruitingScores: false,
+      recordAiTrace: false,
+    }));
+    vi.resetModules();
+    const migratedLegacyOptOut = await import('../devOptionsStore');
+    expect(migratedLegacyOptOut.useDevOptionsStore.getState().recordAiTrace).toBe(false);
 
     localStorage.setItem('volcanae_dev_options', '{bad json');
     vi.resetModules();
     const third = await import('../devOptionsStore');
-    expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+    expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(true);
     expect(third.useDevOptionsStore.getState().showAiScores).toBe(false);
+  });
+
+  it('records recording-off and re-enabled boundaries without deleting earlier trace data', async () => {
+    const slotId = 'slot_recording_toggle_lifecycle';
+    await saveSlot({ id: slotId, name: 'Toggle lifecycle', state: makeState({ turn: 4 }) });
+    useMenuStore.setState({ screen: 'GAME', panel: 'ROOT', navDir: 'forward', activeSaveId: slotId });
+    useGameStore.setState({ ...makeState({ turn: 4 }), phase: GamePhase.PLAYER_TURN });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+
+    useDevOptionsStore.getState().setRecordAiTrace(false);
+    await flushTraceWrites(slotId);
+    const afterDisable = await readRun(slotId);
+    expect(afterDisable.gameplaySegments.flatMap((segment) => segment.events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'RECORDING_STATUS',
+          payload: expect.objectContaining({ enabled: false }),
+        }),
+      ]),
+    );
+    expect(afterDisable.gameplaySegments.at(-1)?.coverage.enabled).toBe(false);
+
+    useDevOptionsStore.getState().setRecordAiTrace(true);
+    await flushTraceWrites(slotId);
+    const afterEnable = await readRun(slotId);
+    expect(afterEnable.gameplaySegments.flatMap((segment) => segment.events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'RECORDING_STATUS',
+          payload: expect.objectContaining({ enabled: true, recordingBaseline: true }),
+        }),
+      ]),
+    );
+    expect(afterEnable.gameplaySegments).toHaveLength(1);
+    expect(afterEnable.gameplaySegments[0].events).toHaveLength(2);
+    expect(afterEnable.gameplaySegments[0].coverage.enabled).toBe(true);
   });
 
   it('creates a correlated initial checkpoint and explicit disabled coverage for a new run', async () => {

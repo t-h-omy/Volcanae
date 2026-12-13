@@ -51,7 +51,7 @@ import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, C
 import { RENDER } from '../config/render';
 import { ANIMATION } from '../config/animation';
 import { CAVE_SPECIALIST_ROB_REWARD_CRYSTALS } from '../config/specialists';
-import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
+import { saveSlot, saveSlotStrict, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
@@ -1344,15 +1344,28 @@ function autosaveLiveGameState(): void {
 
 const correlatedSaveQueues = new Map<string, Promise<void>>();
 
-function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise<void> {
+function saveCorrelatedSlot(
+  id: string,
+  name: string,
+  state: GameState,
+  recordingEnabledOverride?: boolean,
+  requireSaveSuccess = false,
+): Promise<void> {
   const previous = correlatedSaveQueues.get(id) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => saveCorrelatedSlotNow(id, name, state));
+  const next = previous.catch(() => undefined)
+    .then(() => saveCorrelatedSlotNow(id, name, state, recordingEnabledOverride, requireSaveSuccess));
   correlatedSaveQueues.set(id, next.catch(() => undefined));
   return next;
 }
 
-async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
-  const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+async function saveCorrelatedSlotNow(
+  id: string,
+  name: string,
+  state: GameState,
+  recordingEnabledOverride?: boolean,
+  requireSaveSuccess = false,
+): Promise<void> {
+  const recordingEnabled = recordingEnabledOverride ?? useDevOptionsStore.getState().recordAiTrace;
   const previousCheckpoint = await getTraceCheckpoint(id);
   const phase = state.phase === GamePhase.PLAYER_TURN
     ? 'PLAYER'
@@ -1396,10 +1409,43 @@ async function saveCorrelatedSlotNow(id: string, name: string, state: GameState)
   });
   const traceCheckpoint = await getTraceCheckpoint(id);
   const checkpoint = traceCheckpoint?.checkpointId === stateToken ? traceCheckpoint : undefined;
-  await saveSlot({ id, name, state, checkpoint });
+  if (requireSaveSuccess) await saveSlotStrict({ id, name, state, checkpoint });
+  else await saveSlot({ id, name, state, checkpoint });
   if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) {
     await sealRun(id, state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT', state.turn);
   }
+}
+
+export async function commitEndGameExportCheckpoint(
+  id: string,
+  recordingEnabled: boolean,
+): Promise<{
+  turn: number;
+  phase: 'GAME_OVER' | 'VICTORY';
+  outcome: 'DEFEAT' | 'VICTORY';
+  checkpointId: string | null;
+  lastCommittedEventSequence: number | null;
+  checkpointMatched: boolean;
+}> {
+  const state = getSerializableGameStateSnapshot();
+  if (state.phase !== GamePhase.GAME_OVER && state.phase !== GamePhase.VICTORY) {
+    throw new Error('The game has not reached a terminal state.');
+  }
+  const meta = await getSlotMeta(id);
+  await saveCorrelatedSlot(id, meta?.name ?? String(state.turn), state, recordingEnabled, true);
+  const checkpoint = await getSlotCheckpoint(id);
+  return {
+    turn: state.turn,
+    phase: state.phase,
+    outcome: state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT',
+    checkpointId: checkpoint?.checkpointId ?? null,
+    lastCommittedEventSequence: checkpoint?.lastCommittedEventSequence ?? null,
+    checkpointMatched: checkpoint?.verified === true &&
+      checkpoint.turn === state.turn &&
+      checkpoint.phase === state.phase &&
+      checkpoint.runCompleted === true &&
+      checkpoint.runOutcome === (state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT'),
+  };
 }
 
 // ============================================================================

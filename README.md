@@ -33,9 +33,11 @@ Tile statuses also tint forest, mountain, building and ruin sprites on affected 
 - 🎨 Dark theme (black background, dark red accents)
 - 📏 Fullscreen responsive design
 
-## AI Trace Diagnostics
+## Game Data Recording and Export
 
-Enable **Record AI decisions (diagnostics)** in Dev Options to capture AI traces. The **AI Trace** submenu contains trace statistics, export variants, and saved finished runs. Victory and defeat screens offer a single **Export AI Trace** button when a trace is available, downloading the full trace as a JSON file.
+Gameplay and AI telemetry recording is enabled by default. Use **Record Gameplay Data** in Options to control future recording. Turning recording off preserves data already collected. Developer Options retains the **AI Trace** submenu for trace statistics, export variants, and saved finished runs.
+
+Victory and defeat screens provide one **Save Game Data** action. It downloads a ZIP containing the final save and, when recording is enabled and telemetry is available, the combined AI trace and gameplay telemetry export. If telemetry is unavailable or recording is off, the ZIP contains only the save.
 
 ## Mobile Construction
 

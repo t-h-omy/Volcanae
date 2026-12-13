@@ -1,4 +1,11 @@
 {
+  "options.recordGameplayData": { "note": "Toggle that controls recording AI decisions and gameplay telemetry." },
+  "hud.gameOver.saveGameData": { "note": "Button label to download the final save and available gameplay data." },
+  "hud.gameOver.savingGameData": { "note": "Button label shown while preparing the final game data archive." },
+  "hud.gameOver.gameDataSaved": { "note": "Status announced after the final game data archive download starts." },
+  "hud.gameOver.gameDataSavedRecordingOff": { "note": "Status when only the save is included because recording is disabled." },
+  "hud.gameOver.gameDataSavedTelemetryUnavailable": { "note": "Status when only the save is included because telemetry is unavailable." },
+  "hud.gameOver.gameDataSaveFailed": { "note": "Error announced when creating the final game data archive fails." },
   "menu.root.changelog": { "note": "Main menu button label for the player changelog.", "sameAsSource": ["de"] },
   "menu.changelog.title": { "note": "Title of the changelog panel.", "sameAsSource": ["de"] },
   "menu.changelog.dayCount": { "note": "Number of changelog entries on one day, shown in capitals." },

@@ -8,7 +8,7 @@
 - `/home/runner/work/Volcanae/Volcanae/src/__tests__/aiTraceExport.test.ts` exercises a deterministic two-turn export fixture with save/reload and terminal defeat.
 - `/home/runner/work/Volcanae/Volcanae/src/__tests__/aiTrace.test.ts` checks that same-turn rewinds remain identifiable.
 - `/home/runner/work/Volcanae/Volcanae/src/__tests__/fixtures/aiTraceIntegration.sample.json` contains a minimized projection of the fixture export.
-- `/home/runner/work/Volcanae/Volcanae/CHANGELOG.md` and `/home/runner/work/Volcanae/Volcanae/package.json` record release `0.137.4`.
+- `/home/runner/work/Volcanae/Volcanae/CHANGELOG.md` and `/home/runner/work/Volcanae/Volcanae/package.json` record release `0.137.5`.
 
 The export analysis guide is embedded in `analysisGuide` and documents definitions, example queries for legacy gaps, checkpoint and sampling limitations, and missing-data rules.
 
@@ -23,6 +23,12 @@ Validation schema version 2 adds `overallStatus` and dimension results for cover
 Identity checks treat blank required fields in current-schema records as defects while leaving absent historical metadata unknown. A dangling target reference is a mismatch only when complete current-schema boundaries bracket the event and no lifecycle or registry record resolves it. Same-event lifecycle records and targets present in the following boundary remain unverified rather than being called dangling. Source identities missing from the observed registry are reported as unverified. Repeated event, commit, sequence, action or transaction identifiers are mismatches, and repeated acquisition or exit records for one entity across events are lifecycle mismatches. Multiple damage rows for one action remain allowed. Identical damage rows without stable outcome IDs are flagged as ambiguous, not assumed to be duplicate hits.
 
 Resource validation compares actual signed transactions with observed stock changes and surfaces discrepancies from both roster-boundary intervals and ledger-baseline balances. It reports unresolved residuals and unclassified sources separately. Only paid recruitment is directly compared to the semantically equivalent `gameStats.unitsRecruited` counter; legacy kill, loss and damage counters are shown with canonical event totals but remain unverified where counting semantics differ. The aggregation dimension is partial when at least one metric is verified and others remain unverified, and unverified when none can be verified. Recording caps and disabled or legacy intervals reduce coverage confidence even if retained totals reconcile.
+
+## Recording preference and end-game archive
+
+New installations and settings records without a `recordAiTrace` preference enable recording. A boolean saved in the legacy `volcanae_dev_options` object is preserved as the user's preference. Older versions wrote the former default `false` into that field when any developer option was changed, so the legacy data cannot establish whether a saved `false` was an explicit opt-out. The migration policy consistently preserves every saved boolean, which can retain that former default as disabled.
+
+The victory and defeat **Save Game Data** action commits the terminal state through the existing correlated-save path before exporting. The ZIP keeps the supported save JSON and, when enabled and available, the existing combined trace/gameplay JSON. The telemetry is included only when its saved checkpoint ID, turn, phase, outcome and event sequence match the final save. Recording disabled at export time excludes telemetry from that archive without deleting it. If telemetry is missing or checkpoint alignment cannot be verified, the save is still exported alone with an explicit status.
 
 ## Fixture measurements
 

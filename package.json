@@ -1,7 +1,7 @@
 {
   "name": "volcanae",
   "private": true,
-  "version": "0.137.4",
+  "version": "0.137.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,6 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "immer": "^11.1.4",
     "intl-messageformat": "^12.1.2",
     "react": "^19.2.4",
