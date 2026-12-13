@@ -37,19 +37,177 @@ import type { Draft } from 'immer';
 import { Faction, GamePhase, UnitTag, BuildingType, UnitType, TileType, TileStatus } from './types';
 import type { Unit, Building, Tile, TechId } from './types';
 import { getReachableTiles } from './movementSystem';
-import { getConstructionOptionsForTile, getConstructionMenuOptionsForTile } from './constructionSystem';
+import {
+  getConstructionOptionsForTile,
+  getConstructionMenuOptionsForTile,
+  canUnitConvertBuilding,
+  getConversionTargetsForTile,
+} from './constructionSystem';
 import type { ConstructionOption, ConstructionMenuOption } from './constructionSystem';
 import { getUnitConstructionUnlockTechId } from './techSystem';
 import { canCapture } from './captureSystem';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
-import { MAP, MAGE, GHOUL, ABILITIES } from './gameConfig';
+import { MAP, MAGE, GHOUL, ABILITIES, BUILDING_DEFINITIONS, MARKET } from './gameConfig';
 import { cannotBeHealed, cannotReceiveHealing, cannotTrade, hasArrivedThisTurn, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
-import { canUnitCast, getMageCastBudget } from './spellSystem';
+import {
+  canUnitCast,
+  getMageCastBudget,
+  getCastableSpellIds,
+  getValidSpellTargets,
+  isTransposeTerrainLegal,
+} from './spellSystem';
 import { isUnitOnCorruptedTile } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
 import { getActiveEffectParams, isSpecialistEffectActive } from './specialistSystem';
 import type { TextRef } from './i18n/i18n';
 export { canUnitCast, getMageCastBudget } from './spellSystem';
+
+function canAffordConstruction(state: GameState | Draft<GameState>, cost: { iron: number; wood: number }): boolean {
+  return state.resources.iron >= cost.iron && state.resources.wood >= cost.wood;
+}
+
+function hasAffordableMarketTrade(state: GameState | Draft<GameState>, unit: Unit): boolean {
+  if (!canUnitTrade(unit, state.turn)) return false;
+  const market = getTradeMarket(unit, state);
+  if (!market) return false;
+  if ((market.marketResourceSlots ?? []).some((offer) => {
+    if (!offer) return false;
+    if (offer.give.currency === 'IRON') return state.resources.iron >= offer.give.amount;
+    if (offer.give.currency === 'WOOD') return state.resources.wood >= offer.give.amount;
+    return state.arcaneCrystals >= offer.give.amount;
+  })) return true;
+
+  const hasAffordableSpecialist = state.arcaneCrystals >= MARKET.SPECIALIST_PRICE_CRYSTAL
+    && (market.marketSpecialistSlots ?? []).some((specialistId) => specialistId !== null)
+    && (
+      state.globalSpecialistStorage.length < state.specialistSlotCap
+      || state.globalSpecialistStorage.length > 0
+    );
+  return hasAffordableSpecialist;
+}
+
+function hasAffordableConstruction(
+  state: GameState | Draft<GameState>,
+  unit: Unit,
+): boolean {
+  if (!canUnitConstruct(unit)) return false;
+  const options = getConstructionOptionsForTile(state, unit.position);
+  if (options.some((option) => canAffordConstruction(state, option.cost))) return true;
+
+  if (!canUnitConvertBuilding(state, unit.id)) return false;
+  const tile = state.grid[unit.position.y]?.[unit.position.x];
+  const building = tile?.buildingId ? state.buildings[tile.buildingId] : undefined;
+  return !!building && getConversionTargetsForTile(state, unit.position, building.type)
+    .some((option) => canAffordConstruction(state, option.cost));
+}
+
+function hasExtinguishableTile(state: GameState | Draft<GameState>, unit: Unit): boolean {
+  const radius = ABILITIES.EXTINGUISH_RADIUS;
+  const { x, y } = unit.position;
+  for (let ty = Math.max(0, y - radius); ty <= Math.min(state.grid.length - 1, y + radius); ty++) {
+    for (let tx = Math.max(0, x - radius); tx <= Math.min((state.grid[ty]?.length ?? 0) - 1, x + radius); tx++) {
+      if (!isTileWithinEdgeCircleRange(x, y, tx, ty, radius)) continue;
+      const status = state.grid[ty][tx].status;
+      if (status === TileStatus.BURNING || status === TileStatus.CORRUPTED) return true;
+    }
+  }
+  return false;
+}
+
+function hasExecutableSpellTarget(state: GameState | Draft<GameState>, unit: Unit): boolean {
+  return getCastableSpellIds(state, unit).some((spellId) => {
+    const targets = getValidSpellTargets(state, unit.id, spellId);
+    if (targets.length === 0) return false;
+
+    if (spellId === 'PORTAL' && !state.pendingMagePortalFirstPos) {
+      return targets.some((first, index) =>
+        targets.slice(index + 1).some((second) => first.y === second.y));
+    }
+
+    if (spellId === 'TRANSPOSE' && !state.pendingTransposeFirstUnitId) {
+      const candidates = targets
+        .map((target) => Object.values(state.units).find((candidate) =>
+          candidate.position.x === target.x && candidate.position.y === target.y))
+        .filter((candidate): candidate is Unit => !!candidate);
+      return candidates.some((first, index) =>
+        candidates.slice(index + 1).some((second) =>
+          first.faction === second.faction && isTransposeTerrainLegal(state, first, second)));
+    }
+
+    return true;
+  });
+}
+
+/** Returns whether a living player unit has a legal, affordable action left this turn. */
+export function canUnitPerformRemainingAction(
+  state: GameState | Draft<GameState>,
+  unit: Unit,
+): boolean {
+  if (state.phase !== GamePhase.PLAYER_TURN || unit.faction !== Faction.PLAYER || unit.stats.currentHp <= 0) return false;
+
+  if (getMovableTiles(unit, state).size > 0) return true;
+  if (getAttackTargets(unit, state.units, state.buildings, state.grid, state).size > 0) return true;
+  if (getCaptureTarget(unit, state)) return true;
+  if (hasAffordableConstruction(state, unit)) return true;
+  if (
+    canUnitBuildBridge(unit, state)
+    && getBridgeBuildTargets(unit, state).length > 0
+    && canAffordConstruction(state, BUILDING_DEFINITIONS[BuildingType.BRIDGE].constructionCost)
+  ) return true;
+  if (canUnitHeal(unit) && !isHealSuppressedByCorruption(state, unit.id) && getHealTargets(state, unit.id).length > 0) return true;
+  if (hasAffordableMarketTrade(state, unit)) return true;
+  if (
+    canUnitSetTrap(unit, state)
+    && state.resources.wood >= ABILITIES.SCOUT_TRAP_WOOD_COST
+    && state.resources.iron >= ABILITIES.SCOUT_TRAP_IRON_COST
+    && getTrapPlacementTargets(unit, state).length > 0
+  ) return true;
+  if (canUnitConsumeGravestone(unit, state)) return true;
+
+  if (canUnitFieldwork(unit)) {
+    const tile = state.grid[unit.position.y]?.[unit.position.x];
+    const cost = BUILDING_DEFINITIONS[BuildingType.OUTPOST].constructionCost;
+    if (
+      tile
+      && tile.buildingId === null
+      && !tile.isRuin
+      && !tile.isStrongholdRuin
+      && tile.terrainType !== TileType.FOREST
+      && tile.terrainType !== TileType.MOUNTAIN
+      && canAffordConstruction(state, cost)
+    ) return true;
+  }
+  if (canUnitExtinguish(unit, state) && hasExtinguishableTile(state, unit)) return true;
+
+  if (
+    canUnitCast(unit, state)
+    && state.arcaneCrystals >= MAGE.SPELL_CAST_CRYSTAL_COST
+    && hasExecutableSpellTarget(state, unit)
+  ) return true;
+  return false;
+}
+
+/** Living player units with at least one currently executable action, northmost first. */
+export function getActionablePlayerUnits(state: GameState | Draft<GameState>): Unit[] {
+  if (state.phase !== GamePhase.PLAYER_TURN) return [];
+  return Object.values(state.units)
+    .filter((unit) => canUnitPerformRemainingAction(state, unit))
+    .sort((a, b) =>
+      a.position.y - b.position.y
+      || a.position.x - b.position.x
+      || a.id.localeCompare(b.id));
+}
+
+/** Returns the next eligible unit after the current selection, wrapping at the end. */
+export function getNextActionablePlayerUnit(
+  state: GameState | Draft<GameState>,
+  selectedUnitId: string | null,
+): Unit | null {
+  const units = getActionablePlayerUnits(state);
+  if (units.length === 0) return null;
+  const selectedIndex = units.findIndex((unit) => unit.id === selectedUnitId);
+  return units[(selectedIndex + 1) % units.length];
+}
 
 // ── HELPER ───────────────────────────────────────────────────────────────────
 

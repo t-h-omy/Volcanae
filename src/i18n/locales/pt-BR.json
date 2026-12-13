@@ -878,6 +878,7 @@
   "hud.buildingPanel.nobleCost": "{count, plural, one {🎖️ # nobre} other {🎖️ # nobres}}",
   "hud.buildingPanel.recruitAction": "Recrutar",
   "hud.bottomBar.endTurn": "Encerrar turno",
+  "hud.bottomBar.nextUnit": "Próxima unidade ({count})",
   "hud.bottomBar.dismissHint": "Dispensar dica",
   "hud.bottomBar.enemyTurn": "Turno do inimigo…",
   "hud.endGameStats.unitsKilled": "Unidades eliminadas",

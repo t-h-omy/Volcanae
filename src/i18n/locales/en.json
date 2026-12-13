@@ -878,6 +878,7 @@
   "hud.buildingPanel.nobleCost": "{count, plural, one {🎖️ # noble} other {🎖️ # nobles}}",
   "hud.buildingPanel.recruitAction": "Recruit",
   "hud.bottomBar.endTurn": "End Turn",
+  "hud.bottomBar.nextUnit": "Next Unit ({count})",
   "hud.bottomBar.dismissHint": "Dismiss Hint",
   "hud.bottomBar.enemyTurn": "Enemy Turn…",
   "hud.endGameStats.unitsKilled": "Units killed",

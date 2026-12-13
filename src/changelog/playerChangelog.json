@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.12",
+    "date": "2026-12-13",
+    "category": "new",
+    "title": "Next Unit",
+    "text": "Cycle through units with available actions, or end your turn whenever you choose."
+  },
+  {
     "version": "0.137.11",
     "date": "2026-12-13",
     "category": "changed",

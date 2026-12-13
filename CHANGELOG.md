@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.12 - Next Unit action flow
+
+The Next Unit control cycles through units with legal actions, while End Turn stays available and secondary until no actions remain.
+
 ### v0.137.11 - Taunt guidance and combat VFX
 
 Taunt errors now highlight legal Taunt targets, blocked targets use a segmented border, and ranged attacks show weapon-specific projectiles and fire effects.

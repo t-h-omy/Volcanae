@@ -86,7 +86,7 @@ import {
   type GameStats,
   type GameState,
 } from '../types';
-import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone } from '../unitActions';
+import { canUnitMove, canUnitAttack, canUnitCapture, canUnitPreviewConstruction, getConstructionMenuUnlockTechId, sortConstructionMenuOptions, canUnitHeal, getHealTargets, canUnitFieldwork, canUnitCast, getMageCastBudget, getUnitAttackRange, isHealSuppressedByCorruption, canUnitTrade, getTradeMarket, getCaptureTarget, canUnitBuildBridge, getBridgeBuildTargets, canUnitSetTrap, getTrapPlacementTargets, canUnitExtinguish, canUnitConsumeGravestone, getActionablePlayerUnits, getNextActionablePlayerUnit } from '../unitActions';
 import type { AbilityTag } from '../types';
 import { getRecruitAbilityTags, getUnitAbilityTags } from '../abilityTags';
 import { isHoldGroundActive, isToTheFrontActive } from '../techAbilityRules';
@@ -3805,6 +3805,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
 function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) => void }) {
   const { t } = useText();
   const [isConstructionExpanded, setIsConstructionExpanded] = useState(false);
+  const gameState = useGameStore((s) => s);
   const phase = useGameStore((s) => s.phase);
   const turn = useGameStore((s) => s.turn);
   const selectedUnitId = useGameStore((s) => s.selectedUnitId);
@@ -3820,6 +3821,7 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
   const cavePopupActive = useCaveScreamsStore((s) => s.tilePos !== null);
   const openCavePopup = useCaveScreamsStore((s) => s.open);
   const activeHintId = useHintStore((s) => s.activeHintId);
+  const actionableUnits = useMemo(() => getActionablePlayerUnits(gameState), [gameState]);
 
   const selectedUnit: Unit | undefined = selectedUnitId
     ? units[selectedUnitId]
@@ -3845,6 +3847,12 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
       captureBuilding(selectedUnitId, captureTargetId);
     }
   }, [selectedUnitId, captureTargetId, captureBuilding]);
+  const handleNextUnit = useCallback(() => {
+    const nextUnit = getNextActionablePlayerUnit(useGameStore.getState(), selectedUnitId);
+    if (!nextUnit) return;
+    useGameStore.getState().selectUnit(nextUnit.id);
+    useAnimationStore.getState().setCameraTarget(nextUnit.position);
+  }, [selectedUnitId]);
 
   // Preview eligibility is separate from authoritative construction legality.
   const showConstruction = useGameStore((s) => {
@@ -3919,9 +3927,21 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
 
       {/* End Turn / Enemy Turn feedback */}
       {isPlayerTurn && !isAnimating && !isHintBlocking && (
-        <button className="hud-end-turn-btn" onClick={endPlayerTurn}>
-          {t('hud.bottomBar.endTurn')} ⏭️
-        </button>
+        <div className={`hud-turn-controls${actionableUnits.length > 0 ? ' hud-turn-controls--actionable' : ''}`}>
+          <button
+            className={`hud-next-unit-btn${actionableUnits.length > 0 ? ' hud-next-unit-btn--actionable' : ''}`}
+            onClick={handleNextUnit}
+            disabled={actionableUnits.length === 0}
+          >
+            {t('hud.bottomBar.nextUnit', { count: actionableUnits.length })}
+          </button>
+          <button
+            className={`hud-end-turn-btn${actionableUnits.length > 0 ? ' hud-end-turn-btn--secondary' : ''}`}
+            onClick={endPlayerTurn}
+          >
+            {t('hud.bottomBar.endTurn')} ⏭️
+          </button>
+        </div>
       )}
       {(!isPlayerTurn || isAnimating || isHintBlocking) && (
         <span className={`hud-end-turn-btn hud-end-turn-btn--enemy-turn${isHintBlocking ? ' hud-end-turn-btn--hint-blocked' : ''}`}>
