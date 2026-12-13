@@ -88,3 +88,15 @@ The existing end-game ZIP tests validate both victory and defeat filenames and a
 - Existing 175-turn and 8 MiB-cap tests in `src/__tests__/aiTrace.test.ts` use synthetic rows/events rather than 175 turns of the complete production simulation. This follow-up did not run a live campaign beyond 175 turns. The measured live sample is too small to justify changing either the 15,000-row AI cap or the 8 MiB gameplay-event cap.
 - The live test generates and validates a gameplay-derived trace export, but does not commit a binary sample artifact. ZIP entry/checkpoint behavior is tested with mocked archive inputs as described above.
 - Historical gameplay ledger events and exact save/trace checkpoint alignment are unavailable in the original fixtures. Their absence is a coverage limitation, not evidence that the historical outcomes were incorrect.
+
+## Final follow-up validation
+
+- `npm test -- --run src/__tests__/aiTrace.test.ts -t "live multi-turn campaign"` passed, 1 test.
+- `npm test -- --run src/__tests__/legacyTraceCompatibility.test.ts src/__tests__/mageUpkeep.test.ts` passed, 9 tests.
+- `npm test -- --run src/__tests__/endGameExport.test.ts src/__tests__/aiTraceExport.test.ts` passed, 31 tests.
+- `npm test -- --run` ran 1,962 tests across 177 files: 1,961 passed and 1 failed. The failure is `src/__tests__/khyronResonanceAnimation.test.ts > keeps one overview open across lava advance and its queued resonance`, which observes an additional overview close/open transition. It is outside telemetry changes and also failed in the earlier full run.
+- `npm run build` passed, including `tsc -b` and the production Vite build. Existing warnings reported the large minified chunk and stale Browserslist data.
+- `npm run lint` passed with 0 errors and 11 React hook warnings in unrelated UI components.
+- The secret scan found no secrets in the changed files.
+
+CodeQL results are reported in the task closeout.
