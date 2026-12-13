@@ -14,7 +14,7 @@ The export analysis guide is embedded in `analysisGuide` and documents definitio
 
 ## Fixture measurements
 
-The deterministic fixture export is 87,326 bytes. Its nine persisted events use 4,909 bytes, while gameplay segment and boundary data use 14,256 bytes. That is about 545 serialized event bytes per commit under this fixture.
+The deterministic fixture export is 89,679 bytes. Its nine persisted events use 4,909 bytes, while gameplay segment and boundary data use 14,256 bytes. That is about 545 serialized event bytes per commit under this fixture.
 
 One local Vitest run measured about 15.5 ms for the fixture's nine trace writes using fake IndexedDB. This is a local write-path observation, not a device performance benchmark. Export metadata reports serialized storage overhead. Runtime overhead is not inferred by production exports. No threshold is imposed.
 
@@ -31,8 +31,10 @@ The fixture reconciles two complete turns, 12 adjacent-boundary resource checks,
 
 ## Historical fixtures and remaining gaps
 
-The repository does not contain the original schema-1 trace or the requested version-29 saves. `Debug/Campaign 61.volcanae.json` is version 20, not one of those target files. Campaign 83 and Campaign 1 source saves are also unavailable here. The exact historical evidence counts 108/3, 453/43 and 10/3 were therefore not verified against original files. Existing and new tests use minimized synthetic legacy cases and preserve unknown identity rather than infer a death or a roster absence.
+The regression suite reads the original schema-1 traces and version-29 saves from the repository's `Debug/` directory. It verifies the original versions, rows, summaries, unit metadata, missing-type counts, death counts and the provided trace-to-save identity counts. The fixture files remain unchanged.
 
-The Campaign 83 summary count of 32 versus 33 in its save is documented as a sampling-boundary discrepancy. It was not replayed because the original save is unavailable.
+The Campaign 83 summary count of 32 versus 33 in its save is retained as a sampling-boundary difference. The export does not reconcile the counts or infer a defect.
+
+The tests load both saves through the supported import and migration path. Campaign 1 records a new committed event after load. Campaign 83 retains its terminal `GAME_OVER` phase and exports the observed terminal roster without creating a continuation. A legacy save without checkpoint identifiers is not reported as a matched checkpoint.
 
 The integration fixture feeds deterministic committed ledger events through save, export and validation. Existing game-store tests exercise live recruitment, attack and spell instrumentation separately. The fixture is not a full campaign simulation, and it does not independently replay every combat or upkeep rule. The local timing observation has no recording-off runtime comparator. Legacy files without paired trace checkpoints retain unknown alignment and unavailable per-turn metrics.

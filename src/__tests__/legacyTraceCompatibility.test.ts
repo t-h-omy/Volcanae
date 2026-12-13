@@ -223,6 +223,7 @@ describe('original legacy trace and save compatibility', () => {
       exportGameVersion: __APP_VERSION__,
       saveFormatVersion: null,
       gameVersionHistory: [],
+      gameVersionHistoryStatus: 'unavailable',
     });
   });
 

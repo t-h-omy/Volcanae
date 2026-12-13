@@ -1012,9 +1012,9 @@ describe('aiTrace export', () => {
         recordingRuntimeMeasuredByExport: exported.validation.recordingStorage.runtimeOverheadMeasured,
       }).toEqual(integrationSample.export);
       expect(integrationSample.validation.historicalFixtures).toMatchObject({
-        originalSchema1TraceTested: false,
-        originalVersion29SaveTested: false,
-        providedEvidenceCountsVerified: false,
+        originalSchema1TraceTested: true,
+        originalVersion29SaveTested: true,
+        providedEvidenceCountsVerified: true,
       });
       const alternateExports = await Promise.all(
         (['noTerms', 'flaggedOnly'] as const).map((mode) => buildTraceExport(slotId, mode)),

@@ -1431,7 +1431,6 @@ function buildModeColumns(mode: TraceExportMode): string[] {
 }
 
 function buildGameVersionHistory(
-  meta: AiTraceMeta,
   chunks: readonly AiTraceChunk[],
   segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
 ): Array<{ gameVersion: string; firstTurn: number; lastTurn: number }> {
@@ -1439,7 +1438,7 @@ function buildGameVersionHistory(
     ...chunks.map((chunk) => ({
       turn: chunk.turn,
       sequence: -1,
-      gameVersion: chunk.gameVersion ?? meta.gameVersion,
+      gameVersion: chunk.gameVersion,
     })),
     ...segments.flatMap((segment) => segment.events.length > 0
       ? segment.events.map((event) => ({
@@ -1499,11 +1498,11 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   );
   const slotMeta = await getSlotMeta(slotId);
   const checkpoint = await getSlotCheckpoint(slotId);
-  const gameVersionHistory = buildGameVersionHistory(meta, chunks, gameplaySegments);
-  const recordingGameVersion = meta.recordingGameVersion
-    ?? gameVersionHistory[0]?.gameVersion
-    ?? meta.gameVersion
-    ?? null;
+  const gameVersionHistory = buildGameVersionHistory(chunks, gameplaySegments);
+  const recordingGameVersion = typeof meta.recordingGameVersion === 'string' && meta.recordingGameVersion.length > 0
+    ? meta.recordingGameVersion
+    : gameVersionHistory[0]?.gameVersion
+      ?? (meta.gameVersion || null);
   const recordingGameVersionStatus = meta.recordingGameVersion || gameVersionHistory.length > 0
     ? 'recorded'
     : meta.gameVersion ? 'legacy-metadata-only' : 'unavailable';
@@ -1576,6 +1575,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
       exportGameVersion: __APP_VERSION__,
       saveFormatVersion: slotMeta?.version ?? null,
       gameVersionHistory,
+      gameVersionHistoryStatus: gameVersionHistory.length > 0 ? 'observed' : 'unavailable',
       schemaVersion: meta.schemaVersion,
       difficulty: meta.difficulty,
       turns: [meta.firstTurn, meta.lastTurn] as [number, number],

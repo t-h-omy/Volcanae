@@ -13,7 +13,7 @@
     "mode": "full",
     "turns": [1, 2],
     "terminalOutcome": "DEFEAT",
-    "sizeBytes": 87326,
+    "sizeBytes": 89679,
     "gameplayEventCount": 9,
     "gameplayEventBytes": 4909,
     "gameplaySegmentAndBoundaryBytes": 14256,
@@ -64,9 +64,9 @@
       "spellSummonsCountedAsPaidRecruitment": false
     },
     "historicalFixtures": {
-      "originalSchema1TraceTested": false,
-      "originalVersion29SaveTested": false,
-      "providedEvidenceCountsVerified": false,
+      "originalSchema1TraceTested": true,
+      "originalVersion29SaveTested": true,
+      "providedEvidenceCountsVerified": true,
       "syntheticLegacyCasesCovered": [
         "blank or unknown legacy identity remains unknown",
         "absence without death is not inferred as death",
