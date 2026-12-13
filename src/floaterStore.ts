@@ -28,7 +28,7 @@ interface FloaterState {
 }
 
 interface FloaterActions {
-  addFloater: (floater: Omit<DamageFloater, 'id'>) => string;
+  addFloater: (floater: Omit<DamageFloater, 'id'> & { id?: string }) => void;
   removeFloater: (id: string) => void;
 }
 
@@ -42,12 +42,11 @@ export const useFloaterStore = create<FloaterStore>((set) => ({
   floaters: [],
 
   addFloater: (floater) => {
-    const id = crypto.randomUUID();
+    const id = floater.id ?? crypto.randomUUID();
     set((state) => ({ floaters: [...state.floaters, { ...floater, id }] }));
     setTimeout(() => {
       useFloaterStore.getState().removeFloater(id);
     }, floater.durationMs ?? UI.DAMAGE_FLOAT_DURATION_MS);
-    return id;
   },
 
   removeFloater: (id) => {

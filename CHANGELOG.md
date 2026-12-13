@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.7 - Enemy level-up presentation
+
+Visible enemy level-ups now receive a focused camera beat with a gold burst and level label before playback continues.
+
 ### v0.137.6 - Enemy progression timing
 
 Enemy level-ups now resolve after lethal damage and before the next enemy action, keeping enemy levels, stats, and HP synchronized during turn replay.

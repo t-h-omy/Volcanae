@@ -1089,7 +1089,9 @@ export function useAnimationEngine(): void {
             const flash = { type: 'XP_GAIN' } as const;
             combat.addTileVfx({ id, x: position.x, y: position.y, variant: 'ENEMY_LEVEL_UP', durationMs });
             if (!isReducedMotion()) combat.setUnitAnimation(event.unitId, flash);
-            const floaterId = useFloaterStore.getState().addFloater({
+            const floaterId = crypto.randomUUID();
+            useFloaterStore.getState().addFloater({
+              id: floaterId,
               value: event.level,
               label: `⬆️ ${t('floater.levelUp', { level: event.level })}`,
               x: position.x,
