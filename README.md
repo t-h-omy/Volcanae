@@ -94,6 +94,8 @@ Corrupted tiles suppress selected abilities of player units, while Crystalline t
 
 Puncture ignores defensive bonuses, but does not bypass a combat building's base defense or prevent its retaliation.
 
+Passive defenders with defense can retaliate against adjacent attackers when normal retaliation rules allow it. Pierce can damage a hostile combat building behind its primary target, but cannot damage noncombat buildings or protected Sanctums.
+
 The tree tabs and close button sit in a dock at the bottom of the screen.
 
 ## Magic System

@@ -8,7 +8,7 @@ import type { Draft } from 'immer';
 import { current, produce } from 'immer';
 import { Faction, UnitType, UnitTag, BuildingType, TileType, TileStatus } from './types';
 import { UNIT_DEFINITIONS, MAP, TERRAIN, AI_SCORING, AI_RECRUITMENT, XP, DIFFICULTY_MULTIPLIER, SANCTUM_COLLAPSE, ABILITIES, SPAWN_BUDGET, AI_TRACE } from './gameConfig';
-import { resolveAttack, calculateCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone, getGravestoneDefensePenalty } from './combatSystem';
+import { resolveAttack, calculateCombat, calculateBuildingCombat, resolveBuildingAttack, buildingToCombatant, calculateCombatFromStats, unitToCombatant, resolveAttackOnBuilding, detectBrandmarkSpawnPos, updateBerserkLatch, tryLeaveGravestone, getGravestoneDefensePenalty } from './combatSystem';
 import { isTileWithinEdgeCircleRange, edgeCircleDistance } from './rangeUtils';
 import { initiateCapture, canCapture, isBuildingCapturable } from './captureSystem';
 import { corruptTerrain, processMagmaSpyrAttacks, processEmberNestSpawns } from './corruptionSystem';
@@ -259,7 +259,7 @@ function saturationPenalty(targetId: string, targetingIntents: Map<string, numbe
 }
 
 function calcDeathRiskPenalty(attacker: Unit, attackerHpLost: number, canCounter: boolean): number {
-  if (!canCounter || attackerHpLost < attacker.stats.currentHp) return 0;
+  if (!canCounter || !getUnitDamageOutcome(attacker, attackerHpLost).died) return 0;
   const isLowHp = attacker.stats.currentHp < attacker.stats.maxHp * AI_SCORING.LOW_HP_THRESHOLD;
   return AI_SCORING.DEATH_RISK_PENALTY * (isLowHp ? AI_SCORING.LOW_HP_RISK_FACTOR : 1);
 }
@@ -330,21 +330,15 @@ function isUnitBlockedFromLava(unit: Unit, state: Draft<GameState>): boolean {
   return true; // No reachable tile advances toward lava within checkDist steps
 }
 
-function projectCombatScore(attacker: Unit, defender: Unit): number {
-  const { attackerHpLost, defenderHpLost } = calculateCombat(attacker, defender);
+function projectCombatScore(state: GameState | Draft<GameState>, attacker: Unit, defender: Unit): number {
+  const { attackerHpLost, defenderHpLost } = calculateCombat(attacker, defender, state);
   let bonus = 0;
 
   if (defenderHpLost >= defender.stats.currentHp) {
     bonus += AI_SCORING.KILL_BONUS;
   }
 
-  const defenderCanCounter = isTileWithinEdgeCircleRange(
-    defender.position.x, defender.position.y,
-    attacker.position.x, attacker.position.y,
-    defender.stats.attackRange,
-  );
-
-  bonus -= calcDeathRiskPenalty(attacker, attackerHpLost, defenderCanCounter);
+  bonus -= calcDeathRiskPenalty(attacker, attackerHpLost, true);
 
   // GRIMBEAK prefers SUMMONED targets.
   if (attacker.type === UnitType.GRIMBEAK && defender.tags.includes(UnitTag.SUMMONED)) {
@@ -354,12 +348,10 @@ function projectCombatScore(attacker: Unit, defender: Unit): number {
   return bonus;
 }
 
-function projectBuildingCombatScore(attacker: Unit, building: Building): number {
-  if (!building.combatStats || !building.faction) return 0;
-
-  const attackerCombatant = unitToCombatant(attacker);
-  const buildingCombatant = buildingToCombatant(building)!;
-  const { attackerHpLost, defenderHpLost } = calculateCombatFromStats(attackerCombatant, buildingCombatant);
+function projectBuildingCombatScore(state: GameState | Draft<GameState>, attacker: Unit, building: Building): number {
+  const result = calculateBuildingCombat(attacker, building, state);
+  if (!result) return 0;
+  const { attackerHpLost, defenderHpLost } = result;
 
   let bonus = 0;
 
@@ -368,14 +360,7 @@ function projectBuildingCombatScore(attacker: Unit, building: Building): number 
     bonus += AI_SCORING.KILL_BONUS;
   }
 
-  // Penalty if the building can counter-attack and the attacker would die
-  const buildingCanCounter = isTileWithinEdgeCircleRange(
-    building.position.x, building.position.y,
-    attacker.position.x, attacker.position.y,
-    building.combatStats.attackRange,
-  );
-
-  bonus -= calcDeathRiskPenalty(attacker, attackerHpLost, buildingCanCounter);
+  bonus -= calcDeathRiskPenalty(attacker, attackerHpLost, true);
 
   return bonus;
 }
@@ -2099,7 +2084,7 @@ function scoreActionsForUnit(
       captors.sort((a, b) => edgeCircleDistance(unit.position.x, unit.position.y, a.position.x, a.position.y) - edgeCircleDistance(unit.position.x, unit.position.y, b.position.x, b.position.y));
       const target = captors[0];
       const distance = edgeCircleDistance(unit.position.x, unit.position.y, target.position.x, target.position.y);
-      const combatScore = projectCombatScore(unit, target);
+      const combatScore = projectCombatScore(state, unit, target);
       const saturation = saturationPenalty(target.id, targetingIntents);
       const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
       const score = AI_SCORING.BASE_INTERCEPT_CAPTOR
@@ -2226,7 +2211,7 @@ function scoreActionsForUnit(
     let bestTarget: Unit | null = null;
     let bestCombatScore = -Infinity;
     for (const target of attackablePlayerUnitsInRange) {
-      const cs = projectCombatScore(unit, target);
+      const cs = projectCombatScore(state, unit, target);
       if (cs > bestCombatScore) {
         bestCombatScore = cs;
         bestTarget = target;
@@ -2234,7 +2219,7 @@ function scoreActionsForUnit(
     }
     if (bestTarget) {
       const distance = edgeCircleDistance(unit.position.x, unit.position.y, bestTarget.position.x, bestTarget.position.y);
-      const combatScore = projectCombatScore(unit, bestTarget);
+      const combatScore = projectCombatScore(state, unit, bestTarget);
       const saturation = saturationPenalty(bestTarget.id, targetingIntents);
       const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
       const score = AI_SCORING.BASE_ATTACK_UNIT
@@ -2264,8 +2249,8 @@ function scoreActionsForUnit(
         let bestScore = -Infinity;
         for (const target of rangedTargets) {
           const distance = edgeCircleDistance(unit.position.x, unit.position.y, target.position.x, target.position.y);
-          const uncounterable = target.stats.attackRange < distance;
-          const combatScore = projectCombatScore(unit, target);
+          const uncounterable = calculateCombat(unit, target, state).attackerHpLost === 0;
+          const combatScore = projectCombatScore(state, unit, target);
           const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
           const prepBonus = uncounterable ? AI_SCORING.BONUS_PREP_UNCOUNTERABLE_TARGET : 0;
           const saturation = saturationPenalty(target.id, targetingIntents);
@@ -2282,9 +2267,9 @@ function scoreActionsForUnit(
         }
         if (bestTarget) {
           const distance = edgeCircleDistance(unit.position.x, unit.position.y, bestTarget.position.x, bestTarget.position.y);
-          const combatScore = projectCombatScore(unit, bestTarget);
+          const combatScore = projectCombatScore(state, unit, bestTarget);
           const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
-          const prepBonus = bestTarget.stats.attackRange < distance ? AI_SCORING.BONUS_PREP_UNCOUNTERABLE_TARGET : 0;
+          const prepBonus = calculateCombat(unit, bestTarget, state).attackerHpLost === 0 ? AI_SCORING.BONUS_PREP_UNCOUNTERABLE_TARGET : 0;
           const saturation = saturationPenalty(bestTarget.id, targetingIntents);
           if (tracing) {
             pushCandidate(candidates, 'RANGED_ATTACK_UNIT', [
@@ -2302,7 +2287,7 @@ function scoreActionsForUnit(
         rangedTargets.sort((a, b) => edgeCircleDistance(unit.position.x, unit.position.y, a.position.x, a.position.y) - edgeCircleDistance(unit.position.x, unit.position.y, b.position.x, b.position.y));
         const target = rangedTargets[0];
         const distance = edgeCircleDistance(unit.position.x, unit.position.y, target.position.x, target.position.y);
-        const combatScore = projectCombatScore(unit, target);
+        const combatScore = projectCombatScore(state, unit, target);
         const saturation = saturationPenalty(target.id, targetingIntents);
         const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
         const score = AI_SCORING.BASE_RANGED_ATTACK_UNIT
@@ -2404,8 +2389,9 @@ function scoreActionsForUnit(
         for (const pu of allPlayerUnits) {
           const dist = edgeCircleDistance(dest.x, dest.y, pu.position.x, pu.position.y);
           if (dist <= 1 || dist > attackRange) continue;
-          const cs = projectCombatScore(unit, pu);
-          const { defenderHpLost } = calculateCombat(unit, pu);
+          const projectedUnit = { ...unit, position: dest };
+          const cs = projectCombatScore(state, projectedUnit, pu);
+          const { defenderHpLost } = calculateCombat(projectedUnit, pu, state);
           const kill = defenderHpLost >= pu.stats.currentHp;
           const pairScore = cs + (kill ? AI_SCORING.BONUS_SAFE_RANGED_KILL : 0);
           if (pairScore > bestPairScore) {
@@ -2478,7 +2464,7 @@ function scoreActionsForUnit(
       let bestBuilding: Building | null = null;
       let bestBuildingScore = -Infinity;
       for (const target of buildingsInAttackRange) {
-        const cs = projectBuildingCombatScore(unit, target);
+        const cs = projectBuildingCombatScore(state, unit, target);
         if (cs > bestBuildingScore) {
           bestBuildingScore = cs;
           bestBuilding = target;
@@ -2486,7 +2472,7 @@ function scoreActionsForUnit(
       }
       if (bestBuilding) {
         const distance = edgeCircleDistance(unit.position.x, unit.position.y, bestBuilding.position.x, bestBuilding.position.y);
-        const combatScore = projectBuildingCombatScore(unit, bestBuilding);
+        const combatScore = projectBuildingCombatScore(state, unit, bestBuilding);
         const saturation = saturationPenalty(bestBuilding.id, targetingIntents);
         const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
         const score = AI_SCORING.BASE_ATTACK_BUILDING
@@ -2521,7 +2507,7 @@ function scoreActionsForUnit(
       rangedBuildingTargets.sort((a, b) => edgeCircleDistance(unit.position.x, unit.position.y, a.position.x, a.position.y) - edgeCircleDistance(unit.position.x, unit.position.y, b.position.x, b.position.y));
       const target = rangedBuildingTargets[0];
       const distance = edgeCircleDistance(unit.position.x, unit.position.y, target.position.x, target.position.y);
-      const combatScore = projectBuildingCombatScore(unit, target);
+      const combatScore = projectBuildingCombatScore(state, unit, target);
       const saturation = saturationPenalty(target.id, targetingIntents);
       const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
       const score = AI_SCORING.BASE_RANGED_ATTACK_BUILDING
@@ -3314,6 +3300,7 @@ function executeAction(
             const removedBuildingType = building.type;
             const attackerId = currentUnit.id;
             const buildingId = action.targetBuildingId;
+            const attackerXpBefore = currentUnit.xp;
 
             // Collect any life-bound units (e.g. Crystal Drake) BEFORE the attack
             // so we can emit UNIT_DEATH events if the building is destroyed.
@@ -3324,6 +3311,9 @@ function executeAction(
             if (events) {
               const attackerAfter = state.units[attackerId];
               const buildingAfter = state.buildings[buildingId];
+              const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
+                ? attackerAfter.xp - attackerXpBefore
+                : null;
               // Detect melee advance: attacker's position changed after the kill.
               const advancedToPosition = (
                 !buildingAfter &&
@@ -3338,7 +3328,10 @@ function executeAction(
                 attackerPosition: attackerPos,
                 buildingPosition: buildingPos,
                 attackerHpLost: attackDamage?.attackerDamage ?? 0,
-                buildingHpLost: buildingAfter ? buildingHpBefore - buildingAfter.hp : buildingHpBefore,
+                buildingHpLost: attackDamage?.buildingDamage ?? (
+                  buildingAfter ? buildingHpBefore - buildingAfter.hp : buildingHpBefore
+                ),
+                attackerXpGained,
                 advancedToPosition,
               });
               if (!attackerAfter) {

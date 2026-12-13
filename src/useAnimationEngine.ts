@@ -101,6 +101,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+function samePosition(a: Position, b: Position): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+function isPierceFromAttack(
+  event: Extract<GameEvent, { type: 'PIERCE_DAMAGE' }>,
+  attackerPosition: Position,
+  primaryDefenderPosition: Position,
+): boolean {
+  return samePosition(event.attackerPosition, attackerPosition)
+    && samePosition(event.primaryDefenderPosition, primaryDefenderPosition);
+}
+
 
 /**
  * Sound effect keys for spell actions.
@@ -581,9 +594,14 @@ async function playAttackAnimation(
   for (const queued of queue) {
     if (queued.type === 'UNIT_KNOCKBACK') {
       knockedIds.add(queued.unitId);
-    } else if (queued.type === 'PIERCE_DAMAGE' || queued.type === 'CLEAVE_DAMAGE') {
+    } else if (queued.type === 'PIERCE_DAMAGE') {
+      if (!isPierceFromAttack(queued, event.attackerPosition, event.defenderPosition)) break;
       secondaries.push(queued);
       if (queued.unitId) impactIds.add(queued.unitId);
+      removed.add(queued);
+    } else if (queued.type === 'CLEAVE_DAMAGE') {
+      secondaries.push(queued);
+      impactIds.add(queued.unitId);
       removed.add(queued);
     } else if (queued.type !== 'UNIT_DEATH' && queued.type !== 'SPLASH_DAMAGE'
       && !isAttachedPresentation(queued)) {
@@ -591,6 +609,8 @@ async function playAttackAnimation(
     }
   }
   for (const queued of queue) {
+    if (queued.type === 'PIERCE_DAMAGE'
+      && !isPierceFromAttack(queued, event.attackerPosition, event.defenderPosition)) break;
     if (!['UNIT_DEATH', 'UNIT_KNOCKBACK', 'SPLASH_DAMAGE', 'PIERCE_DAMAGE', 'CLEAVE_DAMAGE']
       .includes(queued.type) && !isAttachedPresentation(queued)) break;
     if (queued.type === 'UNIT_DEATH' && impactIds.has(queued.unitId) && !knockedIds.has(queued.unitId)) {
@@ -604,8 +624,10 @@ async function playAttackAnimation(
   for (const secondary of secondaries) {
     useGameStore.getState().applyEvent(secondary, { silent: !visible });
     if (!visible) continue;
-    if (secondary.unitId) store.setUnitAnimation(secondary.unitId, { type: 'HIT' });
     if (secondary.type === 'PIERCE_DAMAGE') {
+      if (secondary.unitId && secondary.amount > 0) {
+        store.setUnitAnimation(secondary.unitId, { type: 'HIT' });
+      }
       store.addLineVfx({
         id: crypto.randomUUID(),
         fromPx: {
@@ -621,6 +643,7 @@ async function playAttackAnimation(
       });
       impactDuration = Math.max(impactDuration, ANIMATION.PIERCE_LINE_MS);
     } else {
+      if (secondary.unitId) store.setUnitAnimation(secondary.unitId, { type: 'HIT' });
       if (!cleaveStarted) {
         const id = crypto.randomUUID();
         store.addCleaveVfx({
@@ -790,6 +813,46 @@ async function playBuildingAttackAnimation(
 // UNIT ATTACKS BUILDING ANIMATION
 // ============================================================================
 
+function collectBuildingPrimaryPierceEvents(
+  event: Extract<GameEvent, { type: 'UNIT_ATTACK_BUILDING' }>,
+): {
+  secondaries: Extract<GameEvent, { type: 'PIERCE_DAMAGE' }>[];
+  deaths: DeathEvent[];
+} {
+  const secondaries: Extract<GameEvent, { type: 'PIERCE_DAMAGE' }>[] = [];
+  const deaths: DeathEvent[] = [];
+  const impactIds = new Set<string>();
+  const removed = new Set<GameEvent>();
+  const queue = useAnimationStore.getState().eventQueue;
+
+  for (const queued of queue) {
+    if (queued.type === 'PLAYER_ATTACK' || queued.type === 'ENEMY_ATTACK'
+      || queued.type === 'UNIT_ATTACK_BUILDING' || queued.type === 'BUILDING_ATTACK'
+      || queued.type === 'BUILDING_ATTACK_BUILDING') break;
+    if (queued.type === 'PIERCE_DAMAGE') {
+      if (!isPierceFromAttack(queued, event.attackerPosition, event.buildingPosition)) break;
+      secondaries.push(queued);
+      if (queued.unitId) impactIds.add(queued.unitId);
+      removed.add(queued);
+    } else if (queued.type === 'UNIT_DEATH') {
+      if (impactIds.has(queued.unitId)) {
+        deaths.push(queued);
+        removed.add(queued);
+      }
+    } else if (queued.type !== 'UNIT_KNOCKBACK' && queued.type !== 'SPLASH_DAMAGE'
+      && queued.type !== 'CLEAVE_DAMAGE' && queued.type !== 'UNIT_HEAL'
+      && queued.type !== 'GAMEPLAY_RESOURCE_TRANSACTION') {
+      break;
+    }
+  }
+
+  if (secondaries.length > 0) {
+    useAnimationStore.setState({ eventQueue: queue.filter((queued) => !removed.has(queued)) });
+  }
+
+  return { secondaries, deaths };
+}
+
 /**
  * Plays the animation for a unit attacking a building (e.g. enemy unit attacks watchtower).
  * Ranged attackers fire a projectile; melee attackers lunge toward the building.
@@ -873,8 +936,36 @@ async function playUnitAttackBuildingAnimation(
     }
   }
 
+  const pierceImpact = collectBuildingPrimaryPierceEvents(event);
   // Apply damage to display state
+  const savedAdvance = event.advancedToPosition;
+  if (pierceImpact.secondaries.length > 0) {
+    (event as Record<string, unknown>).advancedToPosition = null;
+  }
   useGameStore.getState().applyEvent(event, { silent: !visible });
+  (event as Record<string, unknown>).advancedToPosition = savedAdvance;
+  let pierceDuration = 0;
+  for (const secondary of pierceImpact.secondaries) {
+    useGameStore.getState().applyEvent(secondary, { silent: !visible });
+    if (!visible) continue;
+    if (secondary.unitId && secondary.amount > 0) {
+      useCombatAnimationStore.getState().setUnitAnimation(secondary.unitId, { type: 'HIT' });
+    }
+    store.addLineVfx({
+      id: crypto.randomUUID(),
+      fromPx: {
+        x: secondary.attackerPosition.x * tileSize + tileSize / 2,
+        y: secondary.attackerPosition.y * tileSize + tileSize / 2,
+      },
+      toPx: {
+        x: secondary.position.x * tileSize + tileSize / 2,
+        y: secondary.position.y * tileSize + tileSize / 2,
+      },
+      variant: 'PIERCE_LINE',
+      durationMs: ANIMATION.PIERCE_LINE_MS,
+    });
+    pierceDuration = Math.max(pierceDuration, ANIMATION.PIERCE_LINE_MS);
+  }
 
   if (visible) {
     // Shake attacker if it took counter-attack damage
@@ -885,12 +976,22 @@ async function playUnitAttackBuildingAnimation(
     // For melee: snap back
     if (!isRanged) {
       await wait(ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
-      useCombatAnimationStore.getState().setUnitAnimation(event.attackerId, null);
     }
 
-    await wait(ANIMATION.HIT_SHAKE_DURATION_MS);
+    const remainingImpact = Math.max(
+      ANIMATION.HIT_SHAKE_DURATION_MS,
+      pierceDuration - (isRanged ? 0 : ANIMATION.MELEE_LUNGE_DURATION_MS / 2),
+    );
+    await wait(remainingImpact);
     useCombatAnimationStore.getState().setUnitAnimation(event.attackerId, null);
+    for (const secondary of pierceImpact.secondaries) {
+      if (secondary.unitId && secondary.amount > 0) {
+        useCombatAnimationStore.getState().setUnitAnimation(secondary.unitId, null);
+      }
+    }
   }
+
+  await resolveDeaths(pierceImpact.deaths, visible);
 
   // Check if attacker died (from counter-attack)
   const updatedState = useGameStore.getState();
@@ -907,6 +1008,16 @@ async function playUnitAttackBuildingAnimation(
     deaths.push(next);
   }
   await resolveDeaths(deaths, visible);
+
+  if (savedAdvance && pierceImpact.secondaries.length > 0) {
+    useGameStore.getState().applyEvent({
+      ...event,
+      attackerHpLost: 0,
+      buildingHpLost: 0,
+      attackerXpGained: null,
+      advancedToPosition: savedAdvance,
+    }, { silent: !visible });
+  }
 
   return dyingIds;
 }

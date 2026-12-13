@@ -326,6 +326,151 @@ describe('buildCaveSpecialistExclusionSet', () => {
       expect(useAnimationStore.getState().isAnimating).toBe(false);
     });
 
+    function pierceDamage(
+      attackerPosition: Position,
+      primaryDefenderPosition: Position,
+      position: Position = { x: 3, y: 1 },
+      amount = 2,
+      unitId: string | null = 'rear',
+    ): GameEvent {
+      return {
+        type: 'PIERCE_DAMAGE', unitId, buildingId: null, position, amount,
+        isEnemy: true, attackerPosition, primaryDefenderPosition,
+      };
+    }
+
+    it('groups unit-primary pierce only with the attack that originated it', async () => {
+      const attack: GameEvent = {
+        type: 'PLAYER_ATTACK', attackerId: 'attacker', defenderId: 'target',
+        attackerPosition: firstPosition, defenderPosition: secondPosition,
+        attackerHpLost: 0, defenderHpLost: 0, advancedToPosition: null,
+      };
+      const matching = pierceDamage(firstPosition, secondPosition);
+      const unrelated = pierceDamage(secondPosition, firstPosition, { x: 0, y: 1 });
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      replay([attack, matching, unrelated]);
+
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      expect(apply.mock.calls.map(([event]) => event)).toEqual([
+        attack, matching,
+      ]);
+      expect(addLine).toHaveBeenCalledOnce();
+      expect(addLine).toHaveBeenCalledWith(expect.objectContaining({ variant: 'PIERCE_LINE' }));
+
+      await vi.runAllTimersAsync();
+      expect(apply.mock.calls.map(([event]) => event)).toContain(unrelated);
+      expect(addLine).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not group pierce from a later attack at identical coordinates', async () => {
+      const attack = (attackerId: string): GameEvent => ({
+        type: 'PLAYER_ATTACK', attackerId, defenderId: 'target',
+        attackerPosition: firstPosition, defenderPosition: secondPosition,
+        attackerHpLost: 0, defenderHpLost: 0, advancedToPosition: null,
+      });
+      const firstAttack = attack('first-attacker');
+      const secondAttack = attack('second-attacker');
+      const firstPierce = pierceDamage(firstPosition, secondPosition);
+      const secondPierce = pierceDamage(firstPosition, secondPosition);
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      replay([firstAttack, firstPierce, secondAttack, secondPierce]);
+
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      expect(apply.mock.calls.map(([event]) => event)).toEqual([firstAttack, firstPierce]);
+      expect(addLine).toHaveBeenCalledOnce();
+      await vi.runAllTimersAsync();
+      expect(apply.mock.calls.map(([event]) => event)).toEqual([
+        firstAttack, firstPierce, secondAttack, secondPierce,
+      ]);
+      expect(addLine).toHaveBeenCalledTimes(2);
+    });
+
+    it('plays building-primary pierce in the primary attack impact beat', async () => {
+      const attack: GameEvent = {
+        type: 'UNIT_ATTACK_BUILDING', attackerId: 'attacker', buildingId: 'target-building',
+        attackerPosition: firstPosition, buildingPosition: secondPosition,
+        attackerHpLost: 1, buildingHpLost: 0, advancedToPosition: { x: 1, y: 2 },
+      };
+      const matching: GameEvent = {
+        type: 'PIERCE_DAMAGE', unitId: null, buildingId: 'rear-building',
+        position: { x: 3, y: 1 }, amount: 2, isEnemy: true,
+        attackerPosition: firstPosition, primaryDefenderPosition: secondPosition,
+      };
+      const unrelated = pierceDamage(secondPosition, firstPosition, { x: 0, y: 1 });
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      const setAnimation = vi.spyOn(useCombatAnimationStore.getState(), 'setUnitAnimation');
+      const appliedAdvances: (Position | null)[] = [];
+      apply.mockImplementation((event) => {
+        if (event.type === 'UNIT_ATTACK_BUILDING') {
+          appliedAdvances.push(event.advancedToPosition ?? null);
+        }
+      });
+      useGameStore.setState({
+        units: {
+          attacker: {
+            id: 'attacker', faction: Faction.PLAYER, position: firstPosition, tags: [],
+            stats: { currentHp: 2 },
+          },
+        },
+      } as unknown as Partial<GameState>);
+      replay([attack, matching, unrelated]);
+
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      expect(apply.mock.calls.map(([event]) => event)).toEqual([
+        attack, matching,
+      ]);
+      expect(addLine).toHaveBeenCalledOnce();
+      expect(setAnimation).toHaveBeenCalledWith('attacker', { type: 'HIT' });
+      expect(appliedAdvances).toEqual([null]);
+      await vi.runAllTimersAsync();
+      expect(apply.mock.calls.map(([event]) => event)).toContain(unrelated);
+      expect(appliedAdvances).toEqual([null, { x: 1, y: 2 }]);
+    });
+
+    it('shows the pierce line for zero damage without shaking its unit target', async () => {
+      const attack: GameEvent = {
+        type: 'PLAYER_ATTACK', attackerId: 'attacker', defenderId: 'target',
+        attackerPosition: firstPosition, defenderPosition: secondPosition,
+        attackerHpLost: 0, defenderHpLost: 0, advancedToPosition: null,
+      };
+      const matching = pierceDamage(firstPosition, secondPosition, { x: 3, y: 1 }, 0);
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      const setAnimation = vi.spyOn(useCombatAnimationStore.getState(), 'setUnitAnimation');
+      replay([attack, matching]);
+
+      await vi.advanceTimersByTimeAsync(arrival + ANIMATION.MELEE_LUNGE_DURATION_MS / 2);
+      expect(addLine).toHaveBeenCalledWith(expect.objectContaining({ variant: 'PIERCE_LINE' }));
+      expect(setAnimation).not.toHaveBeenCalledWith('rear', { type: 'HIT' });
+      await vi.runAllTimersAsync();
+    });
+
+    it('applies hidden pierce impacts silently without hit animation or VFX', async () => {
+      const attack: GameEvent = {
+        type: 'PLAYER_ATTACK', attackerId: 'attacker', defenderId: 'target',
+        attackerPosition: firstPosition, defenderPosition: secondPosition,
+        attackerHpLost: 0, defenderHpLost: 0, advancedToPosition: null,
+      };
+      const matching = pierceDamage(firstPosition, secondPosition, { x: 3, y: 1 }, 0);
+      const apply = vi.mocked(useGameStore.getState().applyEvent);
+      const addLine = vi.spyOn(useCombatAnimationStore.getState(), 'addLineVfx');
+      const setAnimation = vi.spyOn(useCombatAnimationStore.getState(), 'setUnitAnimation');
+      useGameStore.setState({
+        grid: useGameStore.getState().grid.map(row => row.map(tile => ({ ...tile, isRevealed: false }))),
+      });
+      replay([attack, matching]);
+
+      await vi.runAllTimersAsync();
+      expect(apply.mock.calls).toEqual([
+        [attack, { silent: true }],
+        [matching, { silent: true }],
+      ]);
+      expect(setAnimation).not.toHaveBeenCalledWith('rear', { type: 'HIT' });
+      expect(addLine).not.toHaveBeenCalled();
+    });
+
     it('waits out a result hold before moving to different coordinates', async () => {
       const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
       replay([stun(), stun(secondPosition)]);

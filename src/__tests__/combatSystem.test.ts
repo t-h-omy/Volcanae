@@ -19,8 +19,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { produce } from 'immer';
-import { getLanceChargeAttackBonus, getRageAttackContext, resolveAttack } from '../combatSystem';
-import { UnitType, Faction, UnitTag, TileType, TileStatus } from '../types';
+import { getLanceChargeAttackBonus, getRageAttackContext, resolveAttack, resolveAttackOnBuilding } from '../combatSystem';
+import { BuildingType, DestroyBehavior, UnitType, Faction, UnitTag, TileType, TileStatus } from '../types';
 import type { GameState, Unit, Tile, Building, GameStats } from '../types';
 import type { GameEvent } from '../gameEvents';
 import { ABILITIES, UNIT_DEFINITIONS } from '../gameConfig';
@@ -175,6 +175,41 @@ function makeEnemyUnit(
     pinnedUntilTurn: 0,
     distractionDefPenalty: 0,
     lastMovedTurn: 0,
+  };
+}
+
+function makeNoncombatBuilding(x: number, y: number, overrides: Partial<Building> = {}): Building {
+  const id = nextId('noncombat');
+  return {
+    id,
+    type: BuildingType.EMBERNEST,
+    faction: Faction.ENEMY,
+    position: { x, y },
+    hp: 80,
+    maxHp: 80,
+    specialistSlot: null,
+    isDisabledForTurns: 0,
+    wasAttackedLastEnemyTurn: false,
+    captureProgress: 0,
+    isBeingCapturedBy: null,
+    discoverRadius: 1,
+    turnCapturedByPlayer: null,
+    wasEnemyOwnedBeforeCapture: false,
+    combatStats: null,
+    hasAttackedThisTurn: false,
+    tags: [],
+    consumesUnitOnCapture: false,
+    populationCount: 0,
+    populationCap: 0,
+    populationGrowthCounter: 0,
+    strongholdNobles: 0,
+    emberSpawnCounter: 0,
+    recruitmentQueue: null,
+    destroyBehavior: DestroyBehavior.NONE,
+    resonanceTurnsRemaining: 0,
+    spawnCooldownRemaining: 0,
+    lastRecruitmentTurn: 0,
+    ...overrides,
   };
 }
 
@@ -508,6 +543,237 @@ describe('Change 5 – PIERCE rear-unit damage', () => {
       expectedFullPrimaryDamage * ABILITIES.PIERCE_PRIMARY_DAMAGE_MULTIPLIER,
     );
     expect(frontHpLost).toBe(expectedFrontDamage);
+  });
+});
+
+describe('PIERCE rear-building eligibility', () => {
+  it.each(['unit', 'building'] as const)(
+    'leaves invalid or protected rear buildings undamaged and emits VFX when the primary target is a %s',
+    (primaryKind) => {
+      const rearBuildingCases = [
+        { label: 'noncombat building', overrides: {} as Partial<Building>, revealed: true },
+        {
+          label: 'Infernal Sanctum',
+          overrides: {
+            type: BuildingType.INFERNALSANCTUM,
+            combatStats: { attack: 30, defense: 30, attackRange: 1 },
+          } as Partial<Building>,
+          revealed: true,
+        },
+        {
+          label: 'building with invalid max HP',
+          overrides: {
+            combatStats: { attack: 30, defense: 30, attackRange: 1 },
+            maxHp: 0,
+          } as Partial<Building>,
+          revealed: true,
+        },
+        {
+          label: 'unrevealed building',
+          overrides: {
+            combatStats: { attack: 30, defense: 30, attackRange: 1 },
+          } as Partial<Building>,
+          revealed: false,
+        },
+      ];
+
+      for (const rearCase of rearBuildingCases) {
+        const lancer = makePlayerUnit(UnitType.LANCER, 3, 5);
+        const rearBuilding = makeNoncombatBuilding(5, 5, rearCase.overrides);
+        const rearBuildingHp = rearBuilding.hp;
+        const primaryUnit = primaryKind === 'unit'
+          ? makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5)
+          : null;
+        const primaryBuilding = primaryKind === 'building'
+          ? makeNoncombatBuilding(4, 5, {
+            type: BuildingType.WATCHTOWER,
+            hp: 100,
+            maxHp: 100,
+            combatStats: { attack: 30, defense: 30, attackRange: 1 },
+          })
+          : null;
+        const initialState = makeState(
+          primaryUnit ? [lancer, primaryUnit] : [lancer],
+          [rearBuilding, ...(primaryBuilding ? [primaryBuilding] : [])],
+        );
+        initialState.grid[5][5].buildingId = rearBuilding.id;
+        initialState.grid[5][5].isRevealed = rearCase.revealed;
+        if (primaryBuilding) initialState.grid[5][4].buildingId = primaryBuilding.id;
+
+        const outEvents: GameEvent[] = [];
+        const nextState = produce(initialState, (draft) => {
+          if (primaryUnit) {
+            resolveAttack(draft, lancer.id, primaryUnit.id, true, outEvents);
+          } else if (primaryBuilding) {
+            resolveAttackOnBuilding(draft, lancer.id, primaryBuilding.id, true, outEvents);
+          }
+        });
+
+        expect(nextState.buildings[rearBuilding.id]?.hp, rearCase.label).toBe(rearBuildingHp);
+        const pierceEvent = outEvents.find(
+          (event) => event.type === 'PIERCE_DAMAGE' && event.buildingId === rearBuilding.id,
+        );
+        expect(pierceEvent, rearCase.label).toBeDefined();
+        expect(
+          pierceEvent?.type === 'PIERCE_DAMAGE' ? pierceEvent.amount : -1,
+          rearCase.label,
+        ).toBe(0);
+      }
+    },
+  );
+
+  it('keeps normal lethal watchtower neutralization and destroy XP for a PIERCE primary building hit', () => {
+    const lancer = makePlayerUnit(UnitType.LANCER, 3, 5);
+    const tower = {
+      ...makeNoncombatBuilding(4, 5),
+      type: BuildingType.WATCHTOWER,
+      hp: 1,
+      maxHp: 100,
+      combatStats: { attack: 30, defense: 30, attackRange: 1 },
+    };
+    const initialState = makeState([lancer], [tower]);
+    initialState.grid[5][4].buildingId = tower.id;
+    const outEvents: GameEvent[] = [];
+
+    const nextState = produce(initialState, (draft) => {
+      resolveAttackOnBuilding(draft, lancer.id, tower.id, true, outEvents);
+    });
+
+    expect(nextState.buildings[tower.id]?.faction).toBeNull();
+    expect(nextState.buildings[tower.id]?.hp).toBe(tower.maxHp);
+    expect(nextState.gameStats.enemyBuildingsDestroyed).toBe(1);
+    expect(nextState.units[lancer.id]?.xp).toBeGreaterThan(0);
+    expect(outEvents.some((event) => event.type === 'PIERCE_DAMAGE')).toBe(true);
+  });
+
+  it.each(['unit', 'building'] as const)(
+    'neutralizes a lethal rear watchtower with normal stats and XP when the primary target is a %s',
+    (primaryKind) => {
+      const lancer = makePlayerUnit(UnitType.LANCER, 3, 5);
+      const rearTower = makeNoncombatBuilding(5, 5, {
+        type: BuildingType.WATCHTOWER,
+        hp: 1,
+        maxHp: 100,
+        combatStats: { attack: 30, defense: 30, attackRange: 1 },
+      });
+      const primaryUnit = primaryKind === 'unit'
+        ? makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5)
+        : null;
+      const primaryBuilding = primaryKind === 'building'
+        ? makeNoncombatBuilding(4, 5, {
+          type: BuildingType.WATCHTOWER,
+          hp: 100,
+          maxHp: 100,
+          combatStats: { attack: 30, defense: 30, attackRange: 1 },
+        })
+        : null;
+      const initialState = makeState(
+        primaryUnit ? [lancer, primaryUnit] : [lancer],
+        [rearTower, ...(primaryBuilding ? [primaryBuilding] : [])],
+      );
+      initialState.grid[5][5].buildingId = rearTower.id;
+      if (primaryBuilding) initialState.grid[5][4].buildingId = primaryBuilding.id;
+      const outEvents: GameEvent[] = [];
+
+      const nextState = produce(initialState, (draft) => {
+        if (primaryUnit) {
+          resolveAttack(draft, lancer.id, primaryUnit.id, true, outEvents);
+        } else if (primaryBuilding) {
+          resolveAttackOnBuilding(draft, lancer.id, primaryBuilding.id, true, outEvents);
+        }
+      });
+
+      expect(nextState.buildings[rearTower.id]?.faction).toBeNull();
+      expect(nextState.buildings[rearTower.id]?.hp).toBe(rearTower.maxHp);
+      expect(nextState.gameStats.enemyBuildingsDestroyed).toBe(1);
+      expect(nextState.units[lancer.id]?.xp).toBeGreaterThan(0);
+      expect(outEvents.some(
+        (event) => event.type === 'PIERCE_DAMAGE' && event.buildingId === rearTower.id && event.amount > 0,
+      )).toBe(true);
+    },
+  );
+
+  it.each([BuildingType.OUTPOST, BuildingType.CRYSTAL_TOWER] as const)(
+    'removes a lethal hostile %s hit by PIERCE and awards normal destroy credit',
+    (buildingType) => {
+      const lancer = makePlayerUnit(UnitType.LANCER, 3, 5);
+      const primary = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5);
+      const rearBuilding = makeNoncombatBuilding(5, 5, {
+        type: buildingType,
+        hp: 1,
+        maxHp: 100,
+        combatStats: { attack: 30, defense: 30, attackRange: 1 },
+      });
+      const initialState = makeState([lancer, primary], [rearBuilding]);
+      initialState.grid[5][5].buildingId = rearBuilding.id;
+      const outEvents: GameEvent[] = [];
+
+      const nextState = produce(initialState, (draft) => {
+        resolveAttack(draft, lancer.id, primary.id, true, outEvents);
+      });
+
+      expect(nextState.buildings[rearBuilding.id]).toBeUndefined();
+      expect(nextState.grid[5][5].buildingId).toBeNull();
+      expect(nextState.gameStats.enemyBuildingsDestroyed).toBe(1);
+      expect(nextState.units[lancer.id]?.xp).toBeGreaterThan(0);
+      expect(outEvents.some(
+        (event) => event.type === 'PIERCE_DAMAGE' && event.buildingId === rearBuilding.id && event.amount > 0,
+      )).toBe(true);
+    },
+  );
+
+  it('removes a player outpost hit lethally by an enemy PIERCE attack', () => {
+    const enemyLancer = makeEnemyUnit(UnitType.LANCER, 3, 5);
+    const primary = makePlayerUnit(UnitType.RIDER, 4, 5, [], {
+      attack: 0,
+      defense: 100,
+      currentHp: 100,
+      maxHp: 100,
+    });
+    const rearOutpost = makeNoncombatBuilding(5, 5, {
+      type: BuildingType.OUTPOST,
+      faction: Faction.PLAYER,
+      hp: 1,
+      maxHp: 100,
+      combatStats: { attack: 30, defense: 30, attackRange: 1 },
+    });
+    const initialState = makeState([enemyLancer, primary], [rearOutpost]);
+    initialState.grid[5][5].buildingId = rearOutpost.id;
+    const outEvents: GameEvent[] = [];
+
+    const nextState = produce(initialState, (draft) => {
+      resolveAttack(draft, enemyLancer.id, primary.id, true, outEvents);
+    });
+
+    expect(nextState.buildings[rearOutpost.id]).toBeUndefined();
+    expect(nextState.grid[5][5].buildingId).toBeNull();
+    expect(nextState.gameStats.buildingsDestroyedByEnemy).toBe(0);
+    expect(outEvents.some(
+      (event) => event.type === 'PIERCE_DAMAGE' && event.buildingId === rearOutpost.id && event.amount > 0,
+    )).toBe(true);
+  });
+
+  it('clears corrupted terrain when PIERCE destroys a RESOURCE building', () => {
+    const lancer = makePlayerUnit(UnitType.LANCER, 3, 5);
+    const primary = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5);
+    const rearBuilding = makeNoncombatBuilding(5, 5, {
+      type: BuildingType.OUTPOST,
+      hp: 1,
+      maxHp: 100,
+      combatStats: { attack: 30, defense: 30, attackRange: 1 },
+      destroyBehavior: DestroyBehavior.RESOURCE,
+    });
+    const initialState = makeState([lancer, primary], [rearBuilding]);
+    initialState.grid[5][5].buildingId = rearBuilding.id;
+    initialState.grid[5][5].status = TileStatus.CORRUPTED;
+
+    const nextState = produce(initialState, (draft) => {
+      resolveAttack(draft, lancer.id, primary.id, true);
+    });
+
+    expect(nextState.buildings[rearBuilding.id]).toBeUndefined();
+    expect(nextState.grid[5][5].buildingId).toBeNull();
+    expect(nextState.grid[5][5].status).toBeNull();
   });
 });
 

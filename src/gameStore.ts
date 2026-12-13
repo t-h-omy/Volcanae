@@ -2019,9 +2019,11 @@ export const useGameStore = create<GameStore>()(
         // grantXp silently refuses the XP, so the event must carry 0 (null) to avoid a
         // display flicker where applyEvent would optimistically add XP that the resolved
         // state never granted.
-        const attackerCanReceiveXp = canGrantXp(snapshot.units[attackerId]?.type ?? '', snapshot.units[attackerId]?.xp ?? 0);
+        const attackerXpBefore = snapshot.units[attackerId]?.xp ?? 0;
         const defenderCanReceiveXp = canGrantXp(snapshot.units[targetId]?.type ?? '', snapshot.units[targetId]?.xp ?? 0);
-        const attackerXpGained = !defenderAfter && attackerAfter && attackerCanReceiveXp ? XP.KILL_UNIT : null;
+        const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
+          ? attackerAfter.xp - attackerXpBefore
+          : null;
         const defenderXpGained = !attackerAfter && defenderAfter && defenderCanReceiveXp ? XP.KILL_UNIT : null;
         const defenderSpawnBrandmarkReplacement = !!snapshot.units[targetId]?.tags.includes(UnitTag.BRANDMARKED);
         const attackerSpawnBrandmarkReplacement = !!snapshot.units[attackerId]?.tags.includes(UnitTag.BRANDMARKED);
@@ -2169,14 +2171,10 @@ export const useGameStore = create<GameStore>()(
 
         const attackerAfter = resolvedState.units[attackerId];
         const buildingAfter = resolvedState.buildings[buildingId];
-        const buildingFactionBefore = building.faction;
-        // Building was killed if destroyed or went neutral (e.g. watchtower).
-        const buildingDied = !buildingAfter || buildingAfter.faction !== buildingFactionBefore;
-        // Player attacker earns XP for destroying an enemy building.
-        // Guard against the grantXp early-return: units already at MAX_LEVEL qualifying XP
-        // receive no XP, so the event must reflect the actual granted amount.
-        const attackerCanReceiveXp = canGrantXp(snapshot.units[attackerId]?.type ?? '', snapshot.units[attackerId]?.xp ?? 0);
-        const attackerXpGained = buildingDied && attackerAfter && attackerCanReceiveXp ? XP.DESTROY_BUILDING : null;
+        const attackerXpBefore = snapshot.units[attackerId]?.xp ?? 0;
+        const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
+          ? attackerAfter.xp - attackerXpBefore
+          : null;
 
         const attackBuildingEvent: GameEvent = {
           type: 'UNIT_ATTACK_BUILDING',
@@ -2185,9 +2183,9 @@ export const useGameStore = create<GameStore>()(
           attackerPosition,
           buildingPosition,
           attackerHpLost: attackDamage?.attackerDamage ?? 0,
-          buildingHpLost: buildingAfter
-            ? buildingHpBefore - buildingAfter.hp
-            : buildingHpBefore,
+          buildingHpLost: attackDamage?.buildingDamage ?? (
+            buildingAfter ? buildingHpBefore - buildingAfter.hp : buildingHpBefore
+          ),
           attackerXpGained,
         };
 
@@ -5345,8 +5343,39 @@ export const useGameStore = create<GameStore>()(
               }
             } else if (event.buildingId) {
               const pierceBuilding = state.buildings[event.buildingId];
-              if (pierceBuilding) {
-                pierceBuilding.hp = Math.max(0, pierceBuilding.hp - event.amount);
+              if (pierceBuilding && event.amount > 0) {
+                const newHp = pierceBuilding.hp - event.amount;
+                if (newHp <= 0) {
+                  if (pierceBuilding.type === BuildingType.WATCHTOWER) {
+                    pierceBuilding.hp = pierceBuilding.maxHp;
+                    pierceBuilding.faction = null;
+                    pierceBuilding.hasAttackedThisTurn = false;
+                    pierceBuilding.specialistSlot = null;
+                    pierceBuilding.turnCapturedByPlayer = null;
+                    pierceBuilding.wasEnemyOwnedBeforeCapture = false;
+                  } else if (
+                    (event.isEnemy && pierceBuilding.faction === Faction.ENEMY) ||
+                    (!event.isEnemy && pierceBuilding.faction === Faction.PLAYER)
+                  ) {
+                    const { x, y } = pierceBuilding.position;
+                    const destroyBehavior = pierceBuilding.destroyBehavior;
+                    cleanupRoostedUnits(state, event.buildingId);
+                    delete state.buildings[event.buildingId];
+                    const tile = state.grid[y][x];
+                    tile.buildingId = null;
+                    if (destroyBehavior === DestroyBehavior.STRONGHOLD_RUIN) {
+                      tile.isStrongholdRuin = true;
+                    } else if (destroyBehavior === DestroyBehavior.RUIN) {
+                      tile.isRuin = true;
+                    } else if (destroyBehavior === DestroyBehavior.RESOURCE && tile.status === TileStatus.CORRUPTED) {
+                      tile.status = null;
+                    }
+                  } else {
+                    pierceBuilding.hp = 0;
+                  }
+                } else {
+                  pierceBuilding.hp = newHp;
+                }
               }
             }
             // Skip floater for VFX-only events (amount === 0, no unit/building target).

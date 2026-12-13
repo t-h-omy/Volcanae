@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.8",
+    "date": "2026-12-13",
+    "category": "fixed",
+    "title": "Retaliation and Pierce",
+    "text": "Rift Lords now retaliate against adjacent attackers when eligible, and Pierce no longer damages noncombat buildings."
+  },
+  {
     "version": "0.137.7",
     "date": "2026-12-13",
     "category": "changed",
