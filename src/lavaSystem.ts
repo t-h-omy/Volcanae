@@ -25,6 +25,7 @@ import { ABILITIES, MAP, TECH, CRYSTAL_CHAMBER_CONFIG, getLavaAdvanceInterval } 
 import { canKhyronResonate, grantKhyronResonance } from './khyronSystem';
 import type { GameEvent } from './gameEvents';
 import { grantArcaneCrystals } from './techSystem';
+import type { GameplayResourceTransaction } from './aiTrace';
 import { removePortalsOnLava } from './portalSystem';
 import { cleanupRoostedUnits, getRoostedUnits } from './buildingRemoval';
 import { isSpecialistEffectActive } from './specialistSystem';
@@ -97,7 +98,12 @@ function updateLavaPreview(state: Draft<GameState>): void {
  *
  * @param state - Immer draft of the game state (will be mutated)
  */
-export function advanceLava(state: Draft<GameState>, outEvents?: GameEvent[], skipRoostedCleanup?: boolean): void {
+export function advanceLava(
+  state: Draft<GameState>,
+  outEvents?: GameEvent[],
+  skipRoostedCleanup?: boolean,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+): void {
   // Advance lava front row (northward = decreasing Y)
   const newLavaRow = state.lavaFrontRow - 1;
 
@@ -186,7 +192,14 @@ export function advanceLava(state: Draft<GameState>, outEvents?: GameEvent[], sk
       if (building) {
         // Grant tech pick when player building is consumed by lava
         if (building.faction === Faction.PLAYER) {
-          grantArcaneCrystals(state, TECH.CRYSTALS_ON_LAVA_CONSUMPTION, 'LAVA_CONSUMPTION', undefined, building.id);
+          grantArcaneCrystals(
+            state,
+            TECH.CRYSTALS_ON_LAVA_CONSUMPTION,
+            'LAVA_CONSUMPTION',
+            resourceTransactions,
+            building.id,
+            outEvents,
+          );
           state.gameStats.buildingsDestroyedByLava += 1;
         }
 

@@ -1,31 +1,43 @@
 import type { GameplayResourceTransaction } from './aiTrace';
+import type { GameEvent } from './gameEvents';
 
 export type GameplayResourceTransactionInput = Omit<
   GameplayResourceTransaction,
   'id' | 'phase' | 'actionId'
 >;
 
-let activeTransactions: GameplayResourceTransactionInput[] | null = null;
-
-export function withGameplayResourceCapture<T>(callback: () => T): {
-  result: T;
-  transactions: GameplayResourceTransactionInput[];
-} {
-  if (activeTransactions) {
-    return { result: callback(), transactions: [] };
-  }
-
-  const transactions: GameplayResourceTransactionInput[] = [];
-  activeTransactions = transactions;
-  try {
-    return { result: callback(), transactions };
-  } finally {
-    activeTransactions = null;
-  }
-}
+export type GameplayResourceCaptureEvent = Extract<
+  GameEvent,
+  { type: 'GAMEPLAY_RESOURCE_TRANSACTION' }
+>;
 
 export function recordGameplayResourceTransaction(
   transaction: GameplayResourceTransactionInput,
+  transactions?: GameplayResourceTransactionInput[],
+  events?: GameEvent[],
 ): void {
-  activeTransactions?.push(transaction);
+  if (transactions) {
+    transactions.push(transaction);
+  } else if (events) {
+    events.push({ type: 'GAMEPLAY_RESOURCE_TRANSACTION', transaction });
+  }
+}
+
+export function isGameplayResourceCaptureEvent(
+  event: GameEvent,
+): event is GameplayResourceCaptureEvent {
+  return event.type === 'GAMEPLAY_RESOURCE_TRANSACTION';
+}
+
+export function recordCapturedGameplayResourceTransactions(
+  events: GameEvent[],
+  transactions: GameplayResourceTransactionInput[],
+): void {
+  for (const event of events) {
+    if (isGameplayResourceCaptureEvent(event)) transactions.push(event.transaction);
+  }
+}
+
+export function stripGameplayResourceCaptureEvents(events: GameEvent[]): GameEvent[] {
+  return events.filter((event) => !isGameplayResourceCaptureEvent(event));
 }

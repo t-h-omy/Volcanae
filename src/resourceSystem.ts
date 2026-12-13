@@ -19,6 +19,7 @@ import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
 import type { GameplayResourceTransaction } from './aiTrace';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -1583,7 +1584,8 @@ export function canAfford(
 export function recruitUnit(
   state: Draft<GameState>,
   buildingId: string,
-  unitType: UnitType
+  unitType: UnitType,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
 ): void {
   const building = state.buildings[buildingId];
 
@@ -1646,6 +1648,20 @@ export function recruitUnit(
   state.resources.iron -= cost.iron;
   state.resources.wood -= cost.wood;
   state.arcaneCrystals -= cost.crystals;
+  for (const [resource, amount] of [
+    ['IRON', cost.iron],
+    ['WOOD', cost.wood],
+    ['CRYSTALS', cost.crystals],
+  ] as const) {
+    if (amount <= 0) continue;
+    recordGameplayResourceTransaction({
+      resource,
+      amount: -amount,
+      source: 'RECRUITMENT',
+      entityId: buildingId,
+      entityKind: 'building',
+    }, resourceTransactions);
+  }
 
   // Spawn the unit immediately, but flag it as having used all actions this turn
   const unitId = generateUnitId();

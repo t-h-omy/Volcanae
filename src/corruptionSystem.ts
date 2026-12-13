@@ -282,7 +282,7 @@ export function processMagmaSpyrAttacks(
       const buildingHpBefore = building.hp;
       const defenderId = target.unit.id;
 
-      const attackDamage = resolveBuildingAttack(state, building.id, defenderId, suppressFloaters);
+      const attackDamage = resolveBuildingAttack(state, building.id, defenderId, suppressFloaters, events);
 
       // MAGMA_SPYR: corrupt the tile of the hit player unit.
       // applyTileStatus respects the whitelist; silently no-ops for terrain

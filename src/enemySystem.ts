@@ -1375,6 +1375,7 @@ function triggerPreventiveStrike(
         advancedToPosition: null,
         attackerXpGained: !defenderAfter && attackerAfter && attackerCanReceiveXp ? XP.KILL_UNIT : null,
         defenderXpGained: null,
+        mechanism: 'reactive',
       });
       if (!defenderAfter) {
         events.push({ type: 'UNIT_DEATH', unitId: defenderId, position: defenderPos, faction: Faction.ENEMY });
@@ -1499,6 +1500,7 @@ function triggerGarrisonOverwatch(
         buildingHpLost: 0,
         defenderHpLost: strikeDamage,
         defenderXpGained: null,
+        mechanism: 'reactive',
       });
       if (!defenderAfter) {
         events.push({
@@ -3783,7 +3785,7 @@ function executeBuildingAttacks(state: Draft<GameState>, events?: GameEvent[]): 
     const buildingHpBefore = building.hp;
     const defenderId = bestTarget.id;
 
-    const attackDamage = resolveBuildingAttack(state, building.id, defenderId, suppressFloaters);
+    const attackDamage = resolveBuildingAttack(state, building.id, defenderId, suppressFloaters, events);
 
     // Mark building wasAttackedLastEnemyTurn for player UI feedback on their buildings
     // (this flag is used for buildings attacked BY enemy, not for buildings that attack)

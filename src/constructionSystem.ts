@@ -24,6 +24,7 @@ import { getBuildingUnlockTechId } from './techSystem';
 import type { TechId } from './types';
 import { isPortalEndpoint } from './portalSystem';
 import { hasBuildAndCapture } from './unitTraits';
+import type { GameplayResourceTransaction } from './aiTrace';
 
 // ============================================================================
 // TYPE DEFINITIONS
@@ -619,6 +620,7 @@ export function constructBuilding(
   unitId: string,
   tilePos: Position,
   buildingType: BuildingType,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
 ): void {
   if (!canConstructAt(state, unitId, tilePos, buildingType)) {
     throw new Error(
@@ -630,6 +632,16 @@ export function constructBuilding(
   const cost = BUILDING_COST[buildingType as ConstructableBuilding];
   state.resources.iron -= cost.iron;
   state.resources.wood -= cost.wood;
+  for (const [resource, amount] of [['IRON', cost.iron], ['WOOD', cost.wood]] as const) {
+    if (amount <= 0) continue;
+    resourceTransactions?.push({
+      resource,
+      amount: -amount,
+      source: 'CONSTRUCTION',
+      entityId: unitId,
+      entityKind: 'unit',
+    });
+  }
 
   // Create the new building
   const newBuilding = createBuildingObject(buildingType, tilePos, Faction.PLAYER);

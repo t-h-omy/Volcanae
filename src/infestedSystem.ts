@@ -8,6 +8,7 @@ import { canGrantXp, grantXp } from './levelSystem';
 import { recordKhyronKill } from './khyronSystem';
 import { applyTileStatus, isStatusAllowedOnTerrain } from './tileStatusSystem';
 import { tryLeaveGravestone } from './combatSystem';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 
 type InfestedDeathSnapshot = Pick<Unit, 'id' | 'faction' | 'type' | 'position' | 'tags' | 'stats' | 'infestedByMageId' | 'infestedDeathEffectResolved'>;
 interface DeathResolutionContext {
@@ -33,6 +34,7 @@ function creditBurstKill(
   victim: InfestedDeathSnapshot,
   sourceMageId: string | null,
   countPlayerLoss = true,
+  events?: GameEvent[],
 ): void {
   if (victim.faction === Faction.PLAYER) {
     if (countPlayerLoss) state.gameStats.unitsLost += 1;
@@ -57,6 +59,13 @@ function creditBurstKill(
     && victim.type === UnitType.EMBER_DEMON
   ) {
     state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+    recordGameplayResourceTransaction({
+      resource: 'CRYSTALS',
+      amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+      source: 'EMBER_DEMON_KILL',
+      entityId: victim.id,
+      entityKind: 'unit',
+    }, undefined, events);
   }
 }
 
@@ -115,12 +124,12 @@ function resolveDeath(
         target.infestedDeathEffectResolved = true;
         if (target.tags.includes(UnitTag.BRANDMARKED)) {
           queueBrandmarkTransform(state, target, { x, y });
-          creditBurstKill(state, snapshot, sourceMageId, false);
+          creditBurstKill(state, snapshot, sourceMageId, false, events);
         } else {
           tile.unitId = null;
           delete state.units[target.id];
           tryLeaveGravestone(state, target, { x, y });
-          creditBurstKill(state, snapshot, sourceMageId);
+          creditBurstKill(state, snapshot, sourceMageId, true, events);
         }
         deathsFromBurst.push(snapshot);
       }
@@ -316,7 +325,7 @@ export function processInfestedFactionTurn(
     unit.infestedDeathEffectResolved = true;
     if (unit.tags.includes(UnitTag.BRANDMARKED)) {
       queueBrandmarkTransform(state, unit, position);
-      creditBurstKill(state, deceased, deceased.infestedByMageId ?? null, false);
+      creditBurstKill(state, deceased, deceased.infestedByMageId ?? null, false, events);
       events.push({
         type: 'UNIT_DEATH',
         unitId,
@@ -336,7 +345,7 @@ export function processInfestedFactionTurn(
     if (tile?.unitId === unitId) tile.unitId = null;
     delete state.units[unitId];
     tryLeaveGravestone(state, deceased, position);
-    creditBurstKill(state, deceased, deceased.infestedByMageId ?? null);
+    creditBurstKill(state, deceased, deceased.infestedByMageId ?? null, true, events);
     events.push({
       type: 'UNIT_DEATH',
       unitId,
