@@ -1,7 +1,7 @@
 {
   "name": "volcanae",
   "private": true,
-  "version": "0.137.9",
+  "version": "0.137.10",
   "type": "module",
   "scripts": {
     "dev": "vite",

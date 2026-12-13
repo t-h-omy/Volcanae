@@ -5,6 +5,7 @@
  */
 
 import { useEffect } from 'react';
+import { produce } from 'immer';
 import { useAnimationStore } from './animationStore';
 import { hasQueuedQorkBurst, useGameStore } from './gameStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
@@ -63,9 +64,37 @@ export type CaveRewardRecord = { drawn: string; outcome: CaveSpecialistRewardOut
 export function finishQueueResolution(
   resolvedState: GameState | null,
   caveRewards: readonly CaveRewardRecord[],
+  animatedBrandmarkSpawns: ReadonlyMap<string, Position | null> = new Map(),
 ): void {
   if (resolvedState) {
-    useGameStore.getState().setGameState(resolvedState, {
+    const liveState = useGameStore.getState();
+    const reconciledState = animatedBrandmarkSpawns.size > 0
+      ? produce(resolvedState, (draft) => {
+        const completedIds = new Set<string>();
+        for (const [unitId, spawnPosition] of animatedBrandmarkSpawns) {
+          const pending = draft.pendingBrandmarkTransforms.find((transform) => transform.unitId === unitId);
+          const original = pending && draft.units[unitId];
+          if (!pending || !original) continue;
+          const tile = draft.grid[pending.position.y]?.[pending.position.x];
+          if (tile?.unitId === unitId) tile.unitId = null;
+          delete draft.units[unitId];
+          if (original.faction === Faction.PLAYER) draft.gameStats.unitsLost += 1;
+          if (spawnPosition) {
+            const liveTile = liveState.grid[spawnPosition.y]?.[spawnPosition.x];
+            const demon = liveTile?.unitId ? liveState.units[liveTile.unitId] : undefined;
+            if (demon?.type === UnitType.EMBER_DEMON && demon.faction === Faction.ENEMY) {
+              draft.units[demon.id] = { ...demon, position: { ...demon.position }, stats: { ...demon.stats }, tags: [...demon.tags] };
+              draft.grid[spawnPosition.y][spawnPosition.x].unitId = demon.id;
+            }
+          }
+          completedIds.add(unitId);
+        }
+        draft.pendingBrandmarkTransforms = draft.pendingBrandmarkTransforms.filter(
+          (transform) => !completedIds.has(transform.unitId),
+        );
+      })
+      : resolvedState;
+    useGameStore.getState().setGameState(reconciledState, {
       deferAutosave: true,
       gameplayAlreadyRecorded: true,
     });
@@ -1110,6 +1139,7 @@ export function useAnimationEngine(): void {
       const presentedKhyronIds = new Set<string>();
       const deferredDeaths = new Map<string, DeathEvent>();
       const deferredAdvances = new Map<string, { attackerId: string; position: Position }>();
+      const animatedBrandmarkSpawns = new Map<string, Position | null>();
       const panToEvent = async (event: GameEvent) => {
         await moveView(eventPosition(event));
         if (followsCamera) await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
@@ -1126,6 +1156,7 @@ export function useAnimationEngine(): void {
         const presented = events.filter((death) =>
           !hasQueuedQorkBurst(death.unitId) && useGameStore.getState().units[death.unitId]);
         const appliedAtStart = new Set<string>();
+        const brandmarkDeaths = new Set<string>();
         let duration = ANIMATION.DIE_FLASH_DURATION_MS + ANIMATION.DIE_FADE_DURATION_MS;
         for (const death of events) {
           if (hasQueuedQorkBurst(death.unitId)) {
@@ -1134,6 +1165,19 @@ export function useAnimationEngine(): void {
         }
         for (const death of presented) {
           const unit = useGameStore.getState().units[death.unitId];
+          if (unit.tags.includes(UnitTag.BRANDMARKED)) {
+            brandmarkDeaths.add(death.unitId);
+            if (visible && followsCamera) {
+              const cameraMoves = !samePosition(
+                useAnimationStore.getState().cameraTarget,
+                death.position,
+              );
+              await moveView(death.position);
+              if (cameraMoves) {
+                await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+              }
+            }
+          }
           if (visible) {
             useCombatAnimationStore.getState().setUnitAnimation(death.unitId, { type: 'DYING' });
             if (death.lostRoostBuildingType !== undefined) {
@@ -1165,7 +1209,51 @@ export function useAnimationEngine(): void {
         }
         for (const death of events) {
           if (!hasQueuedQorkBurst(death.unitId) && !appliedAtStart.has(death.unitId)) {
+            const wasBrandmarked = brandmarkDeaths.has(death.unitId);
+            const reducedMotion = isReducedMotion();
+            if (visible && wasBrandmarked && !reducedMotion) {
+              useCombatAnimationStore.getState().setUnitAnimation(death.unitId, {
+                type: 'TRANSFORM_TO_DEMON',
+                durationMs: ANIMATION.BRANDMARK_TRANSFORM_MS,
+              });
+              await wait(ANIMATION.BRANDMARK_TRANSFORM_MS);
+            }
             useGameStore.getState().applyEvent(death, { silent: !visible });
+            if (wasBrandmarked) {
+              const pending = useGameStore.getState().pendingBrandmarkTransforms
+                .some((transform) => transform.unitId === death.unitId)
+                || useAnimationStore.getState().resolvedState?.pendingBrandmarkTransforms
+                  .some((transform) => transform.unitId === death.unitId) === true;
+              if (pending) {
+                animatedBrandmarkSpawns.set(death.unitId, death.brandmarkSpawnPosition ?? null);
+              }
+              const spawnPosition = death.brandmarkSpawnPosition;
+              if (visible && spawnPosition) {
+                const spawnedId = useGameStore.getState().grid[spawnPosition.y]?.[spawnPosition.x]?.unitId;
+                const spawned = spawnedId ? useGameStore.getState().units[spawnedId] : undefined;
+                const spawnVisible = isTileRevealed(spawnPosition);
+                if (spawned?.type === UnitType.EMBER_DEMON && spawnVisible) {
+                  if (followsCamera && !samePosition(death.position, spawnPosition)) {
+                    await moveView(spawnPosition);
+                    await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
+                  }
+                  if (!reducedMotion) {
+                    useCombatAnimationStore.getState().setUnitAnimation(spawned.id, { type: 'RISE' });
+                    useCombatAnimationStore.getState().addTileVfx({
+                      id: crypto.randomUUID(),
+                      x: spawnPosition.x,
+                      y: spawnPosition.y,
+                      variant: 'SPELL_IMPACT_SPAWN_ENEMY',
+                      durationMs: ANIMATION.SPAWN_VFX_MS,
+                    });
+                    holdView(ANIMATION.SPAWN_VFX_MS + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
+                    await wait(ANIMATION.SPAWN_VFX_MS);
+                    useCombatAnimationStore.getState().setUnitAnimation(spawned.id, null);
+                  }
+                }
+              }
+              if (visible) await wait(ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
+            }
           }
         }
       };
@@ -2462,22 +2550,23 @@ export function useAnimationEngine(): void {
         }
 
         if (event.type === 'LEASH_DEFECT') {
+          const reducedMotion = isReducedMotion();
           if (visible) {
-            const combatStore = useCombatAnimationStore.getState();
-            await moveView(event.demonPos);
-            await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
             // Swap to the enemy sprite on the same beat as the leash burst / flash.
             useGameStore.getState().applyEvent(event);
-            combatStore.addLeashBurstPair({
-              mageId: event.mageId,
-              demonId: event.demonId,
-              magePos: event.magePos,
-              demonPos: event.demonPos,
-            });
-            combatStore.setUnitAnimation(event.demonId, {
-              type: 'DEFECT_TO_ENEMY',
-              durationMs: ANIMATION.DEFECT_VFX_DURATION_MS,
-            });
+            if (!reducedMotion) {
+              const combatStore = useCombatAnimationStore.getState();
+              combatStore.addLeashBurstPair({
+                mageId: event.mageId,
+                demonId: event.demonId,
+                magePos: event.magePos,
+                demonPos: event.demonPos,
+              });
+              combatStore.setUnitAnimation(event.demonId, {
+                type: 'DEFECT_TO_ENEMY',
+                durationMs: ANIMATION.DEFECT_VFX_DURATION_MS,
+              });
+            }
             useFloaterStore.getState().addFloater({
               value: 0,
               label: `⚠️ ${t('floater.defected')}`,
@@ -2487,12 +2576,17 @@ export function useAnimationEngine(): void {
               floaterType: 'revive',
             });
 
-            await wait(ANIMATION.LEASH_BURST_VFX_DURATION_MS);
+            const animationDuration = reducedMotion
+              ? 0
+              : Math.max(ANIMATION.LEASH_BURST_VFX_DURATION_MS, ANIMATION.DEFECT_VFX_DURATION_MS);
+            holdView(animationDuration + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
+            if (animationDuration > 0) await wait(animationDuration);
 
-            combatStore.setUnitAnimation(event.demonId, null);
-            combatStore.removeLeashBurstPair(event.demonId);
-
-            await wait(ANIMATION.POST_ACTION_IDLE_MS);
+            if (!reducedMotion) {
+              useCombatAnimationStore.getState().setUnitAnimation(event.demonId, null);
+              useCombatAnimationStore.getState().removeLeashBurstPair(event.demonId);
+            }
+            await wait(ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
           } else {
             // Invisible events still need to keep the live display state coherent.
             useGameStore.getState().applyEvent(event);
@@ -2672,10 +2766,12 @@ export function useAnimationEngine(): void {
         // ── Special handling for standalone UNIT_DEATH (e.g. from lava) ──
         if (event.type === 'UNIT_DEATH') {
           const lava = useGameStore.getState().grid[event.position.y]?.[event.position.x]?.isLava;
-          await resolveDeaths([event], visible && !lava);
+          const unit = useGameStore.getState().units[event.unitId];
+          const brandmarked = unit?.tags.includes(UnitTag.BRANDMARKED) ?? false;
+          await resolveDeaths([event], visible && (!lava || brandmarked));
           ensureAlive();
-          if (visible) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
-          if (visible && !resolvingScoutTrap) await wait(postActionDuration(event));
+          if (visible && !brandmarked) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
+          if (visible && !brandmarked && !resolvingScoutTrap) await wait(postActionDuration(event));
           continue;
         }
 
@@ -2700,7 +2796,11 @@ export function useAnimationEngine(): void {
       ensureAlive();
       if (useAnimationStore.getState().processingRevision !== activeRevision
         || useAnimationStore.getState().queueRevision !== activeRevision) return;
-      finishQueueResolution(useAnimationStore.getState().resolvedState, caveRewards);
+      finishQueueResolution(
+        useAnimationStore.getState().resolvedState,
+        caveRewards,
+        animatedBrandmarkSpawns,
+      );
       useAnimationStore.getState().setIsAnimating(false);
       useAnimationStore.getState().finishProcessing();
       // Safety net: clear any lingering ember display offset after animations settle.

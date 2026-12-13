@@ -9,8 +9,9 @@ import * as graphicsOptions from '../graphicsOptionsStore';
 import { useGameStore } from '../gameStore';
 import { useTerrainTransitionStore } from '../terrain/terrainTransitionStore';
 import { buildCaveSpecialistExclusionSet, useAnimationEngine } from '../useAnimationEngine';
-import { BuildingType, Faction, UnitTag } from '../types';
-import type { Building, GameState, Position } from '../types';
+import { getFactionUnitSpritePath } from '../assetRegistry';
+import { BuildingType, Faction, UnitTag, UnitType } from '../types';
+import type { Building, GameState, Position, Unit } from '../types';
 import type { GameEvent } from '../gameEvents';
 
 const effects = vi.hoisted(() => ({ cleanup: undefined as (() => void) | undefined }));
@@ -122,6 +123,218 @@ describe('buildCaveSpecialistExclusionSet', () => {
         units: { enemy: { id: 'enemy', faction: Faction.ENEMY, position, level: 1, stats: { currentHp: 5 } } },
       } as unknown as Partial<GameState>);
     }
+
+    function leashedDemon(id: string, position: Position): Unit {
+      return {
+        id,
+        type: UnitType.EMBER_DEMON,
+        faction: Faction.PLAYER,
+        position,
+        stats: { currentHp: 5, maxHp: 5 },
+        tags: [UnitTag.LAVA, UnitTag.SUMMONED, UnitTag.LEASHED],
+        controllerMageId: 'mage',
+      } as Unit;
+    }
+
+    function leashDefect(id: string, position: Position, magePosition = secondPosition): GameEvent {
+      return {
+        type: 'LEASH_DEFECT',
+        demonId: id,
+        mageId: 'mage',
+        demonPos: position,
+        magePos: magePosition,
+      };
+    }
+
+      function brandmarkedUnit(id: string, position: Position): Unit {
+        return {
+          id,
+          type: UnitType.SPEARMAN,
+          faction: Faction.PLAYER,
+          position,
+          stats: { currentHp: 1, maxHp: 5 },
+          tags: [UnitTag.BRANDMARKED],
+        } as Unit;
+      }
+
+      it('updates live ownership and sprite variant at the visible defection beat before the next defect pans', async () => {
+        const firstDemon = leashedDemon('first_demon', firstPosition);
+        const secondDemon = leashedDemon('second_demon', secondPosition);
+        useGameStore.setState({
+          units: { [firstDemon.id]: firstDemon, [secondDemon.id]: secondDemon },
+        } as unknown as Partial<GameState>);
+        useAnimationStore.setState({ cameraTarget: firstPosition });
+        vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+        const apply = vi.spyOn(useGameStore.getState(), 'applyEvent');
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        const firstEvent = leashDefect(firstDemon.id, firstPosition);
+        const secondEvent = leashDefect(secondDemon.id, secondPosition);
+
+        expect(getFactionUnitSpritePath(firstDemon.type, firstDemon.faction))
+          .toBe(getFactionUnitSpritePath(UnitType.EMBER_DEMON, Faction.PLAYER));
+        replay([firstEvent, secondEvent]);
+        await vi.advanceTimersByTimeAsync(arrival);
+
+        const defected = useGameStore.getState().units[firstDemon.id]!;
+        expect(apply).toHaveBeenCalledWith(firstEvent);
+        expect(defected.faction).toBe(Faction.ENEMY);
+        expect(defected.controllerMageId).toBeNull();
+        expect(defected.tags).toEqual([UnitTag.LAVA]);
+        expect(getFactionUnitSpritePath(defected.type, defected.faction))
+          .toBe(getFactionUnitSpritePath(UnitType.EMBER_DEMON, Faction.ENEMY));
+        expect(useGameStore.getState().units[secondDemon.id]?.faction).toBe(Faction.PLAYER);
+
+        await vi.advanceTimersByTimeAsync(
+          ANIMATION.LEASH_BURST_VFX_DURATION_MS + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS - 1,
+        );
+        expect(camera).not.toHaveBeenCalledWith(secondPosition);
+        expect(useGameStore.getState().units[secondDemon.id]?.faction).toBe(Faction.PLAYER);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(camera).toHaveBeenLastCalledWith(secondPosition);
+        expect(useGameStore.getState().units[secondDemon.id]?.faction).toBe(Faction.PLAYER);
+        await vi.advanceTimersByTimeAsync(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
+        expect(useGameStore.getState().units[secondDemon.id]?.faction).toBe(Faction.ENEMY);
+        await vi.runAllTimersAsync();
+      });
+
+      it('applies hidden defections without camera choreography or VFX', async () => {
+        const demon = leashedDemon('hidden_demon', firstPosition);
+        const hiddenGrid = useGameStore.getState().grid.map((row) =>
+          row.map((tile) => ({ ...tile, isRevealed: false })),
+        );
+        useGameStore.setState({
+          units: { [demon.id]: demon },
+          grid: hiddenGrid,
+        } as unknown as Partial<GameState>);
+        vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        const burst = vi.spyOn(useCombatAnimationStore.getState(), 'addLeashBurstPair');
+
+        replay([leashDefect(demon.id, firstPosition)]);
+        await vi.runAllTimersAsync();
+
+        expect(useGameStore.getState().units[demon.id]?.faction).toBe(Faction.ENEMY);
+        expect(camera).not.toHaveBeenCalled();
+        expect(burst).not.toHaveBeenCalled();
+      });
+
+      it('holds a Brandmark death through transformation and reveals the demon at its actual spawn tile', async () => {
+        const branded = brandmarkedUnit('brandmarked', firstPosition);
+        const grid = useGameStore.getState().grid.map((row) =>
+          row.map((tile) => ({ ...tile })),
+        );
+        grid[firstPosition.y][firstPosition.x].unitId = branded.id;
+        useGameStore.setState({ units: { [branded.id]: branded }, grid } as unknown as Partial<GameState>);
+        useAnimationStore.setState({ cameraTarget: { x: 0, y: 0 } });
+        vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+        const apply = vi.spyOn(useGameStore.getState(), 'applyEvent');
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        const spawnVfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+        const death: GameEvent = {
+          type: 'UNIT_DEATH',
+          unitId: branded.id,
+          position: firstPosition,
+          faction: Faction.PLAYER,
+          brandmarkSpawnPosition: secondPosition,
+        };
+        replay([
+          death,
+          { type: 'STUN_APPLIED', unitId: 'target', position: { x: 3, y: 1 } },
+        ]);
+
+        await vi.advanceTimersByTimeAsync(arrival);
+        await vi.advanceTimersByTimeAsync(
+          ANIMATION.DIE_FLASH_DURATION_MS + ANIMATION.DIE_FADE_DURATION_MS,
+        );
+        expect(apply).not.toHaveBeenCalled();
+        expect(useCombatAnimationStore.getState().unitAnimations.get(branded.id)?.type)
+          .toBe('TRANSFORM_TO_DEMON');
+        await vi.advanceTimersByTimeAsync(ANIMATION.BRANDMARK_TRANSFORM_MS - 1);
+        expect(apply).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(apply).toHaveBeenCalledWith(death, { silent: false });
+        expect(useGameStore.getState().units[branded.id]).toBeUndefined();
+        const demonId = useGameStore.getState().grid[secondPosition.y][secondPosition.x].unitId;
+        expect(demonId).toBeTruthy();
+        expect(useGameStore.getState().units[demonId!]?.type).toBe(UnitType.EMBER_DEMON);
+        expect(useGameStore.getState().units[demonId!]?.faction).toBe(Faction.ENEMY);
+        expect(camera).toHaveBeenLastCalledWith(secondPosition);
+        await vi.advanceTimersByTimeAsync(ANIMATION.CAMERA_MOVE_DURATION_MS);
+        expect(spawnVfx).toHaveBeenCalledWith(expect.objectContaining({
+          x: secondPosition.x,
+          y: secondPosition.y,
+          variant: 'SPELL_IMPACT_SPAWN_ENEMY',
+        }));
+        await vi.advanceTimersByTimeAsync(
+          ANIMATION.SPAWN_VFX_MS + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS - 1,
+        );
+        expect(apply).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(camera).toHaveBeenLastCalledWith({ x: 3, y: 1 });
+        await vi.advanceTimersByTimeAsync(arrival);
+        expect(apply).toHaveBeenCalledTimes(2);
+        await vi.runAllTimersAsync();
+      });
+
+      it('keeps hidden Brandmark deaths immediate without camera or VFX', async () => {
+        const branded = brandmarkedUnit('brandmarked_hidden', firstPosition);
+        const hiddenGrid = useGameStore.getState().grid.map((row) =>
+          row.map((tile) => ({ ...tile, isRevealed: false })),
+        );
+        hiddenGrid[firstPosition.y][firstPosition.x].unitId = branded.id;
+        useGameStore.setState({
+          units: { [branded.id]: branded },
+          grid: hiddenGrid,
+        } as unknown as Partial<GameState>);
+        vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+        const apply = vi.spyOn(useGameStore.getState(), 'applyEvent');
+        const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+        const spawnVfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+        const death: GameEvent = {
+          type: 'UNIT_DEATH',
+          unitId: branded.id,
+          position: firstPosition,
+          faction: Faction.PLAYER,
+          brandmarkSpawnPosition: secondPosition,
+        };
+
+        replay([death]);
+        await vi.runAllTimersAsync();
+        expect(apply).toHaveBeenCalledWith(death, { silent: true });
+        expect(camera).not.toHaveBeenCalled();
+        expect(spawnVfx).not.toHaveBeenCalled();
+    });
+
+    it('avoids Brandmark transform and spawn VFX animation under reduced motion', async () => {
+        const reducedBranded = brandmarkedUnit('brandmarked_reduced', firstPosition);
+        const revealedGrid = useGameStore.getState().grid.map((row) =>
+          row.map((tile) => ({ ...tile, isRevealed: true })),
+        );
+        revealedGrid[firstPosition.y][firstPosition.x].unitId = reducedBranded.id;
+        useGameStore.setState({
+          units: { [reducedBranded.id]: reducedBranded },
+          grid: revealedGrid,
+        } as unknown as Partial<GameState>);
+        vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+        vi.spyOn(graphicsOptions, 'isReducedMotion').mockReturnValue(true);
+        useAnimationStore.setState({ cameraTarget: firstPosition });
+        const spawnVfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+        const death: GameEvent = {
+          type: 'UNIT_DEATH',
+          unitId: reducedBranded.id,
+          position: firstPosition,
+          faction: Faction.PLAYER,
+          brandmarkSpawnPosition: secondPosition,
+        };
+        replay([death]);
+        await vi.advanceTimersByTimeAsync(arrival
+          + ANIMATION.DIE_FLASH_DURATION_MS + ANIMATION.DIE_FADE_DURATION_MS
+          + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
+        expect(useGameStore.getState().units[reducedBranded.id]).toBeUndefined();
+        expect(spawnVfx).not.toHaveBeenCalled();
+        await vi.runAllTimersAsync();
+      });
 
     it('waits for the live unit camera position and completes each level beat before the next action', async () => {
       enemy();

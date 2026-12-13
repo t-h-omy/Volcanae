@@ -176,6 +176,10 @@ export const ANIMATION = {
   DEFECT_VFX_DURATION_MS: 600,
   /** Duration of the leash burst VFX shown before a demon defects — leash line is visible during this window (ms) */
   LEASH_BURST_VFX_DURATION_MS: 900,
+  /** Duration of the Brandmark unit-to-demon transformation. */
+  BRANDMARK_TRANSFORM_MS: 600,
+  /** Readable camera pause after a defection or Brandmark transformation. */
+  TRANSFORMATION_READABLE_PAUSE_MS: 350,
   /** Duration of the fall/sink animation played after the skull phase of a slide-kill (ms) */
   SLIDE_KILL_FALL_DURATION_MS: 400,
   /** Duration of the expanding cleave slash ring VFX (ms) */

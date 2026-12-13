@@ -1283,13 +1283,101 @@ function makeGameplayBoundary(
   };
 }
 
+export function prepareBrandmarkDeathEvents(
+  events: GameEvent[],
+  resolvedState: GameState,
+  previousState: GameState,
+): GameEvent[] {
+  const prepared = [...events];
+  const pending = resolvedState.pendingBrandmarkTransforms ?? [];
+  const pendingIds = new Set(pending.map(({ unitId }) => unitId));
+  const deathIds = new Set(
+    prepared.flatMap((event) => event.type === 'UNIT_DEATH' ? [event.unitId] : []),
+  );
+  const simulatedGrid = resolvedState.grid.map((row) => row.map((tile) => ({ ...tile })));
+  const pendingSpawnPositions = new Map<string, Position | null>();
+
+  for (const [index, transform] of pending.entries()) {
+    const origin = transform.position;
+    const tile = simulatedGrid[origin.y]?.[origin.x];
+    if (tile?.unitId === transform.unitId) tile.unitId = null;
+    const spawnPosition = findEmberDemonSpawnPos(
+      { grid: simulatedGrid } as Draft<GameState>,
+      origin,
+    );
+    pendingSpawnPositions.set(transform.unitId, spawnPosition);
+    if (spawnPosition) {
+      simulatedGrid[spawnPosition.y][spawnPosition.x].unitId = `brandmark-reservation-${index}`;
+    }
+
+    if (deathIds.has(transform.unitId)) continue;
+    const unit = previousState.units[transform.unitId] ?? resolvedState.units[transform.unitId];
+    if (!unit?.tags.includes(UnitTag.BRANDMARKED)) continue;
+    const deathEvent: GameEvent = {
+      type: 'UNIT_DEATH',
+      unitId: transform.unitId,
+      position: { ...origin },
+      faction: unit.faction,
+    };
+    const damageIndex = prepared.findIndex((event) =>
+      event.type === 'TILE_DAMAGE' && event.unitId === transform.unitId);
+    if (damageIndex < 0) {
+      prepared.push(deathEvent);
+    } else {
+      prepared.splice(damageIndex + 1, 0, deathEvent);
+    }
+    deathIds.add(transform.unitId);
+  }
+
+  const reservedSpawnPositions = new Set<string>();
+  const findNewSpawnPosition = (origin: Position): Position | null => {
+    const candidates = [
+      origin,
+      { x: origin.x - 1, y: origin.y },
+      { x: origin.x + 1, y: origin.y },
+      { x: origin.x, y: origin.y - 1 },
+      { x: origin.x, y: origin.y + 1 },
+    ];
+    for (const candidate of candidates) {
+      if (candidate.x < 0 || candidate.y < 0
+        || candidate.y >= resolvedState.grid.length
+        || candidate.x >= (resolvedState.grid[0]?.length ?? 0)) continue;
+      const key = `${candidate.x},${candidate.y}`;
+      if (reservedSpawnPositions.has(key)) continue;
+      const unitId = resolvedState.grid[candidate.y]?.[candidate.x]?.unitId;
+      if (!unitId || unitId === previousState.grid[candidate.y]?.[candidate.x]?.unitId) continue;
+      const replacement = resolvedState.units[unitId];
+      if (replacement?.type !== UnitType.EMBER_DEMON || replacement.faction !== Faction.ENEMY) continue;
+      return candidate;
+    }
+    return null;
+  };
+
+  return prepared.map((event) => {
+    if (event.type !== 'UNIT_DEATH') return event;
+    const unit = previousState.units[event.unitId] ?? resolvedState.units[event.unitId];
+    if (!unit?.tags.includes(UnitTag.BRANDMARKED) && !pendingIds.has(event.unitId)) return event;
+    let spawnPosition = event.brandmarkSpawnPosition;
+    if (spawnPosition == null) {
+      spawnPosition = pendingSpawnPositions.has(event.unitId)
+        ? pendingSpawnPositions.get(event.unitId) ?? null
+        : findNewSpawnPosition(event.position);
+    }
+    if (spawnPosition) reservedSpawnPositions.add(`${spawnPosition.x},${spawnPosition.y}`);
+    return { ...event, brandmarkSpawnPosition: spawnPosition };
+  });
+}
+
 function enqueueCommittedGameplayEvents(
   events: GameEvent[],
   resolvedState: GameState,
   options?: { followCamera?: boolean },
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
 ): void {
-  const animationEvents = stripGameplayResourceCaptureEvents(events);
+  const previousState = useGameStore.getState() as GameState;
+  const animationEvents = stripGameplayResourceCaptureEvents(
+    prepareBrandmarkDeathEvents(events, resolvedState, previousState),
+  );
   if (!ledgerCapturedResolutionStates.has(resolvedState)) {
     recordCommittedGameplayLedger(
       getSerializableGameStateSnapshot(),
