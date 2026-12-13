@@ -2321,7 +2321,7 @@ describe('aiTrace recorder', () => {
       expect(useGameStore.getState().turn).toBe(1);
       const afterRollback = await readRun(slotId);
       expect(afterRollback.gameplaySegments.flatMap((segment) => segment.events)
-        .some((event) => event.turn > 1 && event.kind === 'GAMEPLAY_LEDGER')).toBe(false);
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(false);
       expect(afterRollback.chunks.every((chunk) => chunk.turn <= 1)).toBe(true);
 
       randomState = 0x51f15e;
