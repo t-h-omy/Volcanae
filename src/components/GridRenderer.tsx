@@ -2407,7 +2407,7 @@ function DamageFloaterLayer({ tileSize }: { tileSize: number }) {
               {
                 left: floater.x * tileSize + tileSize / 2,
                 top: floater.y * tileSize,
-                '--float-duration': `${UI.DAMAGE_FLOAT_DURATION_MS}ms`,
+                '--float-duration': `${floater.durationMs ?? UI.DAMAGE_FLOAT_DURATION_MS}ms`,
                 '--float-rise': `-${UI.DAMAGE_FLOAT_RISE_PX}px`,
               } as React.CSSProperties
             }
@@ -3076,9 +3076,19 @@ function TileVfxLayer({ tileSize }: { tileSize: number }) {
               '--burnout-ms': `${ANIMATION.LAVA_BURNOUT_MS}ms`,
               '--engulf-size': `${tileSize}px`,
               '--engulf-spark-count': ANIMATION.LAVA_ENGULF_SPARK_COUNT,
+              '--levelup-gold': RENDER.COLORS.LEVEL_UP_FLOATER,
+              '--levelup-glow': RENDER.COLORS.LEVEL_UP_GLOW,
             } as React.CSSProperties}
             onAnimationEnd={isEngulf ? undefined : removeAfterAnimation}
           >
+            {vfx.variant === 'ENEMY_LEVEL_UP' && (
+              <>
+                <svg className="enemy-level-ring" viewBox="0 0 100 100" aria-hidden="true">
+                  <polygon points="50,8 80,20 92,50 80,80 50,92 20,80 8,50 20,20" />
+                </svg>
+                <div className="enemy-level-sparks" aria-hidden="true" />
+              </>
+            )}
             {isEngulf && (
               <>
                 <div

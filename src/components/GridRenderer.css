@@ -1581,6 +1581,60 @@
   pointer-events: none;
 }
 
+.tile-vfx--enemy-level-up {
+  overflow: visible;
+  animation: enemyLevelLifetime var(--tile-vfx-duration) linear forwards;
+}
+
+.enemy-level-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--levelup-gold);
+  stroke-width: 3;
+  animation: enemyLevelRing var(--tile-vfx-duration) ease-out forwards;
+}
+
+.enemy-level-sparks {
+  position: absolute;
+  inset: 0;
+  background: var(--levelup-glow);
+  clip-path: polygon(18% 68%, 23% 60%, 27% 68%, 23% 75%,
+    31% 35%, 35% 27%, 39% 35%, 35% 42%,
+    68% 46%, 72% 37%, 76% 46%, 72% 53%,
+    80% 75%, 84% 67%, 88% 75%, 84% 82%);
+  animation: enemyLevelSparks var(--tile-vfx-duration) ease-out forwards;
+}
+
+@keyframes enemyLevelLifetime {
+  0%, 85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes enemyLevelRing {
+  0% { opacity: 0; transform: scale(0.45); }
+  20% { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(1.5); }
+}
+
+@keyframes enemyLevelSparks {
+  0% { opacity: 0; transform: translateY(15%); }
+  20% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-45%); }
+}
+
+:root.reduce-motion .enemy-level-ring,
+:root.reduce-motion .enemy-level-sparks {
+  animation: enemyLevelLifetime var(--tile-vfx-duration) linear forwards;
+}
+
+:root.reduce-motion .damage-floater.floater-levelup {
+  animation-name: enemyLevelLifetime;
+}
+
 /* ── Generic line VFX layer (mirrors .leash-line-layer pattern) ───────── */
 
 .line-vfx-layer {

@@ -20,6 +20,7 @@ export interface DamageFloater {
   isEnemy: boolean;
   /** Visual type that controls colour and style; defaults to 'damage' */
   floaterType?: 'damage' | 'heal' | 'levelup' | 'xp' | 'revive' | 'emberlevel';
+  durationMs?: number;
 }
 
 interface FloaterState {
@@ -27,7 +28,7 @@ interface FloaterState {
 }
 
 interface FloaterActions {
-  addFloater: (floater: Omit<DamageFloater, 'id'>) => void;
+  addFloater: (floater: Omit<DamageFloater, 'id'>) => string;
   removeFloater: (id: string) => void;
 }
 
@@ -45,7 +46,8 @@ export const useFloaterStore = create<FloaterStore>((set) => ({
     set((state) => ({ floaters: [...state.floaters, { ...floater, id }] }));
     setTimeout(() => {
       useFloaterStore.getState().removeFloater(id);
-    }, UI.DAMAGE_FLOAT_DURATION_MS);
+    }, floater.durationMs ?? UI.DAMAGE_FLOAT_DURATION_MS);
+    return id;
   },
 
   removeFloater: (id) => {
