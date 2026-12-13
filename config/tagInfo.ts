@@ -11,7 +11,7 @@ import { ABILITIES } from './abilities';
 import { MAGE } from './magic';
 import { BUILDING_DEFINITIONS } from './buildings';
 import { POPULATION, TRAINING } from './economy';
-import { CORRUPTED_QORK, CRYSTAL_KHYRON } from './units';
+import { CORRUPTED_QORK, CRYSTAL_KHYRON, GHOUL } from './units';
 
 export const ABILITY_TAG_INFO = {
   [AbilityTag.ARCANE_SHIELD]: {
@@ -57,6 +57,9 @@ export const TAG_INFO: Record<UnitTag, { icon?: string; textParams?: { [name: st
   [UnitTag.NO_GRAVESTONE]: {},
   [UnitTag.LEAVES_GRAVESTONE]: {},
   [UnitTag.GRAVE_MARKED]: { icon: '🪦' },
+  [UnitTag.GRAVE_CONSUME]: { textParams: { maxLevel: GHOUL.MAX_LEVEL } },
+  [UnitTag.GRAVE_HEAL]: {},
+  [UnitTag.KILL_HEAL]: { textParams: { killHealPercent: GHOUL.KILL_HEAL_PERCENT } },
   [UnitTag.DEATHLESS]: { icon: '⏳', textParams: { minimumHp: MAGE.DEATHLESS_MINIMUM_HP, attackBonusPercent: MAGE.DEATHS_DOOR_ATTACK_BONUS_PERCENT } },
   [UnitTag.EMBALMED]: { icon: '⚰️' },
   [UnitTag.NUMB]: { icon: '🦴' },

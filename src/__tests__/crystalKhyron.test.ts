@@ -231,8 +231,25 @@ describe('Crystal Khyron unit definition', () => {
   });
   it('whitelist includes all transferable tags in configured order', () => {
     expect([...CRYSTAL_KHYRON.TRANSFERABLE_TAGS].sort()).toEqual(
-      ['ALERT', 'BLOCK', 'BUILDANDCAPTURE', 'CLEAVE', 'ELITE', 'IRONBLOOD', 'LANCE_CHARGE', 'PIERCE', 'PUNCTURE', 'RAGE', 'RANGED'],
+      ['ALERT', 'BLOCK', 'BUILDANDCAPTURE', 'CLEAVE', 'ELITE', 'GRAVE_HEAL', 'IRONBLOOD', 'KILL_HEAL', 'LANCE_CHARGE', 'PIERCE', 'PUNCTURE', 'RAGE', 'RANGED'],
     );
+  });
+  it('copies Ghoul healing tags but not grave consumption or other excluded tags', () => {
+    expect(filterTransferableTags([
+      ...UNIT_DEFINITIONS[UnitType.GHOUL].tags,
+      UnitTag.FLYING,
+      UnitTag.CLEAVE,
+    ])).toEqual([UnitTag.CLEAVE, UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL]);
+  });
+  it('banks Ghoul healing tags when an enemy Ghoul is defeated', () => {
+    const k = khyron();
+    const state = makeState([k]);
+    recordKhyronKill(state, k.id, Faction.ENEMY, UNIT_DEFINITIONS[UnitType.GHOUL].tags, 1);
+    applyPendingAssimilations(state);
+    expect(k.earnedAssimilationTags).toEqual([UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL]);
+    applyLevelUps(state, k.id, getUnitTargetLevel(k), true);
+    expect(k.tags).toEqual(expect.arrayContaining([UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL]));
+    expect(k.tags).not.toContain(UnitTag.GRAVE_CONSUME);
   });
   it('has English text without em dashes', () => {
     expect(t('unit.CRYSTAL_KHYRON.name')).toBe('Crystal Khyron');
@@ -700,17 +717,19 @@ describe('Resonance healing', () => {
     const untagged = khyron(2, 4, []);
     untagged.resonanceActive = true;
     untagged.stats.currentHp = 1;
+    const branded = khyron(7, 4, [UnitTag.RESONANCE, UnitTag.BRANDMARKED]);
+    branded.stats.currentHp = 1;
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 3, y: 4 }, Faction.PLAYER, [UnitTag.RESONANCE]);
     mage.resonanceActive = true;
     mage.stats.currentHp = 1;
-    const state = makeState([injured, full, inactive, enemy, untagged, mage]);
+    const state = makeState([injured, full, inactive, enemy, untagged, mage, branded]);
     const events: GameEvent[] = [];
     healResonatingKhyrons(state, events);
     expect(events).toEqual([{
       type: 'UNIT_HEAL', unitId: injured.id, position: { x: 4, y: 4 }, amount: 5,
     }]);
     expect(injured.stats.currentHp).toBe(injured.stats.maxHp);
-    for (const unit of [inactive, enemy, untagged, mage]) {
+    for (const unit of [inactive, enemy, untagged, mage, branded]) {
       expect(unit.stats.currentHp).toBe(1);
     }
     injured.position.x += 1;

@@ -31,6 +31,10 @@ export function cannotBeHealed(unit: TaggedUnit): boolean {
   return unit.tags.includes(UnitTag.SUMMONED) || unit.tags.includes(UnitTag.MECH);
 }
 
+export function cannotReceiveHealing(unit: TaggedUnit): boolean {
+  return cannotBeHealed(unit) || unit.tags.includes(UnitTag.BRANDMARKED);
+}
+
 export function cannotTrade(unit: TaggedUnit): boolean {
   return unit.tags.includes(UnitTag.SUMMONED) || unit.tags.includes(UnitTag.MECH);
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+### v0.137.9 - Ghoul tags and Brandmark healing
+
+Ghoul gravestone progression, grave healing and kill healing are now independent transferable abilities where intended. Brandmarked units cannot receive ordinary healing, while actual level-ups still restore their HP.
+
+### v0.137.8 - Retaliation and Pierce
+
+Passive defenders can retaliate at adjacent attackers when eligible. Pierce now respects combat building eligibility and resolves both hits together.
+
 ### v0.137.7 - Enemy level-up presentation
 
 Visible enemy level-ups now receive a focused camera beat with a gold burst and level label before playback continues.

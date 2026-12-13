@@ -25,7 +25,7 @@ import { cleanupRoostedUnits } from './buildingRemoval';
 import { getBridgeAt } from './bridgeSystem';
 import { resolveSlide } from './movementSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
-import { anyAttackableEnemyTargetInRange, applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn } from './unitActions';
+import { anyAttackableEnemyTargetInRange, applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn, isAttackableEnemyBuilding } from './unitActions';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
@@ -651,8 +651,122 @@ export function isTagConditionActive(
  * @param defender - The defending unit
  * @returns Combat result with HP lost by both units
  */
-export function calculateCombat(attacker: Unit, defender: Unit): CombatResult {
-  return calculateCombatFromStats(unitToCombatant(attacker), unitToCombatant(defender));
+export function canUnitRetaliate(
+  defender: Unit,
+  attackerPosition: Position,
+  effectiveDefense = defender.stats.defense,
+  incomingDamage = 0,
+): boolean {
+  return effectiveDefense > 0 && !getUnitDamageOutcome(defender, incomingDamage).died && isTileWithinEdgeCircleRange(
+    defender.position.x, defender.position.y,
+    attackerPosition.x, attackerPosition.y,
+    Math.max(1, defender.stats.attackRange),
+  );
+}
+
+export function calculateCombat(attacker: Unit, defender: Unit, state?: GameState | Draft<GameState>): CombatResult {
+  const attackerCombatant = unitToCombatant(attacker);
+  const defenderCombatant = unitToCombatant(defender);
+  const attackerOnCorrupted = !!state && isUnitOnCorruptedTile(state, attacker.id);
+  if (state) {
+    if (isHoldGroundActive(state, defender)) {
+      defenderCombatant.defense += ABILITIES.HOLD_GROUND_DEFENSE_BONUS;
+    }
+    attackerCombatant.attack += getLanceChargeAttackBonus(state, attacker);
+  }
+  if (attackerOnCorrupted) {
+    attackerCombatant.tags = attackerCombatant.tags.filter(tag => tag !== UnitTag.ASSASSIN);
+  }
+  if (attacker.bloodlustAttackAvailable) {
+    attackerCombatant.attack = Math.floor(attackerCombatant.attack / 2);
+  }
+  if (state) {
+    attackerCombatant.attack += getPhalanxAttackBonus(state, attacker);
+    defenderCombatant.defense += getPhalanxDefenseBonus(state, defender);
+    defenderCombatant.defense = Math.max(0, defenderCombatant.defense - getGravestoneDefensePenalty(state, defender));
+    if (attacker.tags.includes(UnitTag.RAGE) && !isUnitTagSuppressed(state, attacker, UnitTag.RAGE)) {
+      attackerCombatant.attack += getRageAttackContext(state, attacker).rageBonus;
+    }
+    attackerCombatant.attack += getBatteryAttackBonus(state, attacker);
+    attackerCombatant.attack *= getBerserkAttackMultiplier(attacker);
+    if (attacker.tags.includes(UnitTag.PUNCTURE) && !isUnitTagSuppressed(state, attacker, UnitTag.PUNCTURE)) {
+      defenderCombatant.defense = Math.max(0, defender.stats.defense - getGravestoneDefensePenalty(state, defender));
+    }
+    defenderCombatant.defense = applyReloadPenalty(defender, defenderCombatant.defense, state.turn);
+  }
+  const result = calculateCombatFromStats(attackerCombatant, defenderCombatant);
+  if (state && attacker.tags.includes(UnitTag.PIERCE) && !isUnitTagSuppressed(state, attacker, UnitTag.PIERCE)) {
+    result.defenderHpLost = Math.floor(result.defenderHpLost * ABILITIES.PIERCE_PRIMARY_DAMAGE_MULTIPLIER);
+  }
+  if (state && defender.tags.includes(UnitTag.BLOCK) && !isUnitTagSuppressed(state, defender, UnitTag.BLOCK) && attacker.stats.attackRange === 1) {
+    result.defenderHpLost = Math.floor(result.defenderHpLost * ABILITIES.BLOCK_MELEE_DAMAGE_MULTIPLIER);
+  }
+  if (state && defender.tags.includes(UnitTag.IRONBLOOD) && !isUnitTagSuppressed(state, defender, UnitTag.IRONBLOOD) && attacker.tags.includes(UnitTag.SUMMONED)) {
+    result.defenderHpLost = Math.floor(result.defenderHpLost * ABILITIES.IRONBLOOD_SUMMONED_DAMAGE_MULTIPLIER);
+  }
+  if (state && attacker.type === UnitType.GRIMBEAK && defender.tags.includes(UnitTag.SUMMONED)) {
+    result.defenderHpLost = Math.floor(result.defenderHpLost * ABILITIES.GRIMBEAK_SUMMONED_DAMAGE_MULTIPLIER);
+  }
+  if (state && defender.tags.includes(UnitTag.FLYING) && attacker.tags.includes(UnitTag.RANGED) && !attacker.tags.includes(UnitTag.FLYING)) {
+    result.defenderHpLost = Math.round(result.defenderHpLost * ABILITIES.FLYING_RANGED_DAMAGE_TAKEN_MULTIPLIER);
+  }
+  if (
+    !canUnitRetaliate(defender, attacker.position, defenderCombatant.defense, result.defenderHpLost) ||
+    attacker.bloodlustAttackAvailable ||
+    attacker.tags.includes(UnitTag.NUMB) ||
+    (attacker.tags.includes(UnitTag.COVER) && defender.stats.attackRange > 1) ||
+    (attacker.tags.includes(UnitTag.ASSASSIN) && !attackerOnCorrupted && defender.stats.currentHp === defender.stats.maxHp)
+  ) {
+    result.attackerHpLost = 0;
+  }
+  return result;
+}
+
+/** Projects the primary hit and any retaliation from a combat building. */
+export function calculateBuildingCombat(
+  attacker: Unit,
+  building: Building,
+  state: GameState | Draft<GameState>,
+): CombatResult | null {
+  const buildingCombatant = buildingToCombatant(building);
+  if (!buildingCombatant) return null;
+
+  const attackerCombatant = unitToCombatant(attacker);
+  const attackerOnCorrupted = isUnitOnCorruptedTile(state, attacker.id);
+  if (attackerOnCorrupted) {
+    attackerCombatant.tags = attackerCombatant.tags.filter(tag => tag !== UnitTag.ASSASSIN);
+  }
+  attackerCombatant.attack += getPhalanxAttackBonus(state, attacker);
+  attackerCombatant.attack += getLanceChargeAttackBonus(state, attacker);
+  if (attacker.tags.includes(UnitTag.RAGE) && !isUnitTagSuppressed(state, attacker, UnitTag.RAGE)) {
+    attackerCombatant.attack += getRageAttackContext(state, attacker).rageBonus;
+  }
+  attackerCombatant.attack += getBatteryAttackBonus(state, attacker);
+  attackerCombatant.attack *= getBerserkAttackMultiplier(attacker);
+
+  const result = calculateCombatFromStats(attackerCombatant, buildingCombatant);
+  if (
+    attacker.type === UnitType.ARCHER &&
+    building.faction === Faction.ENEMY &&
+    isSpecialistEffectActive(state, 'ARCHER_VS_STRUCTURE')
+  ) {
+    result.defenderHpLost = Math.round(result.defenderHpLost * (1 + ABILITIES.ARCHER_STRUCTURE_DMG_PCT / 100));
+  }
+  if (attacker.tags.includes(UnitTag.PIERCE) && !isUnitTagSuppressed(state, attacker, UnitTag.PIERCE)) {
+    result.defenderHpLost = Math.floor(result.defenderHpLost * ABILITIES.PIERCE_PRIMARY_DAMAGE_MULTIPLIER);
+  }
+
+  if (
+    building.hp <= result.defenderHpLost ||
+    !isTileWithinEdgeCircleRange(building.position.x, building.position.y, attacker.position.x, attacker.position.y, buildingCombatant.attackRange) ||
+    (attacker.tags.includes(UnitTag.ASSASSIN) && !attackerOnCorrupted && building.hp === building.maxHp) ||
+    attacker.bloodlustAttackAvailable ||
+    attacker.tags.includes(UnitTag.NUMB) ||
+    (attacker.tags.includes(UnitTag.COVER) && buildingCombatant.attackRange > 1)
+  ) {
+    result.attackerHpLost = 0;
+  }
+  return result;
 }
 
 /**
@@ -780,6 +894,7 @@ function resolveKnockback(
   // before this function runs, so we accept its last-known position and faction.
   attackerPositionOverride?: { x: number; y: number },
   attackerFactionOverride?: Faction,
+  killHealPositionOverride?: { x: number; y: number },
 ): void {
   const attacker = state.units[attackerId];
   const defender = state.units[defenderId];
@@ -852,7 +967,7 @@ function resolveKnockback(
       position: { x: destX, y: destY },
       faction: defenderFaction,
     });
-    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
     creditedKillIds.add(attackerId);
     deathEffects.push(defender);
     return;
@@ -881,7 +996,7 @@ function resolveKnockback(
         position: { x: destX, y: destY },
         faction: defenderFaction,
       });
-      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
       creditedKillIds.add(attackerId);
       deathEffects.push(defender);
       return;
@@ -915,7 +1030,7 @@ function resolveKnockback(
       position: { x: destX, y: destY },
       faction: defenderFaction,
     });
-    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+    applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
     creditedKillIds.add(attackerId);
     deathEffects.push(defender);
     return;
@@ -961,7 +1076,7 @@ function resolveKnockback(
         position: deathPos,
         faction: defenderFaction,
       });
-      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents);
+      applyGhoulKillHeal(state, attackerId, victimHpBeforeHit, outEvents, killHealPositionOverride);
       creditedKillIds.add(attackerId);
       deathEffects.push(defender);
       return;
@@ -1209,12 +1324,8 @@ function resolveAttackInner(
   const defenderDamageOutcome = getUnitDamageOutcome(defender, combatResult.defenderHpLost);
   const defenderDead = defenderDamageOutcome.died;
 
-  // If defender survives AND attacker is within defender's attack range, apply counter-damage
-  const defenderCanCounterAttack = isTileWithinEdgeCircleRange(
-    defender.position.x, defender.position.y,
-    attacker.position.x, attacker.position.y,
-    defender.stats.attackRange,
-  );
+  // Defenders can retaliate at melee range even when they cannot initiate attacks.
+  const defenderCanCounterAttack = canUnitRetaliate(defender, attacker.position, defenderCombatant.defense, combatResult.defenderHpLost);
   const attackerTakesCounterDamage = !defenderDead && defenderCanCounterAttack;
   const attackerDamageOutcome = attackerTakesCounterDamage
     ? getUnitDamageOutcome(attacker, combatResult.attackerHpLost)
@@ -1360,7 +1471,13 @@ function resolveAttackInner(
     if (!attackerDead) {
       creditedKillIds.add(attackerId);
       recordKhyronKill(state, attackerId, defenderFaction, defenderTags, defender.stats.attackRange);
-      applyGhoulKillHeal(state, attackerId, defenderHpBeforeHit, outEvents);
+      applyGhoulKillHeal(
+        state,
+        attackerId,
+        defenderHpBeforeHit,
+        outEvents,
+        attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+      );
       grantXp(state, attackerId, XP.KILL_UNIT, suppressFloaters);
     }
     // EMBER_DEMON kill: grant crystal reward when player kills a hostile Ember Demon
@@ -1496,6 +1613,7 @@ function resolveAttackInner(
     resolveKnockback(
       state, attackerId, defenderId, knockbackDeathEffects, creditedKillIds,
       outEvents, attackerPosition, attackerFaction,
+      attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
     );
   }
 
@@ -1607,7 +1725,13 @@ function resolveAttackInner(
             position: { x: nx, y: ny },
             faction: splashTarget.faction,
           });
-          applyGhoulKillHeal(state, attackerId, splashTargetHpBeforeHit, outEvents);
+          applyGhoulKillHeal(
+            state,
+            attackerId,
+            splashTargetHpBeforeHit,
+            outEvents,
+            attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+          );
           creditedKillIds.add(attackerId);
           resolveInfestedDeath(state, splashTarget, outEvents);
         } else {
@@ -1696,7 +1820,13 @@ function resolveAttackInner(
               position: { x: cx, y: cy },
               faction: cleaveTarget.faction,
             });
-            applyGhoulKillHeal(state, attackerId, cleaveTargetHpBeforeHit, cleaveEvents);
+            applyGhoulKillHeal(
+              state,
+              attackerId,
+              cleaveTargetHpBeforeHit,
+              cleaveEvents,
+              attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+            );
           });
         } else {
           updateBerserkLatch(cleaveTarget);
@@ -1780,7 +1910,13 @@ function resolveAttackInner(
                   position: { ...behindPos },
                   faction: rearUnit.faction,
                 });
-                applyGhoulKillHeal(state, attackerId, rearUnitHpBeforeHit, pierceEvents);
+                applyGhoulKillHeal(
+                  state,
+                  attackerId,
+                  rearUnitHpBeforeHit,
+                  pierceEvents,
+                  attackerWillAdvanceToDefenderTile ? defenderPosition : undefined,
+                );
                 creditedKillIds.add(attackerId);
                 pierceDeathEffects.push(rearUnit);
               });
@@ -1804,8 +1940,9 @@ function resolveAttackInner(
       } else if (behindTile.buildingId) {
         const rearBuilding = state.buildings[behindTile.buildingId];
         if (rearBuilding) {
-          // Buildings retain their existing deferred removal and friendly-target rules.
-          const isHostileRearBuilding = rearBuilding.faction !== null && rearBuilding.faction !== attackerFaction;
+          // PIERCE only damages buildings that are valid unit-attack targets.
+          // Protected buildings still receive the lance VFX.
+          const isHostileRearBuilding = isAttackableEnemyBuilding(rearBuilding, attackerFaction, state.grid);
           if (isHostileRearBuilding) {
             const finalPierceBuildingDamage = Math.max(1, Math.round(fullPrimaryDamage * ABILITIES.PIERCE_SECONDARY_DAMAGE_MULTIPLIER));
             if (!suppressFloaters) {
@@ -1822,7 +1959,14 @@ function resolveAttackInner(
               attackerPosition: { ...attackerPosition },
               primaryDefenderPosition: { ...defenderPosition },
             });
-            rearBuilding.hp = Math.max(0, rearBuilding.hp - finalPierceBuildingDamage);
+            applyPierceBuildingDamage(
+              state,
+              rearBuilding,
+              finalPierceBuildingDamage,
+              attackerId,
+              attackerFaction,
+              suppressFloaters,
+            );
           } else {
             // Friendly rear building: no damage, but emit VFX-only so the lance renders through.
             pierceEvents?.push({
@@ -1966,12 +2110,7 @@ export function resolveBuildingAttack(
   const defenderDamageOutcome = getUnitDamageOutcome(defender, combatResult.defenderHpLost);
   const defenderDead = defenderDamageOutcome.died;
 
-  // Defender can counter-attack if it survives and building is within its attack range
-  const defenderCanCounter = isTileWithinEdgeCircleRange(
-    defender.position.x, defender.position.y,
-    building.position.x, building.position.y,
-    defender.stats.attackRange,
-  );
+  const defenderCanCounter = canUnitRetaliate(defender, building.position, defenderCombatant.defense, combatResult.defenderHpLost);
   const buildingTakesCounterDamage = !defenderDead && defenderCanCounter;
   const newBuildingHp = buildingTakesCounterDamage
     ? building.hp - combatResult.attackerHpLost
@@ -2141,6 +2280,49 @@ function applyBuildingDestroyEffect(
     tile.isRuin = true;
   }
   // DestroyBehavior.NONE / DestroyBehavior.RESOURCE: no ruin — terrain is restored naturally
+}
+
+function applyPierceBuildingDamage(
+  state: Draft<GameState>,
+  building: Building,
+  damage: number,
+  attackerId: string,
+  attackerFaction: Faction,
+  suppressFloaters?: boolean,
+): void {
+  const previousFaction = building.faction;
+  const assimilationSource = snapshotKhyronBuildingSource(building);
+  const newHp = building.hp - damage;
+  if (newHp > 0) {
+    building.hp = newHp;
+    return;
+  }
+
+  if (building.type === BuildingType.WATCHTOWER) {
+    building.hp = building.maxHp;
+    building.faction = null;
+    building.hasAttackedThisTurn = false;
+    building.specialistSlot = null;
+    building.turnCapturedByPlayer = null;
+    building.wasEnemyOwnedBeforeCapture = false;
+    if (attackerFaction === Faction.PLAYER && previousFaction === Faction.ENEMY) {
+      recordKhyronAssimilationSource(state, attackerId, assimilationSource);
+      grantXp(state, attackerId, XP.DESTROY_BUILDING, suppressFloaters);
+      state.gameStats.enemyBuildingsDestroyed += 1;
+    }
+    return;
+  }
+
+  applyBuildingDestroyEffect(state, building.id, building.position, building.destroyBehavior);
+  if (building.destroyBehavior === DestroyBehavior.RESOURCE) {
+    const tile = state.grid[building.position.y][building.position.x];
+    if (tile.status === TileStatus.CORRUPTED) tile.status = null;
+  }
+  if (attackerFaction === Faction.PLAYER && previousFaction === Faction.ENEMY) {
+    recordKhyronAssimilationSource(state, attackerId, assimilationSource);
+    grantXp(state, attackerId, XP.DESTROY_BUILDING, suppressFloaters);
+    state.gameStats.enemyBuildingsDestroyed += 1;
+  }
 }
 
 /**
@@ -2684,7 +2866,7 @@ function resolveAttackOnBuildingInner(
           // ABILITIES.PIERCE_SECONDARY_DAMAGE_MULTIPLIER × standard attack damage (pre-reduction).
           // Same fix: no building defense subtraction for the rear target.
           // Fix (12): friendly rear buildings take no damage; VFX-only event is still emitted.
-          const isHostileRearBuilding = rearBuilding.faction !== null && rearBuilding.faction !== attackerFaction;
+          const isHostileRearBuilding = isAttackableEnemyBuilding(rearBuilding, attackerFaction, state.grid);
           if (isHostileRearBuilding) {
             const finalPierceBuildingDamage = Math.max(1, Math.round(fullPrimaryDamage * ABILITIES.PIERCE_SECONDARY_DAMAGE_MULTIPLIER));
             if (!suppressFloaters) {
@@ -2701,7 +2883,14 @@ function resolveAttackOnBuildingInner(
               attackerPosition: { ...attackerPosition },
               primaryDefenderPosition: { ...buildingPosition },
             });
-            rearBuilding.hp = Math.max(0, rearBuilding.hp - finalPierceBuildingDamage);
+            applyPierceBuildingDamage(
+              state,
+              rearBuilding,
+              finalPierceBuildingDamage,
+              attackerId,
+              attackerFaction,
+              suppressFloaters,
+            );
           } else {
             // Friendly rear building: no damage, but emit VFX-only so the lance renders through.
             outEvents?.push({

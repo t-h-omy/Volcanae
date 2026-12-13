@@ -144,21 +144,22 @@ describe('Chamber Healing', () => {
     });
   });
 
-  it('skips Summoned, Mech, enemy, and full-health units, and caps healing', () => {
+  it('skips Summoned, Mech, Brandmarked, enemy, and full-health units, and caps healing', () => {
     const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 10, y: 10 }, 1);
     const summoned = makeUnit(UnitType.SKELETON, { x: 10, y: 11 }, { tags: [UnitTag.SUMMONED] });
     const mech = makeUnit(UnitType.CRYSTAL_KHYRON, { x: 11, y: 10 });
     const enemy = makeUnit(UnitType.SWORDSMAN, { x: 9, y: 10 }, { faction: Faction.ENEMY });
     const full = makeUnit(UnitType.ARCHER, { x: 10, y: 9 });
     const almostFull = makeUnit(UnitType.SPEARMAN, { x: 11, y: 11 });
-    for (const unit of [summoned, mech, enemy]) unit.stats.currentHp -= 20;
+    const branded = makeUnit(UnitType.SPEARMAN, { x: 9, y: 11 }, { tags: [UnitTag.BRANDMARKED] });
+    for (const unit of [summoned, mech, enemy, branded]) unit.stats.currentHp -= 20;
     almostFull.stats.currentHp -= 3;
 
     const { collected, events } = collect(
-      makeState([summoned, mech, enemy, full, almostFull], [chamber]),
+      makeState([summoned, mech, enemy, branded, full, almostFull], [chamber]),
     );
 
-    for (const unit of [summoned, mech, enemy, full]) {
+    for (const unit of [summoned, mech, enemy, branded, full]) {
       expect(collected.units[unit.id].stats.currentHp).toBe(unit.stats.currentHp);
     }
     expect(collected.units[almostFull.id].stats.currentHp).toBe(almostFull.stats.maxHp);

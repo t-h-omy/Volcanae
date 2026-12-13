@@ -3,7 +3,7 @@ import { isSpecialistEffectActive } from './specialistSystem';
 import { isHoldGroundActive, isToTheFrontActive } from './techAbilityRules';
 import { AbilityTag, Faction, TechFlag, UnitTag, UnitType, type GameState, type Unit } from './types';
 import { tookNoActionThisTurn } from './unitActions';
-import { cannotBeHealed, isMageUnit } from './unitTraits';
+import { cannotReceiveHealing, isMageUnit } from './unitTraits';
 
 function getEligibleAbilities(state: GameState, unit: Pick<Unit, 'type' | 'tags'>): AbilityTag[] {
   const abilities: AbilityTag[] = [];
@@ -12,7 +12,7 @@ function getEligibleAbilities(state: GameState, unit: Pick<Unit, 'type' | 'tags'
 
   if (hasTech(TechFlag.HOLD_GROUND)) abilities.push(AbilityTag.HOLD_GROUND);
   if (hasTech(TechFlag.TO_THE_FRONT)) abilities.push(AbilityTag.TO_THE_FRONT);
-  if (!cannotBeHealed(unit) && hasEffect('IDLE_HEAL')) abilities.push(AbilityTag.FIELD_CHIRURGEON);
+  if (!cannotReceiveHealing(unit) && hasEffect('IDLE_HEAL')) abilities.push(AbilityTag.FIELD_CHIRURGEON);
   if (isMageUnit(unit)) {
     if (hasTech(TechFlag.ARCANE_SHIELD)) abilities.push(AbilityTag.ARCANE_SHIELD);
     if (hasTech(TechFlag.CONCENTRATION) && !unit.tags.includes(UnitTag.CONCENTRATED)) {

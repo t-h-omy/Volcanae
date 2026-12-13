@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AI_ROW_COLUMNS, getActionCode, getOutcomeBitMask } from '../aiTrace';
+import { AI_ROW_COLUMNS, TERM_CODES, getActionCode, getOutcomeBitMask } from '../aiTrace';
 import { computeUnitAiScores, runEnemyTurn } from '../enemySystem';
-import { CRYSTAL_CAVE_CONFIG, LEVEL_UP_VALUES, MAP, UNIT_DEFINITIONS, XP } from '../gameConfig';
+import { AI_SCORING, CRYSTAL_CAVE_CONFIG, LEVEL_UP_VALUES, MAP, UNIT_DEFINITIONS, XP } from '../gameConfig';
 import { edgeCircleDistance } from '../rangeUtils';
 import { createInitialSpecialists } from '../specialistSystem';
 import { useGameStore } from '../gameStore';
@@ -140,6 +140,83 @@ function makeState(units: Unit[], buildings: Building[] = []): GameState {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('enemy PREP retaliation scoring', () => {
+  it.each([
+    ['normal counter', null, false, false, false],
+    ['no defense', null, true, false, true],
+    ['assassin', UnitTag.ASSASSIN, false, false, true],
+    ['numb', UnitTag.NUMB, false, false, true],
+    ['cover', UnitTag.COVER, false, false, true],
+    ['bloodlust', null, false, true, true],
+  ] as const)('scores %s consistently with the combat preview', (_label, tag, noDefense, bloodlust, safe) => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    attacker.tags.push(UnitTag.RANGED, UnitTag.PREP);
+    if (tag) attacker.tags.push(tag);
+    attacker.stats.attackRange = 2;
+    attacker.bloodlustAttackAvailable = bloodlust;
+    const defender = makeUnit(UnitType.RIFT_LORD, { x: 5, y: 5 });
+    defender.stats.attackRange = 2;
+    defender.stats.defense = noDefense ? 0 : 100;
+    const state = makeState([attacker, defender]);
+    const action = computeUnitAiScores(state, attacker.id, true).find(candidate => candidate.type === 'RANGED_ATTACK_UNIT');
+    const tagScore = action?.traceTerms?.find(([code]) => code === TERM_CODES.TAG)?.[1];
+    expect(tagScore).toBe(AI_SCORING.BONUS_RANGED_SAFE_ATTACK + (safe ? AI_SCORING.BONUS_PREP_UNCOUNTERABLE_TARGET : 0));
+  });
+
+  it('treats a lethal attack as uncounterable', () => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    attacker.tags.push(UnitTag.RANGED, UnitTag.PREP);
+    attacker.stats.attackRange = 2;
+    const defender = makeUnit(UnitType.RIFT_LORD, { x: 5, y: 5 });
+    defender.stats.attackRange = 2;
+    defender.stats.currentHp = 1;
+    const action = computeUnitAiScores(makeState([attacker, defender]), attacker.id, true)
+      .find(candidate => candidate.type === 'RANGED_ATTACK_UNIT');
+    expect(action?.traceTerms?.find(([code]) => code === TERM_CODES.TAG)?.[1])
+      .toBe(AI_SCORING.BONUS_RANGED_SAFE_ATTACK + AI_SCORING.BONUS_PREP_UNCOUNTERABLE_TARGET);
+  });
+});
+
+describe('enemy building counter-risk scoring', () => {
+  it.each([
+    ['surviving building', null, false, false, false, 2, false, true],
+    ['full-health assassin', UnitTag.ASSASSIN, false, false, false, 2, false, false],
+    ['wounded assassin', UnitTag.ASSASSIN, true, false, false, 2, false, true],
+    ['numb', UnitTag.NUMB, false, false, false, 2, false, false],
+    ['bloodlust', null, false, true, false, 2, false, false],
+    ['cover against ranged', UnitTag.COVER, false, false, false, 2, false, false],
+    ['cover against melee', UnitTag.COVER, false, false, false, 1, false, true],
+    ['destroyed building', null, false, false, true, 2, false, false],
+    ['out of range', null, false, false, false, 0, false, false],
+    ['shielded attacker', null, false, false, false, 2, true, false],
+  ] as const)('scores %s', (_label, tag, wounded, bloodlust, lethal, range, shielded, risk) => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 5 }, Faction.ENEMY);
+    attacker.stats.currentHp = 1;
+    if (tag) attacker.tags.push(tag);
+    attacker.bloodlustAttackAvailable = bloodlust;
+    if (shielded) attacker.arcaneShieldHp = 1000;
+    const building = makeCave({ x: 5, y: 5 });
+    building.type = BuildingType.WATCHTOWER;
+    building.maxHp = 100;
+    building.hp = lethal ? 1 : wounded ? 99 : 100;
+    building.combatStats = { attack: 20, defense: 100, attackRange: range };
+    const state = makeState([attacker], [building]);
+    const scoring = AI_SCORING as { DEATH_RISK_PENALTY: number };
+    const originalPenalty = scoring.DEATH_RISK_PENALTY;
+    scoring.DEATH_RISK_PENALTY = 100;
+    try {
+      const action = computeUnitAiScores(state, attacker.id, true).find(candidate => candidate.type === 'ATTACK_BUILDING');
+      const combatScore = action?.traceTerms?.find(([code]) => code === TERM_CODES.COMBAT)?.[1];
+      expect(combatScore).toBe(
+        (lethal ? AI_SCORING.KILL_BONUS : 0) -
+        (risk ? scoring.DEATH_RISK_PENALTY * AI_SCORING.LOW_HP_RISK_FACTOR : 0),
+      );
+    } finally {
+      scoring.DEATH_RISK_PENALTY = originalPenalty;
+    }
+  });
+});
 
 describe('enemy AI bridge capture exclusions', () => {
   it.each(['same tile', 'nearby', 'outside trigger range'])('ignores a bridge %s as a capture objective', (location) => {

@@ -128,7 +128,9 @@ describe('grave zones', () => {
   it('uses the winning overlapping zone only and emits no empty tick events', () => {
     const lava = unit('lava', UnitType.LAVA_GRUNT, { x: 5, y: 5 });
     lava.stats.currentHp -= MAGE.GRAVE_BLESSING_HEAL_PER_TURN;
-    const s = state([lava], [grave('rot', lava.position, GraveZone.EMBER_ROT, 1),
+    const branded = unit('branded', UnitType.LAVA_GRUNT, { x: 7, y: 5 }, Faction.PLAYER, [UnitTag.BRANDMARKED]);
+    branded.stats.currentHp -= MAGE.GRAVE_BLESSING_HEAL_PER_TURN;
+    const s = state([lava, branded], [grave('rot', lava.position, GraveZone.EMBER_ROT, 1),
       grave('blessing', { x: 6, y: 5 }, GraveZone.GRAVE_BLESSING, 2)]);
     const events: GameEvent[] = [];
     const result = produce(s, (draft) => {
@@ -136,7 +138,9 @@ describe('grave zones', () => {
       processGraveBlessingTick(draft, events);
     });
     expect(result.units.lava.stats.currentHp).toBe(lava.stats.maxHp);
+    expect(result.units[branded.id].stats.currentHp).toBe(branded.stats.currentHp);
     expect(events.map((event) => event.type)).toEqual(['GRAVE_BLESSING_HEALING']);
+    expect(events[0]).toMatchObject({ type: 'GRAVE_BLESSING_HEALING', heals: [{ unitId: lava.id }] });
   });
 
   it('damages lava units once across overlapping zones, regardless of faction, with protections and grouped events', () => {

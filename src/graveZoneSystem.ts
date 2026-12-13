@@ -7,7 +7,7 @@ import type { GameEvent } from './gameEvents';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { applyUnitDamage } from './unitDamage';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
-import { cannotBeHealed } from './unitTraits';
+import { cannotReceiveHealing } from './unitTraits';
 import { handleBrandmarkedUnitDeath, tryLeaveGravestone } from './combatSystem';
 import { resolveInfestedDeath } from './infestedSystem';
 
@@ -104,7 +104,7 @@ export function processGraveBlessingTick(state: Draft<GameState>, events: GameEv
   const map = getGraveZoneMap(state.buildings);
   const heals: Extract<GameEvent, { type: 'GRAVE_BLESSING_HEALING' }>['heals'] = [];
   for (const unit of Object.values(state.units).sort((a, b) => a.id.localeCompare(b.id))) {
-    if (unit.faction !== Faction.PLAYER || unit.stats.currentHp <= 0 || cannotBeHealed(unit)
+    if (unit.faction !== Faction.PLAYER || unit.stats.currentHp <= 0 || cannotReceiveHealing(unit)
       || map.get(`${unit.position.x},${unit.position.y}`)?.zone !== GraveZone.GRAVE_BLESSING) continue;
     const amount = Math.min(MAGE.GRAVE_BLESSING_HEAL_PER_TURN, unit.stats.maxHp - unit.stats.currentHp);
     if (amount <= 0) continue;

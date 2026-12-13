@@ -389,6 +389,9 @@ export const UnitTag = {
   LEAVES_GRAVESTONE: 'LEAVES_GRAVESTONE',
   /** Marked by Grave Mark; leaves a player Gravestone when it dies. */
   GRAVE_MARKED: 'GRAVE_MARKED',
+  GRAVE_CONSUME: 'GRAVE_CONSUME',
+  GRAVE_HEAL: 'GRAVE_HEAL',
+  KILL_HEAL: 'KILL_HEAL',
   /** Protected from damaging HP loss until the configured expiry turn. */
   DEATHLESS: 'DEATHLESS',
   /** Permanently turned undead; loses Summoned restrictions and Build and Capture. */

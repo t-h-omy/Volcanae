@@ -60,7 +60,7 @@ import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorrup
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
-import { getMagePath, isMageUnit } from './unitTraits';
+import { cannotReceiveHealing, getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { processPendingPortalTeleports } from './portalSystem';
@@ -83,7 +83,6 @@ import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, r
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
-import { cannotBeHealed } from './unitTraits';
 import type { GameplayResourceTransaction } from './aiTrace';
 import {
   recordCapturedGameplayResourceTransactions,
@@ -655,7 +654,8 @@ function recordCommittedGameplayLedger(
   };
   const applyUnitHealing = (id: string, amount: number): void => {
     const tracked = trackedDamageState(id);
-    if (!tracked || !Number.isFinite(amount) || amount <= 0) return;
+    if (!tracked || tracked.stats.currentHp <= 0 || tracked.tags.includes(UnitTag.BRANDMARKED)
+      || !Number.isFinite(amount) || amount <= 0) return;
     tracked.stats.currentHp = Math.min(tracked.stats.maxHp, tracked.stats.currentHp + amount);
   };
   const recordUnitHit = (
@@ -2019,9 +2019,11 @@ export const useGameStore = create<GameStore>()(
         // grantXp silently refuses the XP, so the event must carry 0 (null) to avoid a
         // display flicker where applyEvent would optimistically add XP that the resolved
         // state never granted.
-        const attackerCanReceiveXp = canGrantXp(snapshot.units[attackerId]?.type ?? '', snapshot.units[attackerId]?.xp ?? 0);
-        const defenderCanReceiveXp = canGrantXp(snapshot.units[targetId]?.type ?? '', snapshot.units[targetId]?.xp ?? 0);
-        const attackerXpGained = !defenderAfter && attackerAfter && attackerCanReceiveXp ? XP.KILL_UNIT : null;
+        const attackerXpBefore = snapshot.units[attackerId]?.xp ?? 0;
+        const defenderCanReceiveXp = canGrantXp(snapshot.units[targetId]?.type ?? '', snapshot.units[targetId]?.xp ?? 0, snapshot.units[targetId]?.tags);
+        const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
+          ? attackerAfter.xp - attackerXpBefore
+          : null;
         const defenderXpGained = !attackerAfter && defenderAfter && defenderCanReceiveXp ? XP.KILL_UNIT : null;
         const defenderSpawnBrandmarkReplacement = !!snapshot.units[targetId]?.tags.includes(UnitTag.BRANDMARKED);
         const attackerSpawnBrandmarkReplacement = !!snapshot.units[attackerId]?.tags.includes(UnitTag.BRANDMARKED);
@@ -2169,14 +2171,10 @@ export const useGameStore = create<GameStore>()(
 
         const attackerAfter = resolvedState.units[attackerId];
         const buildingAfter = resolvedState.buildings[buildingId];
-        const buildingFactionBefore = building.faction;
-        // Building was killed if destroyed or went neutral (e.g. watchtower).
-        const buildingDied = !buildingAfter || buildingAfter.faction !== buildingFactionBefore;
-        // Player attacker earns XP for destroying an enemy building.
-        // Guard against the grantXp early-return: units already at MAX_LEVEL qualifying XP
-        // receive no XP, so the event must reflect the actual granted amount.
-        const attackerCanReceiveXp = canGrantXp(snapshot.units[attackerId]?.type ?? '', snapshot.units[attackerId]?.xp ?? 0);
-        const attackerXpGained = buildingDied && attackerAfter && attackerCanReceiveXp ? XP.DESTROY_BUILDING : null;
+        const attackerXpBefore = snapshot.units[attackerId]?.xp ?? 0;
+        const attackerXpGained = attackerAfter && attackerAfter.xp > attackerXpBefore
+          ? attackerAfter.xp - attackerXpBefore
+          : null;
 
         const attackBuildingEvent: GameEvent = {
           type: 'UNIT_ATTACK_BUILDING',
@@ -2185,9 +2183,9 @@ export const useGameStore = create<GameStore>()(
           attackerPosition,
           buildingPosition,
           attackerHpLost: attackDamage?.attackerDamage ?? 0,
-          buildingHpLost: buildingAfter
-            ? buildingHpBefore - buildingAfter.hp
-            : buildingHpBefore,
+          buildingHpLost: attackDamage?.buildingDamage ?? (
+            buildingAfter ? buildingHpBefore - buildingAfter.hp : buildingHpBefore
+          ),
           attackerXpGained,
         };
 
@@ -2798,10 +2796,11 @@ export const useGameStore = create<GameStore>()(
         unit.hasConsumedGravestoneThisTurn = true;
 
         let gainedLevel: number | null = null;
-        if (unit.level < GHOUL.MAX_LEVEL) {
+        if (unit.tags.includes(UnitTag.GRAVE_CONSUME) && unit.level < GHOUL.MAX_LEVEL) {
           gainedLevel = unit.level + 1;
           applyLevelUps(state, unitId, gainedLevel, true);
-        } else {
+        }
+        if (unit.tags.includes(UnitTag.GRAVE_HEAL) && !unit.tags.includes(UnitTag.BRANDMARKED)) {
           unit.stats.currentHp = unit.stats.maxHp;
         }
         result = { x, y, healed: unit.stats.currentHp - previousHp, level: gainedLevel };
@@ -3850,7 +3849,7 @@ export const useGameStore = create<GameStore>()(
           snapshot = produce(snapshot, (draft) => {
             for (const unit of Object.values(draft.units)) {
               if (unit.faction !== Faction.PLAYER) continue;
-              if (cannotBeHealed(unit)) continue;
+              if (unit.stats.currentHp <= 0 || cannotReceiveHealing(unit)) continue;
               if (!tookNoActionThisTurn(unit)) continue;
               if (unit.stats.currentHp >= unit.stats.maxHp) continue;
               const healedAmount = Math.min(
@@ -4497,7 +4496,7 @@ export const useGameStore = create<GameStore>()(
             // XP floaters — shown here (after the kill animation) rather than during computation.
             // Also update unit.xp immediately so the xp text on the sprite reflects the gain
             // right away instead of waiting for setGameState(resolvedState) at turn end.
-            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0)) {
+            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0, attacker?.tags)) {
               if (attacker) attacker.xp += event.attackerXpGained;
               addFloater({
                 value: event.attackerXpGained,
@@ -4508,7 +4507,7 @@ export const useGameStore = create<GameStore>()(
                 floaterType: 'xp',
               });
             }
-            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0)) {
+            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0, defender?.tags)) {
               if (defender) defender.xp += event.defenderXpGained;
               addFloater({
                 value: event.defenderXpGained,
@@ -4579,7 +4578,7 @@ export const useGameStore = create<GameStore>()(
             // XP floaters — shown here rather than during computation.
             // Also update unit.xp immediately so the xp text on the sprite reflects the gain
             // right away instead of waiting for setGameState(resolvedState) at turn end.
-            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0)) {
+            if (event.attackerXpGained && canGrantXp(attacker?.type ?? '', attacker?.xp ?? 0, attacker?.tags)) {
               if (attacker) attacker.xp += event.attackerXpGained;
               addFloater({
                 value: event.attackerXpGained,
@@ -4590,7 +4589,7 @@ export const useGameStore = create<GameStore>()(
                 floaterType: 'xp',
               });
             }
-            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0)) {
+            if (event.defenderXpGained && canGrantXp(defender?.type ?? '', defender?.xp ?? 0, defender?.tags)) {
               if (defender) defender.xp += event.defenderXpGained;
               addFloater({
                 value: event.defenderXpGained,
@@ -5227,12 +5226,11 @@ export const useGameStore = create<GameStore>()(
           case 'UNIT_HEAL': {
             const healedUnit = state.units[event.unitId];
             const position = resolveUnitPresentationPosition(state.units, event.unitId, event.position);
-            if (healedUnit) {
-              healedUnit.stats.currentHp = Math.min(
-                healedUnit.stats.maxHp,
-                healedUnit.stats.currentHp + event.amount,
-              );
-            }
+            if (!healedUnit || healedUnit.stats.currentHp <= 0 || healedUnit.tags.includes(UnitTag.BRANDMARKED)) break;
+            healedUnit.stats.currentHp = Math.min(
+              healedUnit.stats.maxHp,
+              healedUnit.stats.currentHp + event.amount,
+            );
             useFloaterStore.getState().addFloater({
               value: event.amount,
               x: position.x,
@@ -5247,7 +5245,7 @@ export const useGameStore = create<GameStore>()(
           case 'GRAVE_BLESSING_HEALING': {
             for (const heal of event.heals) {
               const healedUnit = state.units[heal.unitId];
-              if (!healedUnit) continue;
+              if (!healedUnit || healedUnit.stats.currentHp <= 0 || cannotReceiveHealing(healedUnit)) continue;
               healedUnit.stats.currentHp = Math.min(
                 healedUnit.stats.maxHp,
                 healedUnit.stats.currentHp + heal.amount,
@@ -5345,8 +5343,39 @@ export const useGameStore = create<GameStore>()(
               }
             } else if (event.buildingId) {
               const pierceBuilding = state.buildings[event.buildingId];
-              if (pierceBuilding) {
-                pierceBuilding.hp = Math.max(0, pierceBuilding.hp - event.amount);
+              if (pierceBuilding && event.amount > 0) {
+                const newHp = pierceBuilding.hp - event.amount;
+                if (newHp <= 0) {
+                  if (pierceBuilding.type === BuildingType.WATCHTOWER) {
+                    pierceBuilding.hp = pierceBuilding.maxHp;
+                    pierceBuilding.faction = null;
+                    pierceBuilding.hasAttackedThisTurn = false;
+                    pierceBuilding.specialistSlot = null;
+                    pierceBuilding.turnCapturedByPlayer = null;
+                    pierceBuilding.wasEnemyOwnedBeforeCapture = false;
+                  } else if (
+                    (event.isEnemy && pierceBuilding.faction === Faction.ENEMY) ||
+                    (!event.isEnemy && pierceBuilding.faction === Faction.PLAYER)
+                  ) {
+                    const { x, y } = pierceBuilding.position;
+                    const destroyBehavior = pierceBuilding.destroyBehavior;
+                    cleanupRoostedUnits(state, event.buildingId);
+                    delete state.buildings[event.buildingId];
+                    const tile = state.grid[y][x];
+                    tile.buildingId = null;
+                    if (destroyBehavior === DestroyBehavior.STRONGHOLD_RUIN) {
+                      tile.isStrongholdRuin = true;
+                    } else if (destroyBehavior === DestroyBehavior.RUIN) {
+                      tile.isRuin = true;
+                    } else if (destroyBehavior === DestroyBehavior.RESOURCE && tile.status === TileStatus.CORRUPTED) {
+                      tile.status = null;
+                    }
+                  } else {
+                    pierceBuilding.hp = 0;
+                  }
+                } else {
+                  pierceBuilding.hp = newHp;
+                }
               }
             }
             // Skip floater for VFX-only events (amount === 0, no unit/building target).

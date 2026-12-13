@@ -138,6 +138,11 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
             if (!unit.tags.includes(tag)) unit.tags.push(tag);
           }
         }
+        if (unit.type === UnitType.GHOUL) {
+          for (const tag of [UnitTag.GRAVE_CONSUME, UnitTag.GRAVE_HEAL, UnitTag.KILL_HEAL]) {
+            if (!unit.tags.includes(tag)) unit.tags.push(tag);
+          }
+        }
       }
     }
 

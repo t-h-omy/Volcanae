@@ -101,7 +101,7 @@ function secondary(type: 'PIERCE_DAMAGE' | 'CLEAVE_DAMAGE' | 'SPLASH_DAMAGE', id
     amount: 1000, isEnemy: true, attackerPosition: { x: 1, y: 1 },
   };
   if (type === 'PIERCE_DAMAGE') {
-    return { type, ...common, buildingId: null, primaryDefenderPosition: { x: 2, y: 1 } };
+    return { type, ...common, buildingId: null, primaryDefenderPosition: { x: 3, y: 1 } };
   }
   return { type, ...common };
 }

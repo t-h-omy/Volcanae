@@ -14,12 +14,18 @@ import { t } from './i18n/i18n';
 import { useCombatAnimationStore } from './combatAnimationStore';
 import { filterTransferableTags, usesAssimilationProgression } from './khyronSystem';
 
-export function usesGravestoneProgression(unitType: string): boolean {
-  return unitType === UnitType.GHOUL;
+type ProgressionUnit = Pick<Unit, 'type'> & { tags?: readonly UnitTag[] };
+
+export function usesGravestoneProgression(unit: string | ProgressionUnit): boolean {
+  const tags = typeof unit === 'string'
+    ? UNIT_DEFINITIONS[unit as UnitType]?.tags
+    : unit.tags ?? UNIT_DEFINITIONS[unit.type as UnitType]?.tags;
+  return !!tags?.includes(UnitTag.GRAVE_CONSUME);
 }
 
-export function usesNonXpProgression(unitType: string): boolean {
-  return usesAssimilationProgression(unitType) || usesGravestoneProgression(unitType);
+export function usesNonXpProgression(unit: string | ProgressionUnit): boolean {
+  const unitType = typeof unit === 'string' ? unit : unit.type;
+  return usesAssimilationProgression(unitType) || usesGravestoneProgression(unit);
 }
 
 /**
@@ -43,13 +49,14 @@ export function computeLevelFromXp(unitType: string, xp: number): number {
 
 /** Shared readiness calculation for the level-up action, unit panel and map indicator. */
 export function getUnitTargetLevel(
-  unit: Pick<Unit, 'type' | 'faction' | 'level' | 'xp' | 'earnedAssimilationTags' | 'earnedAssimilationLevels'>,
+  unit: Pick<Unit, 'type' | 'faction' | 'level' | 'xp' | 'earnedAssimilationTags' | 'earnedAssimilationLevels' | 'tags'>,
 ): number {
   if (usesAssimilationProgression(unit.type)) {
     return unit.earnedAssimilationTags !== undefined
       ? Math.min(CRYSTAL_KHYRON.MAX_LEVEL, unit.level + (unit.earnedAssimilationLevels ?? 1))
       : unit.level;
   }
+  if (usesGravestoneProgression(unit)) return unit.level;
   return computeLevelFromXp(unit.type, unit.xp);
 }
 
@@ -85,8 +92,8 @@ export function emitLevelUpEffects(unit: Unit, totalHeal: number): void {
  * Use this at event-emit sites to avoid putting non-zero attackerXpGained /
  * defenderXpGained on events when grantXp would have silently refused the XP.
  */
-export function canGrantXp(unitType: string, currentXp: number): boolean {
-  if (usesNonXpProgression(unitType)) return false;
+export function canGrantXp(unitType: string, currentXp: number, tags?: readonly UnitTag[]): boolean {
+  if (usesNonXpProgression({ type: unitType as UnitType, tags })) return false;
   return computeLevelFromXp(unitType, currentXp) < XP.MAX_LEVEL;
 }
 
@@ -107,7 +114,7 @@ export function applyLevelUps(
   suppressEffects?: boolean,
 ): void {
   const unit = state.units[unitId];
-  if (!unit) return;
+  if (!unit || unit.stats.currentHp <= 0) return;
   const isAssimilation = usesAssimilationProgression(unit.type);
   if (isAssimilation) {
     const readyLevel = getUnitTargetLevel(unit);
@@ -200,7 +207,7 @@ export function grantXp(
   if (!unit || unit.stats.currentHp <= 0) return;
 
   // Crystal Khyron progresses only through Resonant Assimilation, never XP
-  if (usesNonXpProgression(unit.type)) return;
+  if (usesNonXpProgression(unit)) return;
 
   // Do not grant XP when the unit already qualifies for MAX_LEVEL
   if (computeLevelFromXp(unit.type, unit.xp) >= XP.MAX_LEVEL) return;
@@ -239,7 +246,7 @@ function applyPendingEnemyLevelUp(
 ): void {
   const unit = state.units[unitId];
   if (!unit || unit.faction !== Faction.ENEMY || unit.stats.currentHp <= 0) return;
-  if (usesNonXpProgression(unit.type)) return;
+  if (usesNonXpProgression(unit)) return;
   const targetLevel = computeLevelFromXp(unit.type, unit.xp);
   while (unit.level < targetLevel) {
     const previousLevel = unit.level;

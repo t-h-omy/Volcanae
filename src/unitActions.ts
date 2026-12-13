@@ -42,8 +42,8 @@ import type { ConstructionOption, ConstructionMenuOption } from './constructionS
 import { getUnitConstructionUnlockTechId } from './techSystem';
 import { canCapture } from './captureSystem';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
-import { MAP, MAGE, ABILITIES } from './gameConfig';
-import { cannotBeHealed, cannotTrade, hasArrivedThisTurn, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
+import { MAP, MAGE, GHOUL, ABILITIES } from './gameConfig';
+import { cannotBeHealed, cannotReceiveHealing, cannotTrade, hasArrivedThisTurn, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
 import { canUnitCast, getMageCastBudget } from './spellSystem';
 import { isUnitOnCorruptedTile } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
@@ -179,7 +179,10 @@ export function canUnitConsumeGravestone(
   state: GameState | Draft<GameState>,
 ): boolean {
   if (state.phase !== GamePhase.PLAYER_TURN) return false;
-  if (unit.type !== UnitType.GHOUL || unit.faction !== Faction.PLAYER) return false;
+  if (unit.faction !== Faction.PLAYER) return false;
+  const canProgress = unit.tags.includes(UnitTag.GRAVE_CONSUME) && unit.level < GHOUL.MAX_LEVEL;
+  const canHeal = unit.tags.includes(UnitTag.GRAVE_HEAL) && !unit.tags.includes(UnitTag.BRANDMARKED);
+  if (!canProgress && !canHeal) return false;
   if (unit.pinnedUntilTurn > 0 || unit.bloodlustAttackAvailable) return false;
   if (unit.hasConsumedGravestoneThisTurn || hasUnitActed(unit, state)) return false;
   const tile = state.grid[unit.position.y]?.[unit.position.x];
@@ -698,8 +701,7 @@ export function getHealTargets(
       const other = state.units[tile.unitId];
       if (!other) continue;
       if (other.faction !== unit.faction) continue;
-      if (cannotBeHealed(other)) continue;
-      if (other.tags.includes(UnitTag.BRANDMARKED)) continue;
+      if (other.stats.currentHp <= 0 || cannotReceiveHealing(other)) continue;
       if (other.stats.currentHp >= other.stats.maxHp) continue;
       targets.push(other.id);
     }
@@ -723,13 +725,13 @@ export function explainInvalidHealTarget(
   const target = state.units[tile.unitId];
   if (!target) return null;
   if (target.faction !== healer.faction) return null;
-  if (target.tags.includes(UnitTag.BRANDMARKED)) {
+  if (target.stats.currentHp > 0 && target.tags.includes(UnitTag.BRANDMARKED)) {
     return ABILITY_TARGET_REASONS.HEAL_BRANDMARKED;
   }
   if (isMech(target)) {
     return ABILITY_TARGET_REASONS.HEAL_MECH;
   }
-  if (cannotBeHealed(target)) {
+  if (target.stats.currentHp > 0 && cannotBeHealed(target)) {
     return ABILITY_TARGET_REASONS.HEAL_SUMMONED;
   }
   return null;
