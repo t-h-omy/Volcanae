@@ -12,6 +12,12 @@
 
 The export analysis guide is embedded in `analysisGuide` and documents definitions, example queries for legacy gaps, checkpoint and sampling limitations, and missing-data rules.
 
+## Export schema compatibility
+
+`meta.schemaVersion` continues to identify the AI trace schema. `meta.exportSchemaVersion` identifies export envelope version 2. The envelope distinguishes original recording version, export version, associated save format version and recorded game-version ranges. Missing version history is marked unavailable and is not reconstructed.
+
+Legacy counter totals are `null` when no deltas were observed. When a subtotal exists, its coverage and campaign-total status are explicit. Historical gameplay is unavailable when coverage is absent or partial, and old AI rows, unit definitions, flags and summaries remain preserved without inferred lifecycle history.
+
 ## Fixture measurements
 
 The deterministic fixture export is 89,679 bytes. Its nine persisted events use 4,909 bytes, while gameplay segment and boundary data use 14,256 bytes. That is about 545 serialized event bytes per commit under this fixture.
@@ -22,8 +28,8 @@ The fixture reconciles two complete turns, 12 adjacent-boundary resource checks,
 
 ## Validation run
 
-- `npm test -- --run src/__tests__/aiTraceExport.test.ts src/__tests__/aiTrace.test.ts` passed, 70 tests across 2 files.
-- `npm test` passed, 1,942 tests across 175 files.
+- `npm test -- --run src/__tests__/legacyTraceCompatibility.test.ts src/__tests__/aiTraceExport.test.ts src/__tests__/aiTrace.test.ts` passed, 76 tests across 3 files.
+- `npm test -- --run` ran 1,949 tests across 176 files. 1,948 passed and one unrelated Khyron resonance animation test failed because it observed an extra overview close/open transition.
 - `npm run lint` passed with 0 errors and 11 React hook warnings in unrelated UI components.
 - `npm run build` passed. It runs `tsc -b` followed by the Vite production build. Vite reported the existing large-chunk warning and Browserslist reported stale `caniuse-lite` data.
 
