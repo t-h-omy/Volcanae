@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.11 - Taunt guidance and combat VFX
+
+Taunt errors now highlight legal Taunt targets, blocked targets use a segmented border, and ranged attacks show weapon-specific projectiles and fire effects.
+
 ### v0.137.10 - Defection and Brandmark presentation
 
 Leash defections now show Ember Demons changing sides at the moment they defect, and Brandmark deaths stay in view through the demon's transformation and reveal.
