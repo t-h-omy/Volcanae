@@ -58,7 +58,7 @@ beforeEach(() => {
           lastCommittedEventSequence: 17,
         },
       },
-      rows: [],
+      rows: [[]],
     })]),
     filename: 'trace.json',
   });
@@ -97,7 +97,7 @@ describe('end-game data export', () => {
   it('exports only the save when recording is disabled without deleting telemetry', async () => {
     const anchor = installDownloadMocks();
     await expect(exportEndGameArchive('campaign-slot', false)).resolves.toBe('disabled');
-    expect(mocks.commit).toHaveBeenCalledWith('campaign-slot', false);
+    expect(mocks.commit).toHaveBeenCalledWith('campaign-slot');
     expect(mocks.trace).not.toHaveBeenCalled();
     expect(anchor.click).toHaveBeenCalledOnce();
     const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
@@ -110,6 +110,7 @@ describe('end-game data export', () => {
   it('includes existing telemetry only when the final checkpoint matches', async () => {
     const anchor = installDownloadMocks();
     await expect(exportEndGameArchive('campaign-slot', true)).resolves.toBe('included');
+    expect(mocks.commit).toHaveBeenCalledWith('campaign-slot');
     expect(mocks.trace).toHaveBeenCalledWith('campaign-slot', 'full');
     expect(anchor.click).toHaveBeenCalledOnce();
     const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
@@ -138,6 +139,34 @@ describe('end-game data export', () => {
     mocks.trace.mockResolvedValueOnce(null);
     await expect(exportEndGameArchive('campaign-slot', true)).resolves.toBe('unavailable');
     expect(anchor.click).toHaveBeenCalledOnce();
+  });
+
+  it('does not include a trace made only of save boundaries', async () => {
+    const anchor = installDownloadMocks();
+    mocks.trace.mockResolvedValueOnce({
+      blob: new Blob([JSON.stringify({
+        meta: {
+          checkpoint: {
+            checkpointId: 'boundary-8',
+            turn: 8,
+            phase: 'VICTORY',
+            runOutcome: 'VICTORY',
+            lastCommittedEventSequence: 17,
+          },
+        },
+        rows: [],
+        gameplay: {
+          events: [{ kind: 'SAVE_BOUNDARY', turn: 8 }],
+          coverageIntervals: [{ turn: 8, enabled: true }],
+        },
+      })]),
+      filename: 'trace.json',
+    });
+    await expect(exportEndGameArchive('campaign-slot', true)).resolves.toBe('unavailable');
+    expect(anchor.click).toHaveBeenCalledOnce();
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    expect(Object.keys(entries)).toEqual(['Campaign_8-t8-victory-save.json']);
   });
 
   it('does not present a failed save export as a successful download', async () => {

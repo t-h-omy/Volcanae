@@ -1418,7 +1418,6 @@ async function saveCorrelatedSlotNow(
 
 export async function commitEndGameExportCheckpoint(
   id: string,
-  recordingEnabled: boolean,
 ): Promise<{
   turn: number;
   phase: 'GAME_OVER' | 'VICTORY';
@@ -1427,24 +1426,43 @@ export async function commitEndGameExportCheckpoint(
   lastCommittedEventSequence: number | null;
   checkpointMatched: boolean;
 }> {
+  const pendingSave = correlatedSaveQueues.get(id);
+  if (pendingSave) await pendingSave;
   const state = getSerializableGameStateSnapshot();
   if (state.phase !== GamePhase.GAME_OVER && state.phase !== GamePhase.VICTORY) {
     throw new Error('The game has not reached a terminal state.');
   }
   const meta = await getSlotMeta(id);
-  await saveCorrelatedSlot(id, meta?.name ?? String(state.turn), state, recordingEnabled, true);
+  const traceCheckpoint = await getTraceCheckpoint(id);
+  const expectedOutcome = state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT';
+  const checkpointMatches = traceCheckpoint?.verified === true &&
+    typeof traceCheckpoint.checkpointId === 'string' &&
+    traceCheckpoint.checkpointId.trim().length > 0 &&
+    typeof traceCheckpoint.runId === 'string' &&
+    traceCheckpoint.runId.trim().length > 0 &&
+    traceCheckpoint.turn === state.turn &&
+    traceCheckpoint.phase === state.phase &&
+    traceCheckpoint.complete &&
+    traceCheckpoint.runCompleted === true &&
+    traceCheckpoint.runOutcome === expectedOutcome;
+  await saveSlotStrict({
+    id,
+    name: meta?.name ?? String(state.turn),
+    state,
+    checkpoint: checkpointMatches ? traceCheckpoint : null,
+  });
   const checkpoint = await getSlotCheckpoint(id);
   return {
     turn: state.turn,
     phase: state.phase,
-    outcome: state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT',
+    outcome: expectedOutcome,
     checkpointId: checkpoint?.checkpointId ?? null,
     lastCommittedEventSequence: checkpoint?.lastCommittedEventSequence ?? null,
     checkpointMatched: checkpoint?.verified === true &&
       checkpoint.turn === state.turn &&
       checkpoint.phase === state.phase &&
       checkpoint.runCompleted === true &&
-      checkpoint.runOutcome === (state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT'),
+      checkpoint.runOutcome === expectedOutcome,
   };
 }
 
@@ -6196,6 +6214,7 @@ registerAiTraceToggleHandler((enabled) => {
   const slotId = useMenuStore.getState().activeSaveId;
   if (!slotId) return;
   const state = getSerializableGameStateSnapshot();
+  if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) return;
   const phase = state.phase === GamePhase.PLAYER_TURN
     ? 'PLAYER'
     : state.phase === GamePhase.ENEMY_TURN

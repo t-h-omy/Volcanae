@@ -66,7 +66,7 @@ export async function exportEndGameArchive(
   if (activeExports.has(slotId)) throw new Error('An export is already in progress.');
   activeExports.add(slotId);
   try {
-    const boundary = await commitEndGameExportCheckpoint(slotId, recordingEnabled);
+    const boundary = await commitEndGameExportCheckpoint(slotId);
     const [save, meta] = await Promise.all([exportSlot(slotId), getSlotMeta(slotId)]);
     if (!save) throw new Error('The final save could not be exported.');
     const savedPayload = JSON.parse(await save.text()) as {
@@ -99,8 +99,20 @@ export async function exportEndGameArchive(
                 lastCommittedEventSequence?: number | null;
               };
             };
+            rows?: unknown[];
+            gameplay?: {
+              events?: Array<{ kind?: string; turn?: number }>;
+              coverageIntervals?: Array<{ turn?: number; enabled?: boolean | null }>;
+            };
           };
           const traceCheckpoint = tracePayload.meta?.checkpoint;
+          const hasRecordedTelemetry = (tracePayload.rows?.length ?? 0) > 0 ||
+            tracePayload.gameplay?.events?.some((event) =>
+              event.kind !== 'SAVE_BOUNDARY' &&
+              tracePayload.gameplay?.coverageIntervals?.some((interval) =>
+                interval.turn === event.turn && interval.enabled === true,
+              ),
+            ) === true;
           if (traceCheckpoint?.checkpointId === boundary.checkpointId &&
             traceCheckpoint.turn === boundary.turn &&
             traceCheckpoint.phase === boundary.phase &&
@@ -110,7 +122,8 @@ export async function exportEndGameArchive(
             savedPayload.checkpoint.turn === boundary.turn &&
             savedPayload.checkpoint.phase === boundary.phase &&
             savedPayload.checkpoint.runOutcome === boundary.outcome &&
-            savedPayload.checkpoint.lastCommittedEventSequence === boundary.lastCommittedEventSequence) {
+            savedPayload.checkpoint.lastCommittedEventSequence === boundary.lastCommittedEventSequence &&
+            hasRecordedTelemetry) {
             telemetry = trace.blob;
           }
         }
