@@ -134,6 +134,8 @@ function eventPosition(event: GameEvent): Position {
       return event.buildingPosition;
     case 'UNIT_DEATH':
       return event.position;
+    case 'UNIT_LEVEL_UP':
+      return resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
     case 'BUILDING_CAPTURE':
       return event.position;
     case 'EXPLOSION':
@@ -279,6 +281,12 @@ function isEventVisible(event: GameEvent): boolean {
       return isTileRevealed(event.attackerPosition) || isTileRevealed(event.buildingPosition);
     case 'UNIT_DEATH':
       return !isUnitUnderground(useGameStore.getState().units[event.unitId]) && isTileRevealed(event.position);
+    case 'UNIT_LEVEL_UP': {
+      const unit = useGameStore.getState().units[event.unitId];
+      return unit?.faction === Faction.ENEMY && unit.stats.currentHp > 0
+        && unit.level < event.level && !isUnitUnderground(unit)
+        && isTileRevealed(unit.position);
+    }
     case 'BUILDING_CAPTURE':
       return isTileRevealed(event.position);
     case 'EXPLOSION':
@@ -920,6 +928,8 @@ export function useAnimationEngine(): void {
     // fresh game.
     let alive = true;
     let activeRevision: number | null = null;
+    let activeLevelCleanup: (() => void) | null = null;
+    let cancelLevelWait: (() => void) | null = null;
     const cancelled = Symbol('animation engine unmounted');
     const ensureAlive = () => {
       if (!alive) throw cancelled;
@@ -1060,6 +1070,66 @@ export function useAnimationEngine(): void {
         }
 
         const visible = isEventVisible(event);
+        if (event.type === 'UNIT_LEVEL_UP') {
+          const revision = activeRevision;
+          if (visible) await panToEvent(event);
+          if (useAnimationStore.getState().queueRevision !== revision) {
+            processing = false;
+            useAnimationStore.getState().setIsAnimating(false);
+            startProcessing();
+            return;
+          }
+          const unit = useGameStore.getState().units[event.unitId];
+          const position = unit?.position ?? event.position;
+          const show = visible && isEventVisible(event);
+          useGameStore.getState().applyEvent(event, { silent: !show });
+          if (show) {
+            const durationMs = ANIMATION.ENEMY_LEVEL_UP_DURATION_MS;
+            const id = crypto.randomUUID();
+            const combat = useCombatAnimationStore.getState();
+            const flash = { type: 'XP_GAIN' } as const;
+            combat.addTileVfx({ id, x: position.x, y: position.y, variant: 'ENEMY_LEVEL_UP', durationMs });
+            if (!isReducedMotion()) combat.setUnitAnimation(event.unitId, flash);
+            const floaterId = crypto.randomUUID();
+            useFloaterStore.getState().addFloater({
+              id: floaterId,
+              value: event.level,
+              label: `⬆️ ${t('floater.levelUp', { level: event.level })}`,
+              x: position.x,
+              y: position.y,
+              isEnemy: true,
+              floaterType: 'levelup',
+              durationMs,
+            });
+            activeLevelCleanup = () => {
+              const store = useCombatAnimationStore.getState();
+              store.removeTileVfx(id);
+              if (store.unitAnimations.get(event.unitId) === flash) {
+                store.setUnitAnimation(event.unitId, null);
+              }
+              useFloaterStore.getState().removeFloater(floaterId);
+              activeLevelCleanup = null;
+            };
+            holdView(durationMs);
+            await new Promise<void>((resolve) => {
+              const timer = globalThis.setTimeout(resolve, durationMs);
+              cancelLevelWait = () => {
+                globalThis.clearTimeout(timer);
+                resolve();
+              };
+            });
+            cancelLevelWait = null;
+            ensureAlive();
+            activeLevelCleanup?.();
+            if (useAnimationStore.getState().queueRevision !== revision) {
+              processing = false;
+              useAnimationStore.getState().setIsAnimating(false);
+              startProcessing();
+              return;
+            }
+          }
+          continue;
+        }
         if (event.type === 'TILE_DAMAGE' && event.damageSource === 'TRAP') {
           resolvingScoutTrap = true;
         }
@@ -2523,7 +2593,7 @@ export function useAnimationEngine(): void {
     }
 
     // Subscribe to animation store changes; start processing when events are enqueued
-    const unsubscribe = useAnimationStore.subscribe(() => {
+    const startProcessing = () => {
       const { isAnimating, eventQueue } = useAnimationStore.getState();
       if (processing || isAnimating || eventQueue.length === 0) return;
 
@@ -2533,11 +2603,20 @@ export function useAnimationEngine(): void {
       void processQueue().catch((error: unknown) => {
         if (error !== cancelled) throw error;
       });
+    };
+    const unsubscribe = useAnimationStore.subscribe((state) => {
+      if (state.queueRevision !== activeRevision) {
+        activeLevelCleanup?.();
+        cancelLevelWait?.();
+      }
+      startProcessing();
     });
 
     return () => {
       alive = false;
       unsubscribe();
+      activeLevelCleanup?.();
+      cancelLevelWait?.();
       const store = useAnimationStore.getState();
       if (store.processingRevision === activeRevision && store.queueRevision === activeRevision) {
         store.setIsAnimating(false);

@@ -74,6 +74,8 @@ The app is configured as a Progressive Web App with:
 
 The Android back gesture and browser Back close the visually topmost popup, panel, or menu page. Within a multi-page overlay, Back returns to the parent page before closing the overlay. Forced-choice overlays consume Back without action.
 
+Visible enemy level-ups focus the camera and display a golden burst and level label before the next action.
+
 ## Scout Traps
 
 Scouts granted **Set Trap** by the Trapsmith specialist may move and then place a trap in the same turn. Setting a trap spends their action and prevents further movement. Trap selection highlights legal placement tiles in gold, including the Scout's own tile when valid, instead of showing movement previews. Triggering enemies take damage immediately on arrival; surviving non-Alert ground units are stunned and the trap is consumed.

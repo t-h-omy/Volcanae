@@ -122,6 +122,7 @@ export type TileVfxVariant =
   | 'INFESTED_DEATH_BURST'
   | 'GRAVESTONE_CONSUMED'
   | 'INVALID_ACTION'
+  | 'ENEMY_LEVEL_UP'
   | 'RESONANCE_CHARGE';
 
 export interface TileVfx {

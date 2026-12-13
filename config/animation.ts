@@ -90,6 +90,8 @@ export const ANIMATION = {
   ROOST_LOST_FLOATER_HOLD_MS: 1500,
   /** Level-up golden pulse animation duration (ms) */
   LEVEL_UP_ANIM_DURATION_MS: 1000,
+  /** Enemy level-up burst and label duration. */
+  ENEMY_LEVEL_UP_DURATION_MS: 1200,
   /** XP-gain sparkle animation duration (ms) — shorter/subtler than level-up */
   XP_GAIN_ANIM_DURATION_MS: 600,
   /** Crystal Chamber activation VFX duration (ms) */

@@ -4679,6 +4679,14 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'UNIT_LEVEL_UP': {
+            const unit = state.units[event.unitId];
+            if (!unit || unit.stats.currentHp <= 0 || unit.level >= event.level) break;
+            unit.level = event.level;
+            unit.stats = { ...event.stats };
+            break;
+          }
+
           case 'CAVE_MONSTER_KILLED': {
             // Remove the encounter entry from the live state. The encounter is
             // also removed from the resolvedState in attackUnit's produce call,

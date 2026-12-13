@@ -3,7 +3,7 @@
  * Each event describes a discrete observable action that happens outside the player turn.
  */
 
-import type { Faction, Position, BuildingType, Unit, Building, Portal } from './types';
+import type { Faction, Position, BuildingType, Unit, UnitStats, Building, Portal } from './types';
 
 export type GameEvent =
   | {
@@ -94,6 +94,15 @@ export type GameEvent =
       lostRoostBuildingType?: BuildingType;
       /** Exact tile where the live display state should immediately spawn the Brandmark replacement demon. */
       brandmarkSpawnPosition?: Position | null;
+    }
+  | {
+      /** Authoritative result of one enemy unit level-up at a simulation boundary. */
+      type: 'UNIT_LEVEL_UP';
+      unitId: string;
+      position: Position;
+      level: number;
+      stats: UnitStats;
+      hpRestored: number;
     }
   | {
       type: 'BUILDING_ATTACK';

@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ANIMATION } from '../../config/animation';
 import { useAnimationStore } from '../animationStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
+import { useFloaterStore } from '../floaterStore';
+import * as graphicsOptions from '../graphicsOptionsStore';
 import { useGameStore } from '../gameStore';
 import { useTerrainTransitionStore } from '../terrain/terrainTransitionStore';
 import { buildCaveSpecialistExclusionSet, useAnimationEngine } from '../useAnimationEngine';
@@ -72,6 +74,7 @@ describe('buildCaveSpecialistExclusionSet', () => {
       vi.useFakeTimers();
       useAnimationStore.setState(useAnimationStore.getInitialState(), true);
       useCombatAnimationStore.setState(useCombatAnimationStore.getInitialState(), true);
+      useFloaterStore.setState({ floaters: [] });
       useGameStore.setState({
         ...useGameStore.getInitialState(),
         grid: Array.from({ length: 4 }, () =>
@@ -105,6 +108,127 @@ describe('buildCaveSpecialistExclusionSet', () => {
     const resonanceDuration = overviewDuration
       + Math.max(overviewDuration, ANIMATION.RESONANCE_ORIGIN_CHARGE_MS)
       + ANIMATION.RESONANCE_NODE_IMPACT_MS;
+
+    function levelUp(level: number, position: Position = firstPosition): GameEvent {
+      return {
+        type: 'UNIT_LEVEL_UP', unitId: 'enemy', position, level,
+        stats: { currentHp: level * 10, maxHp: level * 10 } as Extract<GameEvent, { type: 'UNIT_LEVEL_UP' }>['stats'],
+        hpRestored: 10,
+      };
+    }
+
+    function enemy(position = secondPosition) {
+      useGameStore.setState({
+        units: { enemy: { id: 'enemy', faction: Faction.ENEMY, position, level: 1, stats: { currentHp: 5 } } },
+      } as unknown as Partial<GameState>);
+    }
+
+    it('waits for the live unit camera position and completes each level beat before the next action', async () => {
+      enemy();
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      const apply = useGameStore.getState().applyEvent;
+      replay([levelUp(2), levelUp(3), stun(firstPosition)]);
+      await vi.advanceTimersByTimeAsync(arrival - 1);
+      expect(camera).toHaveBeenLastCalledWith(secondPosition);
+      expect(vfx).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vfx).toHaveBeenCalledWith(expect.objectContaining({
+        variant: 'ENEMY_LEVEL_UP', x: secondPosition.x, y: secondPosition.y,
+      }));
+      expect(useFloaterStore.getState().floaters[0].label).toContain('2');
+      await vi.advanceTimersByTimeAsync(ANIMATION.ENEMY_LEVEL_UP_DURATION_MS - 1);
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(camera).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1 + arrival);
+      expect(apply).toHaveBeenCalledTimes(2);
+      expect(useFloaterStore.getState().floaters).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(ANIMATION.ENEMY_LEVEL_UP_DURATION_MS - 1);
+      expect(camera).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(camera).toHaveBeenLastCalledWith(firstPosition);
+      await vi.runAllTimersAsync();
+    });
+
+    it('applies hidden level events without camera, flash, particles or labels', async () => {
+      enemy();
+      const grid = useGameStore.getState().grid.map(row => row.map(tile => ({ ...tile, isRevealed: false })));
+      useGameStore.setState({ grid });
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      const vfx = vi.spyOn(useCombatAnimationStore.getState(), 'addTileVfx');
+      replay([levelUp(2)]);
+      await vi.runAllTimersAsync();
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledWith(levelUp(2), { silent: true });
+      expect(camera).not.toHaveBeenCalled();
+      expect(vfx).not.toHaveBeenCalled();
+      expect(useFloaterStore.getState().floaters).toHaveLength(0);
+    });
+
+    it('cleans the level effect immediately on queue interruption or unmount', async () => {
+      enemy();
+      replay([levelUp(2)]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(1);
+      expect(useFloaterStore.getState().floaters).toHaveLength(1);
+      useAnimationStore.getState().clear();
+      expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(0);
+      expect(useCombatAnimationStore.getState().unitAnimations.has('enemy')).toBe(false);
+      expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      useAnimationStore.getState().enqueue([stun(firstPosition)], useGameStore.getState());
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useGameStore.getState().applyEvent).toHaveBeenCalledWith(stun(firstPosition));
+      await vi.runAllTimersAsync();
+    });
+
+    it('cleans active level effects when the engine unmounts', async () => {
+      enemy();
+      replay([levelUp(2)]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      effects.cleanup?.();
+      effects.cleanup = undefined;
+      expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(0);
+      expect(useCombatAnimationStore.getState().unitAnimations.has('enemy')).toBe(false);
+      expect(useFloaterStore.getState().floaters).toHaveLength(0);
+      await vi.runAllTimersAsync();
+    });
+
+    it('avoids the animated unit flash in reduced motion', async () => {
+      enemy();
+      vi.spyOn(graphicsOptions, 'isReducedMotion').mockReturnValue(true);
+      replay([levelUp(2)]);
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(useCombatAnimationStore.getState().unitAnimations.has('enemy')).toBe(false);
+      expect(useFloaterStore.getState().floaters).toHaveLength(1);
+      await vi.runAllTimersAsync();
+    });
+
+    it.each([true, false])('applies the same authoritative level snapshot when revealed is %s', async (revealed) => {
+      enemy();
+      vi.mocked(useGameStore.getState().applyEvent).mockRestore();
+      if (!revealed) {
+        const grid = useGameStore.getState().grid.map(row => row.map(tile => ({ ...tile, isRevealed: false })));
+        useGameStore.setState({ grid });
+      }
+      const event = levelUp(2);
+      replay([event]);
+      await vi.advanceTimersByTimeAsync(revealed ? arrival : 0);
+      expect(useGameStore.getState().units.enemy.level).toBe(2);
+      expect(useGameStore.getState().units.enemy.stats).toEqual(
+        event.type === 'UNIT_LEVEL_UP' ? event.stats : null,
+      );
+      await vi.runAllTimersAsync();
+    });
+
+    it('does not move the camera when queue policy disables following', async () => {
+      enemy();
+      const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
+      replay([levelUp(2)], false);
+      await vi.advanceTimersByTimeAsync(ANIMATION.PRE_ACTION_IDLE_MS);
+      expect(useCombatAnimationStore.getState().tileVfx).toHaveLength(1);
+      expect(camera).not.toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+    });
 
     function stubLavaFlow() {
       const terrain = useTerrainTransitionStore.getState();

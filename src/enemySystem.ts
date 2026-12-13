@@ -14,7 +14,12 @@ import { initiateCapture, canCapture, isBuildingCapturable } from './captureSyst
 import { corruptTerrain, processMagmaSpyrAttacks, processEmberNestSpawns } from './corruptionSystem';
 import { enemyConstructBuilding } from './constructionSystem';
 import { getBridgeAt, canTraverseEdge } from './bridgeSystem';
-import { processEnemyLevelUps, grantXp, canGrantXp } from './levelSystem';
+import {
+  processEnemyLevelUps,
+  processEnemyLevelUpsAtActionBoundary,
+  grantXp,
+  canGrantXp,
+} from './levelSystem';
 import type { GameEvent } from './gameEvents';
 import {
   hasUnitActed,
@@ -3927,6 +3932,17 @@ function resolveCaveMonsterAttack(
       events.push({ type: 'CAVE_MONSTER_KILLED', monsterId: attackerId });
     }
   }
+  processEnemyProgressionBoundary(state, events);
+}
+
+function processEnemyProgressionBoundary(
+  state: Draft<GameState>,
+  events?: GameEvent[],
+): void {
+  const enemyIds = Object.values(state.units)
+    .filter((unit) => unit.faction === Faction.ENEMY)
+    .map((unit) => unit.id);
+  processEnemyLevelUpsAtActionBoundary(state, enemyIds, events);
 }
 
 /**
@@ -4376,7 +4392,7 @@ export function runEnemyTurn(
   );
   const finalState = produce(state, (draft) => {
     // 0. Process deferred enemy level-ups (XP may have been earned during player turn)
-    processEnemyLevelUps(draft);
+    processEnemyLevelUps(draft, events);
 
     // Reset the per-turn spawn counter at the start of each enemy turn
     draft.enemyUnitsSpawnedLastTurn = 0;
@@ -4451,7 +4467,10 @@ export function runEnemyTurn(
         if (currentUnit.tags.includes(UnitTag.TUNNEL)) {
           if (currentUnit.tunnelState && currentUnit.tunnelState !== 'IDLE') {
             const consumed = processTunnelTurn(draft, currentUnit.id, events);
-            if (consumed) break; // Skip normal AI turn
+            if (consumed) {
+              processEnemyProgressionBoundary(draft, events);
+              break; // Skip normal AI turn
+            }
           } else {
             const began = tryBeginTunnel(draft, currentUnit.id, events);
             if (began) break; // Skip normal AI turn (tunnel just started)
@@ -4478,6 +4497,7 @@ export function runEnemyTurn(
           i + 1,
           startThreats,
         );
+        processEnemyProgressionBoundary(draft, events);
       }
       // Sweep leashes after each enemy unit's turn to handle mage displacement
       // Pre-capture mage/demon positions before sweepLeashes mutates faction.
@@ -4526,6 +4546,7 @@ export function runEnemyTurn(
     processInfestedFactionTurn(draft, Faction.ENEMY, events);
     processEmberRotTick(draft, events);
     processCorruptedQorkDrain(draft, Faction.ENEMY, events);
+    processEnemyProgressionBoundary(draft, events);
 
     // 4. Reset enemy unit action flags for next turn
     for (const unit of Object.values(draft.units)) {
