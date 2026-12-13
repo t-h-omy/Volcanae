@@ -340,6 +340,33 @@ describe('enemy XP progression simulation boundaries', () => {
     expect(resolved.units[unit.id].level).toBe(2);
   });
 
+  it('does not resurrect a dead or removed unit when replaying a level-up event', () => {
+    const unit = makeEnemyUnit(
+      UnitType.GUARD,
+      0,
+      0,
+      UNIT_DEFINITIONS[UnitType.GUARD].levelUp[0].xpRequired,
+    );
+    const state = makeState([unit]);
+    const events: import('../gameEvents').GameEvent[] = [];
+    produce(state, (draft) => processEnemyLevelUps(draft, events));
+    const levelEvent = events[0];
+    expect(levelEvent?.type).toBe('UNIT_LEVEL_UP');
+    if (!levelEvent || levelEvent.type !== 'UNIT_LEVEL_UP') return;
+
+    useGameStore.setState({
+      units: { [unit.id]: { ...unit, stats: { ...unit.stats, currentHp: 0 } } },
+      grid: state.grid,
+    });
+    useGameStore.getState().applyEvent(levelEvent, { silent: true });
+    expect(useGameStore.getState().units[unit.id].level).toBe(1);
+    expect(useGameStore.getState().units[unit.id].stats.currentHp).toBe(0);
+
+    useGameStore.setState({ units: {} });
+    useGameStore.getState().applyEvent(levelEvent, { silent: true });
+    expect(useGameStore.getState().units[unit.id]).toBeUndefined();
+  });
+
   it('does not level a unit killed by action damage before the action boundary', () => {
     const unit = makeEnemyUnit(
       UnitType.GUARD,
