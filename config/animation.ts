@@ -257,6 +257,10 @@ export const ANIMATION = {
   EMBER_HUD_OFFSET_GRACE_MS: 400,
   /** Duration of the invalid-action red edge pulse (ms) — kept very short */
   INVALID_ACTION_VFX_MS: 250,
+  /** Duration of temporary legal-Taunt-target guidance (ms). */
+  TAUNT_GUIDANCE_MS: 2500,
+  /** Pulse cycle of the persistent blocked-Taunt target frame (ms). */
+  TAUNT_BLOCKED_PULSE_MS: 1200,
   /** Duration of the pierce connection line (ms) */
   PIERCE_LINE_MS: 320,
   /** Duration of protective-layer absorb, break and recharge effects (ms); also the cleanup timer. */
