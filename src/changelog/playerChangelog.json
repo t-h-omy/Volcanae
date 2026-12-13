@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.10",
+    "date": "2026-12-13",
+    "category": "fixed",
+    "title": "Clearer transformations",
+    "text": "Leashed demons now show their new allegiance as soon as they defect, and Brandmark deaths reveal the demon that rises."
+  },
+  {
     "version": "0.137.9",
     "date": "2026-12-13",
     "category": "fixed",

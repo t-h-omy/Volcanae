@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.10 - Defection and Brandmark presentation
+
+Leash defections now show Ember Demons changing sides at the moment they defect, and Brandmark deaths stay in view through the demon's transformation and reveal.
+
 ### v0.137.9 - Ghoul tags and Brandmark healing
 
 Ghoul gravestone progression, grave healing and kill healing are now independent transferable abilities where intended. Brandmarked units cannot receive ordinary healing, while actual level-ups still restore their HP.
