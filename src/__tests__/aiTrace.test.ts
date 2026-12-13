@@ -34,6 +34,7 @@ import {
   GamePhase,
   TileType,
   TileStatus,
+  UnitTag,
   UnitType,
 } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
@@ -661,6 +662,93 @@ describe('aiTrace recorder', () => {
     expect(exported.gameplay.ledgerSummary.legacyGameStats.eventDeltas?.unitsKilled).toBe(1);
   });
 
+  it('records counterattack and splash damage with their actual sources', async () => {
+    const slotId = 'slot_counter_splash_attribution';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    attacker.tags.push(UnitTag.SPLASH);
+    const defender = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6);
+    defender.stats.maxHp = 100;
+    defender.stats.currentHp = 100;
+    const splashTarget = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 6);
+    splashTarget.stats.maxHp = 100;
+    splashTarget.stats.currentHp = 100;
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, defender, splashTarget], buildings, turn: 8 }));
+
+    useGameStore.getState().attackUnit(attacker.id, defender.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const damage = ledger.damage as Record<string, unknown>[];
+    expect(damage).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        source: expect.objectContaining({ id: attacker.id }),
+        target: expect.objectContaining({ id: defender.id }),
+        mechanism: 'direct',
+        actualHpDeltaKnown: true,
+      }),
+      expect.objectContaining({
+        source: expect.objectContaining({ id: attacker.id }),
+        target: expect.objectContaining({ id: splashTarget.id }),
+        mechanism: 'splash',
+        actualHpDeltaKnown: true,
+      }),
+      expect.objectContaining({
+        source: expect.objectContaining({ id: defender.id }),
+        target: expect.objectContaining({ id: attacker.id }),
+        mechanism: 'counter',
+        actualHpDeltaKnown: true,
+      }),
+    ]));
+  });
+
+  it('does not count an unconfirmed unit removal as a combat kill', async () => {
+    const slotId = 'slot_unknown_unit_removal';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6);
+    const state = makeState({ units: [unit] });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(state);
+    const removedState = {
+      ...state,
+      units: {},
+      grid: state.grid.map((row) => row.map((tile) =>
+        tile.unitId === unit.id ? { ...tile, unitId: null } : tile)),
+    };
+
+    useGameStore.getState().setGameState(removedState);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect(ledger.exits).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: unit.id,
+        cause: 'unknown',
+        exitKind: 'unknown-exit',
+        creditedSource: null,
+        credited: false,
+      }),
+    ]));
+  });
+
   it('records one successful spell cast with cost and excludes a failed cast', async () => {
     const slotId = 'slot_canonical_spell';
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 7);
@@ -769,7 +857,7 @@ describe('aiTrace recorder', () => {
     expect(transactions.filter((transaction) => transaction.source === 'EMBER_DEMON_KILL')).toHaveLength(2);
     expect((ledger.action as Record<string, unknown>).cost).toBe(MAGE.SPELL_CAST_CRYSTAL_COST);
     expect(ledger.resourceStockDelta).toMatchObject({
-      arcaneCrystals: 2 * MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD - MAGE.SPELL_CAST_CRYSTAL_COST,
+      CRYSTALS: 2 * MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD - MAGE.SPELL_CAST_CRYSTAL_COST,
     });
   });
 
