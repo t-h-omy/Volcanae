@@ -962,11 +962,14 @@ function buildGameplayValidation(
       || interval.enemy !== 'complete'
       || interval.transition !== 'complete',
     );
+  const ledgerBalanceMismatch = Object.values(ledgerSummary.resourceLedger.reconciliation)
+    .some((balance) => balance.reconciliationStatus === 'discrepancy');
   const hasHardDiscrepancy =
     rosterComparisons.some((comparison) => comparison.status === 'discrepancy') ||
     unresolvedNewDeaths.length > 0 ||
     [...actionsById.values()].some((count) => count > 1) ||
     ledgerSummary.resourceLedger.commitDiscrepancies.length > 0 ||
+    ledgerBalanceMismatch ||
     boundaryResourceResiduals.some((residual) => residual.status === 'discrepancy') ||
     ledgerSummary.recruitmentLedger.reconciliation.status === 'discrepancy';
 
@@ -1487,6 +1490,36 @@ function buildGameplayValidation(
   ): boolean =>
     (firstEntitySequence.get(entityId) ?? Number.POSITIVE_INFINITY) < event.sequence ||
     (firstRegistryTurn.get(entityId) ?? Number.POSITIVE_INFINITY) < event.turn;
+  const duplicateLifecycleIssues = (['exits', 'buildingExits', 'acquisitions'] as const)
+    .flatMap((collection) => {
+      const occurrences = new Map<string, Array<{ turn: number; eventId: string; sequence: number }>>();
+      for (const event of sequencedEvents) {
+        const rows = Array.isArray(event.payload[collection])
+          ? event.payload[collection] as Array<Record<string, unknown>>
+          : [];
+        for (const row of rows) {
+          if (!isNonEmptyString(row.id)) continue;
+          const events = occurrences.get(row.id) ?? [];
+          if (!events.some((occurrence) => occurrence.sequence === event.sequence)) {
+            events.push({ turn: event.turn, eventId: event.id, sequence: event.sequence });
+          }
+          occurrences.set(row.id, events);
+        }
+      }
+      return [...occurrences.entries()]
+        .filter(([, events]) => events.length > 1)
+        .map(([entityId, events]) => ({
+          entityId,
+          collection,
+          events,
+          turn: events[events.length - 1].turn,
+          eventId: events[events.length - 1].eventId,
+          status: 'mismatch',
+          reason: collection === 'acquisitions'
+            ? 'entity-acquired-more-than-once-across-events'
+            : 'entity-exited-more-than-once-across-events',
+        }));
+    });
   for (const reference of sourceReferences) {
     if (isKnownBeforeEvent(reference.entityId, reference.event)) continue;
     referenceIssues.push({
@@ -1540,6 +1573,10 @@ function buildGameplayValidation(
       const target = rawTarget && typeof rawTarget === 'object'
         ? rawTarget as Record<string, unknown> : {};
       if (!isNonEmptyString(target.id) || isKnownBeforeEvent(target.id, event)) return [];
+      const appearsInSameEventLifecycle = (['exits', 'acquisitions', 'factionChanges', 'buildingExits'] as const)
+        .some((field) => Array.isArray(event.payload[field]) &&
+          (event.payload[field] as Array<Record<string, unknown>>)
+            .some((entry) => entry.id === target.id));
       const observedBefore = [...uniqueRosterBoundaries].reverse().find((boundary) =>
         boundary.lastCommittedEventSequence < event.sequence,
       );
@@ -1553,13 +1590,25 @@ function buildGameplayValidation(
           boundary.segmentCoverage.enemy === 'complete' &&
           boundary.segmentCoverage.transition === 'complete',
         );
+      const appearsInObservedAfterBoundary = !!observedAfter &&
+        ['units', 'buildings'].some((group) => {
+          const entries = observedAfter.state[group];
+          return Array.isArray(entries) &&
+            (entries as Array<Record<string, unknown>>).some((entry) => entry.id === target.id);
+        });
       return [{
         turn: event.turn,
         eventId: event.id,
         collection,
         entityId: target.id,
-        status: hasAuthoritativeBracketingBoundaries ? 'mismatch' : 'unverified',
-        reason: hasAuthoritativeBracketingBoundaries
+        status: hasAuthoritativeBracketingBoundaries &&
+          !appearsInSameEventLifecycle &&
+          !appearsInObservedAfterBoundary ? 'mismatch' : 'unverified',
+        reason: appearsInSameEventLifecycle
+          ? 'target-has-lifecycle-record-in-same-event'
+          : appearsInObservedAfterBoundary
+            ? 'target-present-in-observed-after-boundary'
+            : hasAuthoritativeBracketingBoundaries
           ? 'target-absent-from-complete-bracketing-boundaries-and-lifecycle'
           : 'target-not-observed-in-available-registry-or-boundaries',
       }];
@@ -1683,8 +1732,13 @@ function buildGameplayValidation(
     },
   };
   const applicableAggregationStatus = statusOf({
-    mismatches: ledgerSummary.recruitmentLedger.reconciliation.status === 'discrepancy',
-    unavailable: ledgerSummary.recruitmentLedger.reconciliation.status === 'baseline-or-checkpoint-unavailable',
+    mismatches: Object.values(aggregationMetrics).some((metric) => metric.status === 'mismatch') ||
+      ledgerSummary.recruitmentLedger.reconciliation.status === 'discrepancy',
+    unavailable: Object.values(aggregationMetrics).every((metric) => metric.status === 'unavailable'),
+    partial: Object.values(aggregationMetrics).some((metric) => metric.status === 'partial') ||
+      (Object.values(aggregationMetrics).some((metric) => metric.status === 'matched') &&
+        Object.values(aggregationMetrics).some((metric) => metric.status === 'unverified')),
+    unverified: Object.values(aggregationMetrics).some((metric) => metric.status === 'unverified'),
   });
   const dimensionResults = {
     coverage: {
@@ -1724,7 +1778,7 @@ function buildGameplayValidation(
       turns: coverageByTurn,
       requiredEventFamilies: {
         status: requiredEventFamilyStatus,
-        candidates: ['GAMEPLAY_LEDGER', 'STATE_PATCH', 'COMMITTED_EVENTS'],
+        possibleEventKinds: ['GAMEPLAY_LEDGER', 'STATE_PATCH', 'COMMITTED_EVENTS'],
         applicability: 'The trace does not encode a per-turn expected-family manifest. Phase completeness is evidence that all commits were recorded, but family absence alone cannot prove a missed event.',
       },
     },
@@ -1761,6 +1815,7 @@ function buildGameplayValidation(
       status: statusOf({
         mismatches: rosterComparisons.some((comparison) => comparison.status === 'discrepancy') ||
           unresolvedNewDeaths.length > 0 ||
+          duplicateLifecycleIssues.length > 0 ||
           exits.some((exit) => exit.exitKind !== 'death' && exit.exitKind !== 'despawn' &&
             exit.exitKind !== 'replacement' && exit.exitKind !== 'unknown-exit'),
         unavailable: rosterComparisons.length === 0,
@@ -1772,6 +1827,7 @@ function buildGameplayValidation(
       campaign: {
         comparisons: rosterComparisons,
         unresolvedDeaths: unresolvedNewDeaths,
+        duplicateLifecycleRecords: duplicateLifecycleIssues,
         historicalMissingIdentityCount: missingHistoricalIdentities.length,
       },
       segments: segments.map((segment) => ({
@@ -1805,7 +1861,8 @@ function buildGameplayValidation(
     reconciliation: {
       status: statusOf({
         mismatches: boundaryResourceResiduals.some((residual) => residual.status === 'discrepancy') ||
-          ledgerSummary.resourceLedger.commitDiscrepancies.length > 0,
+          ledgerSummary.resourceLedger.commitDiscrepancies.length > 0 ||
+          ledgerBalanceMismatch,
         unavailable: boundaryResourceResiduals.length === 0,
         partial: boundaryResourceResiduals.some((residual) => residual.status === 'unavailable'),
       }),

@@ -208,7 +208,21 @@ describe('dimensioned gameplay validation', () => {
             hpLost: 1,
             actualHpDeltaKnown: true,
           },
+          {
+            source: null,
+            sourceUnknown: true,
+            target: { id: 'same-event-target', type: 'EMBER_DEMON', faction: 'PLAYER' },
+            mechanism: 'direct',
+            hpLost: 1,
+            actualHpDeltaKnown: true,
+          },
         ],
+        acquisitions: [{
+          id: 'same-event-target',
+          type: 'EMBER_DEMON',
+          faction: 'PLAYER',
+          acquisitionKind: 'SPELL_SUMMON',
+        }],
         resourceTransactions: [{
           id: 'unknown-resource-origin',
           resource: 'IRON',
@@ -235,6 +249,7 @@ describe('dimensioned gameplay validation', () => {
       dimensions: {
         identity: { status: string; campaign: { defects: Array<Record<string, unknown>>; references: Array<Record<string, unknown>> } };
         attribution: { status: string; campaign: { issues: Array<Record<string, unknown>> } };
+        lifecycle: { status: string; campaign: { duplicateLifecycleRecords: Array<Record<string, unknown>> } };
       };
     };
     expect(validation.overallStatus).toBe('mismatch');
@@ -244,6 +259,11 @@ describe('dimensioned gameplay validation', () => {
     ]));
     expect(validation.dimensions.identity.campaign.references).toEqual(expect.arrayContaining([
       expect.objectContaining({ entityId: 'missing-target', status: 'mismatch' }),
+      expect.objectContaining({
+        entityId: 'same-event-target',
+        status: 'unverified',
+        reason: 'target-has-lifecycle-record-in-same-event',
+      }),
     ]));
     expect(validation.dimensions.attribution.status).toBe('mismatch');
     expect(validation.dimensions.attribution.campaign.issues).toEqual(expect.arrayContaining([
@@ -274,6 +294,13 @@ describe('dimensioned gameplay validation', () => {
         payload: {
           action: { actionId: 'same-action', actionKind: 'ATTACK_UNIT' },
           damage: index === 0 ? [duplicateDamage, duplicateDamage] : [],
+          exits: [{
+            id: 'victim',
+            type: 'LAVA_GRUNT',
+            faction: 'ENEMY',
+            exitKind: 'death',
+            cause: 'combat',
+          }],
           resourceTransactions: [{
             id: 'same-transaction',
             resource: 'IRON',
@@ -296,8 +323,17 @@ describe('dimensioned gameplay validation', () => {
           duplicateIdentifiers: Record<string, string[]>;
           duplicateOutcomes: Array<Record<string, unknown>>;
         };
+        lifecycle: { status: string; campaign: { duplicateLifecycleRecords: Array<Record<string, unknown>> } };
       };
     };
+    expect(validation.dimensions.lifecycle.status).toBe('mismatch');
+    expect(validation.dimensions.lifecycle.campaign.duplicateLifecycleRecords).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        entityId: 'victim',
+        collection: 'exits',
+        reason: 'entity-exited-more-than-once-across-events',
+      }),
+    ]));
     expect(validation.dimensions.identity.status).toBe('mismatch');
     expect(validation.dimensions.identity.duplicateIdentifiers).toMatchObject({
       eventIds: [expect.any(String)],
@@ -341,7 +377,13 @@ describe('dimensioned gameplay validation', () => {
       gamePhase: 'PLAYER_TURN',
       stateToken,
       lastCommittedEventSequence: 0,
-      state: { units: [], buildings: [], resources: { iron, wood: 0 }, arcaneCrystals: 0 },
+      state: {
+        units: [],
+        buildings: [],
+        resources: { iron, wood: 0 },
+        arcaneCrystals: 0,
+        gameStats: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0, unitsRecruited: 0 },
+      },
       snapshotRole,
       checkpointKind: snapshotRole === 'recording-baseline' ? 'TURN_OPENING' : 'SAVE',
       terminalCause: null,
@@ -367,13 +409,100 @@ describe('dimensioned gameplay validation', () => {
     const exported = await exportGameplayValidation(slotId);
     const validation = exported.validation as {
       dimensions: {
-        reconciliation: { status: string; campaign: { boundaryResiduals: Array<Record<string, unknown>> } };
+        reconciliation: {
+          status: string;
+          campaign: {
+            boundaryResiduals: Array<Record<string, unknown>>;
+            ledgerBalances: Record<string, { reconciliationStatus: string }>;
+          };
+        };
       };
     };
     expect(validation.dimensions.reconciliation.status).toBe('mismatch');
     expect(validation.dimensions.reconciliation.campaign.boundaryResiduals).toEqual(expect.arrayContaining([
       expect.objectContaining({ resource: 'IRON', residual: -1, status: 'discrepancy' }),
     ]));
+    const balanceOnlySlotId = 'slot_validation_balance_without_roster';
+    const balanceBoundary = (stateToken: string, iron: number, snapshotRole: 'recording-baseline' | 'checkpoint') => ({
+      turn: 1,
+      phase: 'PLAYER' as const,
+      gamePhase: 'PLAYER_TURN',
+      stateToken,
+      lastCommittedEventSequence: snapshotRole === 'recording-baseline' ? 0 : 1,
+      state: {
+        resources: { iron, wood: 0 },
+        arcaneCrystals: 0,
+        gameStats: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0, unitsRecruited: 0 },
+      },
+      snapshotRole,
+      checkpointKind: snapshotRole === 'recording-baseline' ? 'TURN_OPENING' as const : 'SAVE' as const,
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'balance-opening',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: balanceBoundary('balance-opening', 10, 'recording-baseline'),
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'GAMEPLAY_LEDGER',
+      commitId: 'balance-transaction',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {
+        resourceTransactions: [{ id: 'balance-income', resource: 'IRON', amount: 1, source: 'DEBUG' }],
+        resourceStockDelta: { IRON: 1, WOOD: 0, CRYSTALS: 0 },
+      },
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'balance-checkpoint',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: balanceBoundary('balance-checkpoint', 12, 'checkpoint'),
+    });
+    const checkpointDb = await openSaveDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = checkpointDb.transaction(SAVE.STORE_DATA, 'readwrite');
+      tx.objectStore(SAVE.STORE_DATA).put({
+        id: balanceOnlySlotId,
+        checkpoint: { checkpointId: 'balance-checkpoint', verified: true },
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    checkpointDb.close();
+    const balanceOnlyExport = await exportGameplayValidation(balanceOnlySlotId);
+    const balanceOnlyValidation = balanceOnlyExport.validation as {
+      dimensions: {
+        reconciliation: {
+          status: string;
+          campaign: {
+            boundaryResiduals: Array<Record<string, unknown>>;
+            ledgerBalances: Record<string, { reconciliationStatus: string }>;
+          };
+        };
+      };
+    };
+    expect(balanceOnlyValidation.dimensions.reconciliation.campaign.boundaryResiduals).toEqual([]);
+    expect(balanceOnlyValidation.dimensions.reconciliation.campaign.ledgerBalances.IRON.reconciliationStatus)
+      .toBe('discrepancy');
+    expect(balanceOnlyValidation.dimensions.reconciliation.status).toBe('mismatch');
 
     const legacySlotId = 'slot_validation_legacy_gap';
     await appendChunk(legacySlotId, buildChunks(legacySlotId, [row()])[0]);
@@ -1299,7 +1428,7 @@ describe('aiTrace export', () => {
       expect(exported.validation.coverage).toMatchObject({ checkpointMatched: true, terminalTurn: 2, rewinds: [] });
       expect(exported.validation).toMatchObject({
         status: 'partial-or-unavailable',
-        overallStatus: 'unverified',
+        overallStatus: 'partial',
         dimensions: {
           coverage: {
             status: 'unverified',
@@ -1308,7 +1437,7 @@ describe('aiTrace export', () => {
           },
           attribution: { status: 'matched' },
           aggregation: {
-            status: 'matched',
+            status: 'partial',
             campaign: {
               unitsRecruited: { status: 'matched' },
               unitsKilled: { status: 'unverified' },
