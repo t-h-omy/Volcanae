@@ -47,11 +47,11 @@ import { triggerSpellSfx } from './soundOptionsStore';
 import { Faction, GamePhase, BuildingType, TileType, TileStatus, Difficulty, DestroyBehavior, UnitType, UnitTag, TechFlag } from './types';
 import type { Building, GameState, Position, TechId, SpellId, Unit } from './types';
 import type { GameEvent } from './gameEvents';
-import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS, TECH } from './gameConfig';
+import { MAP, TERRAIN, POPULATION, BUILDING_DEFINITIONS, ENEMY, XP, ABILITIES, CRYSTAL_CHAMBER_CONFIG, SANCTUM_COLLAPSE, getLavaAdvanceInterval, UNIT_DEFINITIONS, MAGE, GHOUL, CRYSTALLINE_OFFSETS } from './gameConfig';
 import { RENDER } from '../config/render';
 import { ANIMATION } from '../config/animation';
 import { CAVE_SPECIALIST_ROB_REWARD_CRYSTALS } from '../config/specialists';
-import { saveSlot, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
+import { saveSlot, saveSlotStrict, loadSlot, listSlots, deleteSlot, getSlotMeta, getSlotCheckpoint, saveSeenHintsForSlot } from './saveSystem';
 import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
@@ -85,6 +85,11 @@ import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSyst
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
 import { cannotBeHealed } from './unitTraits';
 import type { GameplayResourceTransaction } from './aiTrace';
+import {
+  recordCapturedGameplayResourceTransactions,
+  recordGameplayResourceTransaction,
+  stripGameplayResourceCaptureEvents,
+} from './gameplayResourceCapture';
 
 export function hasQueuedQorkBurst(unitId: string): boolean {
   return useAnimationStore.getState().eventQueue.some((event) =>
@@ -528,7 +533,6 @@ function recordCommittedGameplayLedger(
   explicitResourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [],
   resourceSource?: string,
   resourceEntityId?: string,
-  resourceEntityKind?: string,
   resourceActionId?: string,
   resourceLedgerObserved = false,
 ): void {
@@ -553,101 +557,29 @@ function recordCommittedGameplayLedger(
   const resourceInputs: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [
     ...explicitResourceTransactions,
   ];
-  if (action?.spellId && !resourceInputs.some((transaction) => transaction.source === 'SPELL_CAST')) {
-    resourceInputs.push({
-      resource: 'CRYSTALS',
-      amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
-      source: 'SPELL_CAST',
-      entityId: action.actor.id,
-      entityKind: action.actor.entityKind,
-    });
-  }
+  recordCapturedGameplayResourceTransactions(events, resourceInputs);
   const unitsBefore = before.units ?? {};
   const unitsAfter = after.units ?? {};
-  let accountedCrystalDelta = resourceInputs
-    .filter((transaction) => transaction.resource === 'CRYSTALS')
-    .reduce((sum, transaction) => sum + transaction.amount, 0);
-  let remainingCrystalDelta = resourceStockDelta.CRYSTALS - accountedCrystalDelta;
-  const addCrystalReward = (amount: number, source: string, entityId: string | null, entityKind: string | null): void => {
-    if (remainingCrystalDelta < amount || amount <= 0) return;
-    resourceInputs.push({
-      resource: 'CRYSTALS',
-      amount,
-      source,
-      entityId,
-      entityKind,
-    });
-    remainingCrystalDelta -= amount;
-    accountedCrystalDelta += amount;
-  };
-  if (remainingCrystalDelta > 0) {
-    for (const event of events) {
-      if (event.type !== 'BUILDING_ATTACK') continue;
-      const tower = before.buildings?.[event.buildingId];
-      const defender = unitsBefore[event.defenderId];
-      if (
-        tower?.type === BuildingType.CRYSTAL_TOWER &&
-        tower.faction === Faction.PLAYER &&
-        defender?.faction === Faction.ENEMY &&
-        !unitsAfter[defender.id]
-      ) {
-        addCrystalReward(MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD, 'CRYSTAL_TOWER_KILL', tower.id, 'building');
-      }
-    }
-    if (
-      action?.actor.faction === Faction.PLAYER &&
-      action.actor.type === BuildingType.CRYSTAL_TOWER &&
-      action.target?.entityKind === 'unit' &&
-      action.target.faction === Faction.ENEMY
-    ) {
-      addCrystalReward(MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD, 'CRYSTAL_TOWER_KILL', action.actor.id, 'building');
-    }
-    for (const unit of Object.values(unitsBefore)) {
-      if (
-        !unitsAfter[unit.id] &&
-        unit.faction === Faction.ENEMY &&
-        unit.type === UnitType.EMBER_DEMON &&
-        (
-          action?.actor.faction === Faction.PLAYER ||
-          after.gameStats.unitsKilled > before.gameStats.unitsKilled ||
-          events.some((event) => event.type === 'EMBER_ROT_TICK' && event.hits.some((hit) => hit.unitId === unit.id))
-        )
-      ) {
-        addCrystalReward(MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD, 'EMBER_DEMON_KILL', unit.id, 'unit');
-      }
-    }
-    for (const building of Object.values(before.buildings ?? {})) {
-      const current = after.buildings?.[building.id];
-      if (
-        building.type === BuildingType.STRONGHOLD &&
-        building.faction !== Faction.PLAYER &&
-        current?.faction === Faction.PLAYER
-      ) {
-        addCrystalReward(TECH.CRYSTALS_ON_ZONE_STRONGHOLD, 'STRONGHOLD_CAPTURE', building.id, 'building');
-      }
-    }
-    if (after.lavaFrontRow < before.lavaFrontRow) {
-      for (const building of Object.values(before.buildings ?? {})) {
-        if (
-          building.faction === Faction.PLAYER &&
-          !after.buildings?.[building.id] &&
-          after.grid[building.position.y]?.[building.position.x]?.isLava
-        ) {
-          addCrystalReward(TECH.CRYSTALS_ON_LAVA_CONSUMPTION, 'LAVA_CONSUMPTION', building.id, 'building');
-        }
-      }
-    }
+  const accountedResourceAmounts = new Map<GameplayResourceTransaction['resource'], number>();
+  for (const transaction of resourceInputs) {
+    accountedResourceAmounts.set(
+      transaction.resource,
+      (accountedResourceAmounts.get(transaction.resource) ?? 0) + transaction.amount,
+    );
   }
-  if (resourceInputs.length === 0) {
-    resourceInputs.push(...(Object.entries(resourceStockDelta) as Array<[GameplayResourceTransaction['resource'], number]>)
-      .filter(([, amount]) => amount !== 0)
-      .map(([resource, amount]) => ({
+  for (const [resource, amount] of Object.entries(resourceStockDelta) as Array<
+    [GameplayResourceTransaction['resource'], number]
+  >) {
+    const residual = amount - (accountedResourceAmounts.get(resource) ?? 0);
+    if (residual !== 0) {
+      resourceInputs.push({
         resource,
-        amount,
-        source: resourceSource ?? (amount > 0 ? 'UNCLASSIFIED_SOURCE' : 'UNCLASSIFIED_SINK'),
-        entityId: resourceEntityId ?? action?.actor.id ?? null,
-        entityKind: resourceEntityKind ?? action?.actor.entityKind ?? null,
-      })));
+        amount: residual,
+        source: residual > 0 ? 'UNCLASSIFIED_SOURCE' : 'UNCLASSIFIED_SINK',
+        entityId: null,
+        entityKind: null,
+      });
+    }
   }
   for (const [index, transaction] of resourceInputs.entries()) {
     if (
@@ -670,13 +602,13 @@ function recordCommittedGameplayLedger(
   const buildingExits: Record<string, unknown>[] = [];
   const actionId = action?.actionId ?? null;
   const isAttack = !!action && action.actionKind.startsWith('ATTACK_');
-  const damagingSpell = !!action && ['EXPLODE', 'CRYSTAL_LIGHTNING', 'RUPTURE', 'CORRUPTED_QORK'].includes(action.spellId ?? '');
   const buildingDamageProvenance = new Map<string, { source: Record<string, unknown> | null; mechanism: string }>();
   const eventDamageBuildingIds = new Set<string>();
   const buildingDamageStateById = new Map<string, number>();
   const exitProvenance = new Map<string, { cause: string; creditedSource: Record<string, unknown> | null }>();
   const buildingExitProvenance = new Map<string, string>();
   const confirmedDeathIds = new Set<string>();
+  const despawnedUnitIds = new Set<string>();
   const eventDamageUnitIds = new Set<string>();
   const damageStateByUnitId = new Map<string, Unit>();
   let latestAttackSource: Record<string, unknown> | null = null;
@@ -782,7 +714,8 @@ function recordCommittedGameplayLedger(
       case 'PLAYER_ATTACK':
       case 'ENEMY_ATTACK': {
         latestAttackSource = unitIdentity(event.attackerId);
-        recordUnitHit(event.defenderId, event.defenderHpLost, latestAttackSource, 'direct');
+        const mechanism = event.mechanism ?? 'direct';
+        recordUnitHit(event.defenderId, event.defenderHpLost, latestAttackSource, mechanism);
         exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: latestAttackSource });
         if (event.attackerHpLost > 0) {
           const counterSource = unitIdentity(event.defenderId);
@@ -793,7 +726,7 @@ function recordCommittedGameplayLedger(
       }
       case 'BUILDING_ATTACK': {
         const source = buildingIdentity(event.buildingId);
-        recordUnitHit(event.defenderId, event.defenderHpLost, source, 'direct');
+        recordUnitHit(event.defenderId, event.defenderHpLost, source, event.mechanism ?? 'direct');
         exitProvenance.set(event.defenderId, { cause: 'combat', creditedSource: buildingIdentity(event.buildingId) });
         break;
       }
@@ -839,30 +772,35 @@ function recordCommittedGameplayLedger(
         break;
       }
       case 'SPLASH_DAMAGE': {
-        const source = action?.actor ?? latestAttackSource;
+        const source = latestAttackSource ?? (isAttack ? action?.actor ?? null : null);
         recordUnitHit(event.unitId, event.amount, source, 'splash');
         exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
         break;
       }
       case 'CLEAVE_DAMAGE': {
-        const source = action?.actor ?? latestAttackSource;
+        const source = latestAttackSource ?? (isAttack ? action?.actor ?? null : null);
         recordUnitHit(event.unitId, event.amount, source, 'cleave');
         exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
         break;
       }
       case 'PIERCE_DAMAGE':
         {
-          const source = action?.actor ?? latestAttackSource;
+          const source = latestAttackSource ?? (isAttack ? action?.actor ?? null : null);
           recordUnitHit(event.unitId, event.amount, source, 'pierce');
           if (event.unitId) exitProvenance.set(event.unitId, { cause: 'combat', creditedSource: source });
         }
         if (event.buildingId) {
           buildingDamageProvenance.set(event.buildingId, {
-            source: action?.actor ?? latestAttackSource,
+            source: latestAttackSource ?? (isAttack ? action?.actor ?? null : null),
             mechanism: 'pierce',
           });
           buildingExitProvenance.set(event.buildingId, 'combat');
-          recordBuildingHit(event.buildingId, event.amount, action?.actor ?? latestAttackSource, 'pierce');
+          recordBuildingHit(
+            event.buildingId,
+            event.amount,
+            latestAttackSource ?? (isAttack ? action?.actor ?? null : null),
+            'pierce',
+          );
         }
         break;
       case 'TILE_DAMAGE': {
@@ -938,6 +876,9 @@ function recordCommittedGameplayLedger(
         if (event.lostRoostBuildingType) {
           exitProvenance.set(event.unitId, { cause: 'life-bound', creditedSource: null });
         }
+        break;
+      case 'CAVE_MONSTER_RETREAT':
+        despawnedUnitIds.add(event.unitId);
         break;
       default:
         break;
@@ -1031,70 +972,30 @@ function recordCommittedGameplayLedger(
       const isSacrifice = action?.spellId === 'BLOOD_RUSH' && action.target?.id === id;
       const isExplodeSacrifice = action?.spellId === 'EXPLODE' && action.target?.id === id;
       const eventExit = exitProvenance.get(id);
-      const creditedSource = isSacrifice || isExplodeSacrifice
-        ? null
-        : eventExit?.cause === 'environmental'
-          ? null
-        : action
-        ? id === action.actor.id
-          ? isAttack ? action.target ?? null : null
-          : action.target?.id === id
-            ? action.actor
-            : isAttack && action.actor.entityKind === 'unit'
-              ? action.actor
-              : damagingSpell
-              ? action.actor
-              : null
-        : eventExit?.creditedSource ?? null;
-      const confirmedActionDeath = isSacrifice || isExplodeSacrifice ||
-        (isAttack && (id === action?.actor.id || id === action?.target?.id || action?.actor.entityKind === 'unit')) ||
-        (damagingSpell && !isExplodeSacrifice);
-      const confirmedDeath = confirmedActionDeath || confirmedDeathIds.has(id) || !!eventExit;
+      const confirmedDeath = confirmedDeathIds.has(id) || isSacrifice || isExplodeSacrifice;
+      const despawned = despawnedUnitIds.has(id);
+      const cause = despawned
+        ? 'despawn'
+        : confirmedDeath
+        ? isSacrifice || isExplodeSacrifice
+          ? 'sacrifice'
+          : eventExit?.cause ?? 'unknown'
+        : 'unknown';
+      const creditedSource = confirmedDeath && cause !== 'environmental' && cause !== 'life-bound'
+        ? eventExit?.creditedSource ?? null
+        : null;
       exits.push({
         id,
         type: previous.type,
         faction: previous.faction,
         turn: ledgerTurn,
         phase,
-        cause: isSacrifice || isExplodeSacrifice
-          ? 'sacrifice'
-          : eventExit?.cause === 'environmental'
-            ? eventExit.cause
-          : isAttack && (id === action?.actor.id || id === action?.target?.id)
-            ? 'combat'
-            : isAttack && action?.actor.entityKind === 'unit'
-              ? 'combat'
-            : damagingSpell
-              ? 'spell'
-              : eventExit?.cause ?? (confirmedDeathIds.has(id) ? 'unknown' : 'unknown'),
-        exitKind: confirmedDeath ? 'death' : 'unknown-exit',
+        cause,
+        exitKind: despawned ? 'despawn' : confirmedDeath ? 'death' : 'unknown-exit',
         creditedSource: creditedSource ? { ...creditedSource } : null,
         actionId,
         credited: !!creditedSource,
       });
-      if (
-        !eventDamageUnitIds.has(id) &&
-        !isSacrifice &&
-        !isExplodeSacrifice &&
-        action &&
-        (isAttack || damagingSpell)
-      ) {
-        const source = id === action.actor.id
-          ? action.target ?? null
-          : action.target?.id === id || (isAttack && action.actor.entityKind === 'unit') || damagingSpell
-            ? action.actor
-            : null;
-        damage.push({
-          actionId,
-          source: source ? { ...source } : null,
-          sourceUnknown: !source,
-          target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-          mechanism: action.spellId ? 'spell' : id === action.actor.id ? 'counter' : id === action.target?.id ? 'direct' : 'secondary',
-          hpLost: null,
-          shieldAbsorbed: null,
-          actualHpDeltaKnown: false,
-        });
-      }
       continue;
     }
     if (!previous || !current) continue;
@@ -1148,21 +1049,12 @@ function recordCommittedGameplayLedger(
     const hpLost = Math.min(Math.max(0, previous.stats.currentHp), Math.max(0, previous.stats.currentHp - current.stats.currentHp));
     const shieldAbsorbed = Math.max(0, (previous.arcaneShieldHp ?? 0) - (current.arcaneShieldHp ?? 0));
     if (!eventDamageUnitIds.has(id) && (hpLost > 0 || shieldAbsorbed > 0)) {
-      const isCounter = !action?.spellId && !!action?.target && id === action.actor.id;
-      const isPrimaryTarget = action?.target?.entityKind === 'unit' && id === action.target.id;
-      const source = isCounter
-        ? action?.target ?? null
-        : isPrimaryTarget
-          ? action?.actor ?? null
-          : damagingSpell
-            ? action?.actor ?? null
-            : null;
       damage.push({
         actionId,
-        source,
-        sourceUnknown: !source,
+        source: null,
+        sourceUnknown: true,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'unit' },
-        mechanism: isCounter ? 'counter' : isPrimaryTarget || damagingSpell ? action?.spellId ? 'spell' : 'direct' : 'unknown',
+        mechanism: 'unknown',
         hpLost,
         shieldAbsorbed,
         actualHpDeltaKnown: true,
@@ -1176,16 +1068,10 @@ function recordCommittedGameplayLedger(
     const previous = buildingsBefore[id];
     const current = buildingsAfter[id];
     if (!previous) continue;
-    const isActionTarget = action?.target?.entityKind === 'building' && action.target.id === id;
-    const isActionActor = action?.actor.entityKind === 'building' && action.actor.id === id;
     const wasNeutralized = !!current && previous.faction !== null && current.faction === null &&
       current.hp >= previous.maxHp;
     if (!current || wasNeutralized) {
-      const source = isActionActor
-        ? action?.target ?? null
-        : isActionTarget
-          ? action?.actor ?? null
-          : buildingDamageProvenance.get(id)?.source ?? null;
+      const source = buildingDamageProvenance.get(id)?.source ?? null;
       buildingExits.push({
         id,
         type: previous.type,
@@ -1194,9 +1080,7 @@ function recordCommittedGameplayLedger(
         phase,
         cause: wasNeutralized
           ? 'neutralization'
-          : isAttack && (isActionTarget || isActionActor)
-            ? 'combat'
-            : buildingExitProvenance.get(id) ?? 'unknown',
+          : buildingExitProvenance.get(id) ?? 'unknown',
         exitKind: wasNeutralized ? 'neutralization' : 'building-removal',
         creditedSource: source ? { ...source } : null,
         actionId,
@@ -1204,31 +1088,22 @@ function recordCommittedGameplayLedger(
     }
     if (eventDamageBuildingIds.has(id)) continue;
     const hpLost = !current
-      ? isAttack && (isActionTarget || isActionActor) || buildingDamageProvenance.has(id)
-        ? Math.max(0, previous.hp)
-        : 0
+      ? 0
       : previous.maxHp === current.maxHp
         ? Math.min(Math.max(0, previous.hp), Math.max(0, previous.hp - current.hp))
-        : isAttack && (isActionTarget || isActionActor)
-          ? Math.max(0, previous.hp)
-          : 0;
+        : 0;
     const finalizedBuildingLoss = wasNeutralized
       ? Math.max(0, previous.hp)
       : hpLost;
     if (finalizedBuildingLoss > 0) {
-      const isCounter = isActionActor && !!action?.target;
       const eventDamage = buildingDamageProvenance.get(id);
-      const source = isCounter
-        ? action?.target ?? null
-        : isActionTarget || isActionActor
-          ? action?.actor ?? null
-          : eventDamage?.source ?? null;
+      const source = eventDamage?.source ?? null;
       buildingDamage.push({
         actionId,
         source,
         sourceUnknown: !source,
         target: { id, type: previous.type, faction: previous.faction, entityKind: 'building' },
-        mechanism: eventDamage?.mechanism ?? (isCounter ? 'counter' : 'direct'),
+        mechanism: eventDamage?.mechanism ?? 'unknown',
         hpLost: finalizedBuildingLoss,
       });
     }
@@ -1256,7 +1131,11 @@ function recordCommittedGameplayLedger(
     payload: {
       action: action ? {
         ...action,
-        cost: action.spellId ? Math.max(0, before.arcaneCrystals - after.arcaneCrystals) : null,
+        cost: action.spellId
+          ? resourceTransactions
+            .filter((transaction) => transaction.resource === 'CRYSTALS' && transaction.source === 'SPELL_CAST')
+            .reduce((sum, transaction) => sum - Math.min(0, transaction.amount), 0)
+          : null,
       } : null,
       damage,
       buildingDamage,
@@ -1410,6 +1289,7 @@ function enqueueCommittedGameplayEvents(
   options?: { followCamera?: boolean },
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
 ): void {
+  const animationEvents = stripGameplayResourceCaptureEvents(events);
   if (!ledgerCapturedResolutionStates.has(resolvedState)) {
     recordCommittedGameplayLedger(
       getSerializableGameStateSnapshot(),
@@ -1421,19 +1301,19 @@ function enqueueCommittedGameplayEvents(
     ledgerCapturedResolutionStates.add(resolvedState);
   }
   const activeSaveId = useMenuStore.getState().activeSaveId;
-  if (activeSaveId && useDevOptionsStore.getState().recordAiTrace && events.length > 0) {
+  if (activeSaveId && useDevOptionsStore.getState().recordAiTrace && animationEvents.length > 0) {
     const stateToken = crypto.randomUUID();
     recordGameplayCommit({
       slotId: activeSaveId,
       turn: resolvedState.turn,
       phase,
       kind: 'COMMITTED_EVENTS',
-      payload: { events: jsonSnapshot(events) as unknown[] },
+      payload: { events: jsonSnapshot(animationEvents) as unknown[] },
       commitId: stateToken,
       coverage: 'partial',
     }).catch(() => undefined);
   }
-  useAnimationStore.getState().enqueue(events, resolvedState, options);
+  useAnimationStore.getState().enqueue(animationEvents, resolvedState, options);
 }
 
 function getSerializableGameStateSnapshot(): GameState {
@@ -1464,15 +1344,28 @@ function autosaveLiveGameState(): void {
 
 const correlatedSaveQueues = new Map<string, Promise<void>>();
 
-function saveCorrelatedSlot(id: string, name: string, state: GameState): Promise<void> {
+function saveCorrelatedSlot(
+  id: string,
+  name: string,
+  state: GameState,
+  recordingEnabledOverride?: boolean,
+  requireSaveSuccess = false,
+): Promise<void> {
   const previous = correlatedSaveQueues.get(id) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => saveCorrelatedSlotNow(id, name, state));
+  const next = previous.catch(() => undefined)
+    .then(() => saveCorrelatedSlotNow(id, name, state, recordingEnabledOverride, requireSaveSuccess));
   correlatedSaveQueues.set(id, next.catch(() => undefined));
   return next;
 }
 
-async function saveCorrelatedSlotNow(id: string, name: string, state: GameState): Promise<void> {
-  const recordingEnabled = useDevOptionsStore.getState().recordAiTrace;
+async function saveCorrelatedSlotNow(
+  id: string,
+  name: string,
+  state: GameState,
+  recordingEnabledOverride?: boolean,
+  requireSaveSuccess = false,
+): Promise<void> {
+  const recordingEnabled = recordingEnabledOverride ?? useDevOptionsStore.getState().recordAiTrace;
   const previousCheckpoint = await getTraceCheckpoint(id);
   const phase = state.phase === GamePhase.PLAYER_TURN
     ? 'PLAYER'
@@ -1516,10 +1409,61 @@ async function saveCorrelatedSlotNow(id: string, name: string, state: GameState)
   });
   const traceCheckpoint = await getTraceCheckpoint(id);
   const checkpoint = traceCheckpoint?.checkpointId === stateToken ? traceCheckpoint : undefined;
-  await saveSlot({ id, name, state, checkpoint });
+  if (requireSaveSuccess) await saveSlotStrict({ id, name, state, checkpoint });
+  else await saveSlot({ id, name, state, checkpoint });
   if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) {
     await sealRun(id, state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT', state.turn);
   }
+}
+
+export async function commitEndGameExportCheckpoint(
+  id: string,
+): Promise<{
+  turn: number;
+  phase: 'GAME_OVER' | 'VICTORY';
+  outcome: 'DEFEAT' | 'VICTORY';
+  checkpointId: string | null;
+  lastCommittedEventSequence: number | null;
+  checkpointMatched: boolean;
+}> {
+  const pendingSave = correlatedSaveQueues.get(id);
+  if (pendingSave) await pendingSave;
+  const state = getSerializableGameStateSnapshot();
+  if (state.phase !== GamePhase.GAME_OVER && state.phase !== GamePhase.VICTORY) {
+    throw new Error('The game has not reached a terminal state.');
+  }
+  const meta = await getSlotMeta(id);
+  const traceCheckpoint = await getTraceCheckpoint(id);
+  const expectedOutcome = state.phase === GamePhase.VICTORY ? 'VICTORY' : 'DEFEAT';
+  const checkpointMatches = traceCheckpoint?.verified === true &&
+    typeof traceCheckpoint.checkpointId === 'string' &&
+    traceCheckpoint.checkpointId.trim().length > 0 &&
+    typeof traceCheckpoint.runId === 'string' &&
+    traceCheckpoint.runId.trim().length > 0 &&
+    traceCheckpoint.turn === state.turn &&
+    traceCheckpoint.phase === state.phase &&
+    traceCheckpoint.complete &&
+    traceCheckpoint.runCompleted === true &&
+    traceCheckpoint.runOutcome === expectedOutcome;
+  await saveSlotStrict({
+    id,
+    name: meta?.name ?? String(state.turn),
+    state,
+    checkpoint: checkpointMatches ? traceCheckpoint : null,
+  });
+  const checkpoint = await getSlotCheckpoint(id);
+  return {
+    turn: state.turn,
+    phase: state.phase,
+    outcome: expectedOutcome,
+    checkpointId: checkpoint?.checkpointId ?? null,
+    lastCommittedEventSequence: checkpoint?.lastCommittedEventSequence ?? null,
+    checkpointMatched: checkpoint?.verified === true &&
+      checkpoint.turn === state.turn &&
+      checkpoint.phase === state.phase &&
+      checkpoint.runCompleted === true &&
+      checkpoint.runOutcome === expectedOutcome,
+  };
 }
 
 // ============================================================================
@@ -1569,6 +1513,8 @@ export const useGameStore = create<GameStore>()(
       skipGameplayRecording = false,
     ): void => {
       const before = get() as GameState;
+      const activeSaveId = useMenuStore.getState().activeSaveId;
+      const recording = useDevOptionsStore.getState().recordAiTrace;
       rawSet(recipe);
       if (!areOvercapacityTagsInSync(get())) {
         rawSet((state) => {
@@ -1577,8 +1523,6 @@ export const useGameStore = create<GameStore>()(
       }
       const after = get() as GameState;
       const changes = getGameplayStatePatch(before, after);
-      const activeSaveId = useMenuStore.getState().activeSaveId;
-      const recording = useDevOptionsStore.getState().recordAiTrace;
       if (!suppressGameplayTraceCapture && !skipGameplayRecording && activeSaveId && recording && Object.keys(changes).length > 0) {
         const phase = before.turn !== after.turn || before.phase !== after.phase
           ? 'TRANSITION'
@@ -1629,7 +1573,6 @@ export const useGameStore = create<GameStore>()(
           actionCommit?.resourceTransactions ?? [],
           actionCommit?.resourceSource,
           actionCommit?.resourceEntityId,
-          actionCommit?.resourceEntityKind,
           actionCommit?.resourceActionId,
           actionCommit?.resourceLedgerObserved,
         );
@@ -1738,6 +1681,8 @@ export const useGameStore = create<GameStore>()(
           enabled: recordingEnabled,
           resumed: true,
           recordingBaseline: recordingEnabled,
+          loadedRosterObserved: true,
+          checkpointAssociation: checkpoint?.verified ? 'verified' : 'unavailable',
           gamePhase: resumedState.phase,
           gameStats: { ...resumedState.gameStats },
         },
@@ -2287,10 +2232,11 @@ export const useGameStore = create<GameStore>()(
 
         // Take a plain snapshot of the current state
         const snapshot: GameState = current(state);
+        const events: GameEvent[] = [];
 
         // Compute the resolved state
         const resolvedState = produce(snapshot, (draft) => {
-          attackDamage = resolveBuildingAttack(draft, buildingId, targetId, true);
+          attackDamage = resolveBuildingAttack(draft, buildingId, targetId, true, events);
           // If the snapshot defender is a cave monster that was killed, remove its encounter entry
           if (
             snapshot.units[targetId]?.type === UnitType.CAVE_MONSTER &&
@@ -2349,7 +2295,7 @@ export const useGameStore = create<GameStore>()(
           defenderXpGained,
         };
 
-        const events: GameEvent[] = [buildingAttackEvent];
+        events.unshift(buildingAttackEvent);
 
         // Add UNIT_DEATH event if defender dies
         if (!defenderAfter) {
@@ -2511,19 +2457,22 @@ export const useGameStore = create<GameStore>()(
     },
 
     recruitUnit: (buildingId: string, unitType: UnitType) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
-        recruitUnitLogic(state, buildingId, unitType);
+        recruitUnitLogic(state, buildingId, unitType, resourceTransactions);
       }, () => ({
         resourceSource: 'RECRUITMENT',
         resourceEntityId: buildingId,
         resourceEntityKind: 'building',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
     },
 
     constructBuilding: (unitId: string, tilePos: Position, buildingType: BuildingType) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
-        constructBuildingLogic(state, unitId, tilePos, buildingType);
+        constructBuildingLogic(state, unitId, tilePos, buildingType, resourceTransactions);
         updateDiscovery(state);
         checkGameConditions(state);
       }, () => ({
@@ -2531,6 +2480,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: unitId,
         resourceEntityKind: 'unit',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
       if (buildingType === BuildingType.CRYSTAL_CHAMBER) {
         tryTriggerHint('H15_CHAMBER_RESONANCE');
@@ -2731,6 +2681,7 @@ export const useGameStore = create<GameStore>()(
 
     raiseGargoyle: (buildingId: string) => {
       let raised: { id: string; position: Position; revealed: boolean } | null = null;
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const building = state.buildings[buildingId];
         if (!building || building.type !== BuildingType.GRAVESTONE) return;
@@ -2794,6 +2745,13 @@ export const useGameStore = create<GameStore>()(
         delete state.buildings[buildingId];
 
         state.arcaneCrystals -= ABILITIES.GARGOYLE_CRYSTAL_COST;
+        recordGameplayResourceTransaction({
+          resource: 'CRYSTALS',
+          amount: -ABILITIES.GARGOYLE_CRYSTAL_COST,
+          source: 'GARGOYLE_RAISE',
+          entityId: buildingId,
+          entityKind: 'building',
+        }, resourceTransactions);
 
         if (state.selectedBuildingId === buildingId) {
           state.selectedBuildingId = null;
@@ -2815,6 +2773,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: buildingId,
         resourceEntityKind: 'building',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
       if (raised) {
         const unit = raised as { id: string; position: Position; revealed: boolean };
@@ -2983,6 +2942,7 @@ export const useGameStore = create<GameStore>()(
     },
 
     buildBridge: (unitId: string, canyonPos: { x: number; y: number }) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const unit = state.units[unitId];
         if (!unit) return;
@@ -2994,6 +2954,12 @@ export const useGameStore = create<GameStore>()(
         if (state.resources.wood < cost.wood || state.resources.iron < cost.iron) return;
         state.resources.wood -= cost.wood;
         state.resources.iron -= cost.iron;
+        if (cost.wood > 0) resourceTransactions.push({
+          resource: 'WOOD', amount: -cost.wood, source: 'CONSTRUCTION', entityId: unitId, entityKind: 'unit',
+        });
+        if (cost.iron > 0) resourceTransactions.push({
+          resource: 'IRON', amount: -cost.iron, source: 'CONSTRUCTION', entityId: unitId, entityKind: 'unit',
+        });
 
         const bridgeId = `bridge-${canyonPos.x}-${canyonPos.y}-${state.turn}`;
         const bridge = {
@@ -3045,6 +3011,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: unitId,
         resourceEntityKind: 'unit',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
     },
 
@@ -3088,6 +3055,7 @@ export const useGameStore = create<GameStore>()(
     placeTrapAt: (x: number, y: number) => {
       let placed = false;
       let trapResourceEntityId: string | null = null;
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const unitId = state.pendingTrapSetterId;
         if (!unitId) return;
@@ -3105,6 +3073,20 @@ export const useGameStore = create<GameStore>()(
 
         state.resources.wood -= ABILITIES.SCOUT_TRAP_WOOD_COST;
         state.resources.iron -= ABILITIES.SCOUT_TRAP_IRON_COST;
+        if (ABILITIES.SCOUT_TRAP_WOOD_COST > 0) resourceTransactions.push({
+          resource: 'WOOD',
+          amount: -ABILITIES.SCOUT_TRAP_WOOD_COST,
+          source: 'CONSTRUCTION',
+          entityId: unitId,
+          entityKind: 'unit',
+        });
+        if (ABILITIES.SCOUT_TRAP_IRON_COST > 0) resourceTransactions.push({
+          resource: 'IRON',
+          amount: -ABILITIES.SCOUT_TRAP_IRON_COST,
+          source: 'CONSTRUCTION',
+          entityId: unitId,
+          entityKind: 'unit',
+        });
 
         const trapId = `scout-trap-${x}-${y}-${state.turn}`;
         trapResourceEntityId = trapId;
@@ -3150,6 +3132,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: trapResourceEntityId ?? undefined,
         resourceEntityKind: 'building',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
       if (placed) {
         useFloaterStore.getState().addFloater({
@@ -3668,6 +3651,7 @@ export const useGameStore = create<GameStore>()(
     },
 
     fieldworkUnit: (unitId: string) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const unit = state.units[unitId];
         if (!unit || !canUnitFieldwork(unit)) return;
@@ -3685,6 +3669,20 @@ export const useGameStore = create<GameStore>()(
         if (state.resources.wood < outpostCost.wood || state.resources.iron < outpostCost.iron) return;
         state.resources.wood -= outpostCost.wood;
         state.resources.iron -= outpostCost.iron;
+        if (outpostCost.wood > 0) resourceTransactions.push({
+          resource: 'WOOD',
+          amount: -outpostCost.wood,
+          source: 'CONSTRUCTION',
+          entityId: unitId,
+          entityKind: 'unit',
+        });
+        if (outpostCost.iron > 0) resourceTransactions.push({
+          resource: 'IRON',
+          amount: -outpostCost.iron,
+          source: 'CONSTRUCTION',
+          entityId: unitId,
+          entityKind: 'unit',
+        });
         // Create an Outpost at the unit's position with HP based on the unit's current HP
         const newBuilding = createFieldworkOutpost({ x, y }, unit.stats.currentHp);
         // Apply FORTIFIED_GARRISON bonus to the newly created Outpost if the
@@ -3709,6 +3707,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: unitId,
         resourceEntityKind: 'unit',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
     },
 
@@ -3742,9 +3741,21 @@ export const useGameStore = create<GameStore>()(
     },
 
     grantCaveSpecialistRobReward: () => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         state.arcaneCrystals += CAVE_SPECIALIST_ROB_REWARD_CRYSTALS;
-      }, () => ({ resourceSource: 'CAVE_SPECIALIST_ROBBERY', resourceActionId: crypto.randomUUID() }));
+        recordGameplayResourceTransaction({
+          resource: 'CRYSTALS',
+          amount: CAVE_SPECIALIST_ROB_REWARD_CRYSTALS,
+          source: 'CAVE_SPECIALIST_ROBBERY',
+          entityId: null,
+          entityKind: null,
+        }, resourceTransactions);
+      }, () => ({
+        resourceSource: 'CAVE_SPECIALIST_ROBBERY',
+        resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
+      }));
     },
 
     endPlayerTurn: () => {
@@ -5575,6 +5586,9 @@ export const useGameStore = create<GameStore>()(
             break;
           }
 
+          case 'GAMEPLAY_RESOURCE_TRANSACTION':
+            break;
+
           default:
             assertNever(event);
         }
@@ -5739,18 +5753,32 @@ export const useGameStore = create<GameStore>()(
     },
 
     debugAdvanceLava: () => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
-        advanceLava(state);
+        advanceLava(state, undefined, false, resourceTransactions);
         updateDiscovery(state);
         checkGameConditions(state, 'LAVA');
-      });
+      }, () => ({
+        resourceSource: 'LAVA_CONSUMPTION',
+        resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
+      }));
     },
 
     debugAddResources: () => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         state.resources.iron += 10;
         state.resources.wood += 10;
-      }, () => ({ resourceSource: 'DEBUG', resourceActionId: crypto.randomUUID() }));
+        resourceTransactions.push(
+          { resource: 'IRON', amount: 10, source: 'DEBUG', entityId: null, entityKind: null },
+          { resource: 'WOOD', amount: 10, source: 'DEBUG', entityId: null, entityKind: null },
+        );
+      }, () => ({
+        resourceSource: 'DEBUG',
+        resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
+      }));
     },
 
     debugRevealAll: () => {
@@ -5837,9 +5865,21 @@ export const useGameStore = create<GameStore>()(
     },
 
     debugAddCrystals: () => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         state.arcaneCrystals += 5;
-      }, () => ({ resourceSource: 'DEBUG', resourceActionId: crypto.randomUUID() }));
+        recordGameplayResourceTransaction({
+          resource: 'CRYSTALS',
+          amount: 5,
+          source: 'DEBUG',
+          entityId: null,
+          entityKind: null,
+        }, resourceTransactions);
+      }, () => ({
+        resourceSource: 'DEBUG',
+        resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
+      }));
     },
 
     debugAddMarketNearNorthStronghold: () => {
@@ -5897,13 +5937,15 @@ export const useGameStore = create<GameStore>()(
     },
 
     unlockTech: (techId: TechId) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
-        unlockTechLogic(state, techId);
+        unlockTechLogic(state, techId, resourceTransactions);
       }, () => ({
         resourceSource: 'TECH',
         resourceEntityId: techId,
         resourceEntityKind: 'tech',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
     },
 
@@ -5992,6 +6034,7 @@ export const useGameStore = create<GameStore>()(
     },
 
     buyMarketSpecialist: (marketId: string, slotIndex: number, outgoingSpecialistId?: string) => {
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const unit = getMarketTrader(state, marketId);
         if (!unit) return;
@@ -6010,6 +6053,13 @@ export const useGameStore = create<GameStore>()(
         if (hasRoom) {
           // Hire: add to storage, sync effects, empty slot
           state.arcaneCrystals -= MARKET.SPECIALIST_PRICE_CRYSTAL;
+          recordGameplayResourceTransaction({
+            resource: 'CRYSTALS',
+            amount: -MARKET.SPECIALIST_PRICE_CRYSTAL,
+            source: 'MARKET_SPECIALIST',
+            entityId: marketId,
+            entityKind: 'building',
+          }, resourceTransactions);
           const specObj = state.specialists[specialistId];
           if (specObj && !state.globalSpecialistStorage.includes(specialistId)) {
             state.globalSpecialistStorage.push(specialistId);
@@ -6030,6 +6080,13 @@ export const useGameStore = create<GameStore>()(
           // Swap: remove outgoing, add incoming
           if (!state.globalSpecialistStorage.includes(outgoingSpecialistId)) return;
           state.arcaneCrystals -= MARKET.SPECIALIST_PRICE_CRYSTAL;
+          recordGameplayResourceTransaction({
+            resource: 'CRYSTALS',
+            amount: -MARKET.SPECIALIST_PRICE_CRYSTAL,
+            source: 'MARKET_SPECIALIST',
+            entityId: marketId,
+            entityKind: 'building',
+          }, resourceTransactions);
 
           // Revoke outgoing effects and un-assign
           const outIdx = state.globalSpecialistStorage.indexOf(outgoingSpecialistId);
@@ -6066,11 +6123,13 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: marketId,
         resourceEntityKind: 'building',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
     },
 
     restockMarket: (marketId: string) => {
       let position: Position | null = null;
+      const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
         const unit = getMarketTrader(state, marketId);
         if (!unit) return;
@@ -6086,6 +6145,27 @@ export const useGameStore = create<GameStore>()(
         state.resources.wood -= MARKET.RESTOCK_COST.wood;
         state.resources.iron -= MARKET.RESTOCK_COST.iron;
         state.arcaneCrystals -= MARKET.RESTOCK_COST.crystal;
+        if (MARKET.RESTOCK_COST.wood > 0) resourceTransactions.push({
+          resource: 'WOOD',
+          amount: -MARKET.RESTOCK_COST.wood,
+          source: 'MARKET_RESTOCK',
+          entityId: marketId,
+          entityKind: 'building',
+        });
+        if (MARKET.RESTOCK_COST.iron > 0) resourceTransactions.push({
+          resource: 'IRON',
+          amount: -MARKET.RESTOCK_COST.iron,
+          source: 'MARKET_RESTOCK',
+          entityId: marketId,
+          entityKind: 'building',
+        });
+        recordGameplayResourceTransaction({
+          resource: 'CRYSTALS',
+          amount: -MARKET.RESTOCK_COST.crystal,
+          source: 'MARKET_RESTOCK',
+          entityId: marketId,
+          entityKind: 'building',
+        }, resourceTransactions);
 
         // Re-roll all slots and end the trader's turn.
         restockAllSlots(state, market);
@@ -6096,6 +6176,7 @@ export const useGameStore = create<GameStore>()(
         resourceEntityId: marketId,
         resourceEntityKind: 'building',
         resourceActionId: crypto.randomUUID(),
+        resourceTransactions,
       }));
       if (position) {
         useMarketPanelStore.getState().markRestocked();
@@ -6133,6 +6214,7 @@ registerAiTraceToggleHandler((enabled) => {
   const slotId = useMenuStore.getState().activeSaveId;
   if (!slotId) return;
   const state = getSerializableGameStateSnapshot();
+  if (state.phase === GamePhase.GAME_OVER || state.phase === GamePhase.VICTORY) return;
   const phase = state.phase === GamePhase.PLAYER_TURN
     ? 'PLAYER'
     : state.phase === GamePhase.ENEMY_TURN

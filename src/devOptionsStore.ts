@@ -29,7 +29,7 @@ function loadFromStorage(): Pick<DevOptionsState, 'showAiScores' | 'showRecruiti
       return {
         showAiScores: typeof parsed.showAiScores === 'boolean' ? parsed.showAiScores : false,
         showRecruitingScores: typeof parsed.showRecruitingScores === 'boolean' ? parsed.showRecruitingScores : false,
-        recordAiTrace: typeof parsed.recordAiTrace === 'boolean' ? parsed.recordAiTrace : false,
+        recordAiTrace: typeof parsed.recordAiTrace === 'boolean' ? parsed.recordAiTrace : true,
       };
     }
   } catch {
@@ -38,7 +38,7 @@ function loadFromStorage(): Pick<DevOptionsState, 'showAiScores' | 'showRecruiti
   return {
     showAiScores: false,
     showRecruitingScores: false,
-    recordAiTrace: false,
+    recordAiTrace: true,
   };
 }
 

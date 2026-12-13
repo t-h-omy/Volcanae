@@ -112,6 +112,8 @@ function clamp(value: number, min: number, max: number): number {
  */
 function eventPosition(event: GameEvent): Position {
   switch (event.type) {
+    case 'GAMEPLAY_RESOURCE_TRANSACTION':
+      return useAnimationStore.getState().cameraTarget;
     case 'ENEMY_SPAWN':
       return event.position;
     case 'ENEMY_MOVE':
@@ -251,6 +253,8 @@ export function buildCaveSpecialistExclusionSet(
  */
 function isEventVisible(event: GameEvent): boolean {
   switch (event.type) {
+    case 'GAMEPLAY_RESOURCE_TRANSACTION':
+      return false;
     case 'ENEMY_SPAWN':
       return isTileRevealed(event.position);
     case 'ENEMY_MOVE': {

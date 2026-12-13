@@ -43,6 +43,7 @@ import type { GameEvent } from './gameEvents';
 import { castMagePortalPair, cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
 import { cannotBeHealed, isMageUnit, isMech } from './unitTraits';
 import { getRemainingActions } from './unitActions';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 import { applyGraveZone } from './graveZoneSystem';
 
 const BLOOD_RUSH_ADJACENT_OFFSETS: readonly [number, number][] = [
@@ -1892,6 +1893,13 @@ function handleCrystalLightning(
           state.gameStats.unitsKilled += 1;
           if (target.type === UnitType.EMBER_DEMON) {
             state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+            recordGameplayResourceTransaction({
+              resource: 'CRYSTALS',
+              amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+              source: 'EMBER_DEMON_KILL',
+              entityId: target.id,
+              entityKind: 'unit',
+            }, undefined, deathEvents);
           }
           if (target.type === UnitType.CAVE_MONSTER) {
             state.activeCaveEncounters = state.activeCaveEncounters.filter(
@@ -2018,7 +2026,16 @@ export function castSpell(
   // second click performs the swap. Deduct crystal only on the actual swap.
   if (spellId === 'TRANSPOSE') {
     const result = handleTranspose(state, mage, targetPosition, outEvents);
-    if (result) state.arcaneCrystals -= MAGE.SPELL_CAST_CRYSTAL_COST;
+    if (result) {
+      state.arcaneCrystals -= MAGE.SPELL_CAST_CRYSTAL_COST;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+        source: 'SPELL_CAST',
+        entityId: mage.id,
+        entityKind: 'unit',
+      }, undefined, outEvents);
+    }
     return result;
   }
 
@@ -2034,6 +2051,13 @@ export function castSpell(
     const created = castMagePortalPair(state, mageId, first, targetPosition, outEvents);
     if (created) {
       state.arcaneCrystals -= MAGE.SPELL_CAST_CRYSTAL_COST;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+        source: 'SPELL_CAST',
+        entityId: mage.id,
+        entityKind: 'unit',
+      }, undefined, outEvents);
       state.pendingMagePortalFirstPos = null;
     }
     return created;
@@ -2147,7 +2171,16 @@ export function castSpell(
     default:
       return false;
   }
-  if (success) state.arcaneCrystals -= MAGE.SPELL_CAST_CRYSTAL_COST;
+  if (success) {
+    state.arcaneCrystals -= MAGE.SPELL_CAST_CRYSTAL_COST;
+    recordGameplayResourceTransaction({
+      resource: 'CRYSTALS',
+      amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+      source: 'SPELL_CAST',
+      entityId: mage.id,
+      entityKind: 'unit',
+    }, undefined, outEvents);
+  }
   return success;
 }
 

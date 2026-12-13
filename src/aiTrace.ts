@@ -173,7 +173,7 @@ function identityFromLegacyRow(row: AiUnitRow): AiTraceUnitIdentity {
     faction: null,
     firstObservedTurn: row[3],
     spawnTurn: null,
-    spawnBuildingId: row[4],
+    spawnBuildingId: null,
     spawnBuildingKnown: false,
     spawnPosition: null,
     exitTurn: row[7] >= 0 ? row[7] : null,
@@ -231,7 +231,9 @@ export interface AiTraceChunk {
   key: string;
   slotId: string;
   turn: number;
+  gameVersion?: string;
   rows: AiRow[];
+  rowFlagNames?: string[][];
   units: AiUnitRow[];
   unitRegistry?: AiTraceUnitIdentity[];
   buildings: Array<[number, string, string]>;
@@ -263,6 +265,7 @@ export interface GameplayResourceTransaction {
   upkeepDue?: number;
   upkeepPaid?: number;
   upkeepUnpaid?: number;
+  unitTypeCounts?: Record<string, number>;
 }
 
 export interface GameplayBoundarySnapshot {
@@ -332,6 +335,7 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
   slotId: string;
   runId: string;
   gameVersion: string;
+  recordingGameVersion?: string | null;
   schemaVersion: number;
   difficulty: string;
   gridWidth: number;
@@ -363,6 +367,11 @@ export interface AiTraceMeta extends AiTraceIndexSeed {
     removedGameplayEvents: number;
     removedBoundaries: number;
   }>;
+  legacyExportSnapshot?: {
+    config?: Record<string, unknown>;
+    legend?: Record<string, unknown>;
+    unitDefs?: Array<Record<string, unknown>>;
+  };
 }
 
 export interface AiDecisionArgs {
@@ -697,6 +706,7 @@ export class AiTraceCollector {
       key: getTraceKey(this.slotId, this.turn),
       slotId: this.slotId,
       turn: this.turn,
+      gameVersion: __APP_VERSION__,
       rows: [...this.rows],
       units: [...this.pendingUnits.values()].sort((a, b) => a[0] - b[0]).map(cloneUnitRow),
       unitRegistry: [...this.pendingUnitRegistry.values()]
@@ -733,6 +743,7 @@ export function createEmptyTraceMeta(slotId: string): AiTraceMeta {
     slotId,
     runId: crypto.randomUUID(),
     gameVersion: __APP_VERSION__,
+    recordingGameVersion: __APP_VERSION__,
     schemaVersion: AI_TRACE.SCHEMA_VERSION,
     difficulty: '',
     gridWidth: 0,

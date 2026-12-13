@@ -31,6 +31,7 @@ import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSys
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
 import { cannotBeHealed } from './unitTraits';
 import { applyGhoulKillHeal, isPlayerGhoul } from './ghoulSystem';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 
 // Counter for generating unique gravestone building IDs within this module
 let combatSystemIdCounter = 0;
@@ -1365,6 +1366,13 @@ function resolveAttackInner(
     // EMBER_DEMON kill: grant crystal reward when player kills a hostile Ember Demon
     if (attackerFaction === Faction.PLAYER && defenderFaction === Faction.ENEMY && defenderType === UnitType.EMBER_DEMON) {
       state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+        source: 'EMBER_DEMON_KILL',
+        entityId: defenderId,
+        entityKind: 'unit',
+      }, undefined, outEvents);
     }
 
     // When a player unit with the right conditions dies, leave a Gravestone on their tile.
@@ -1674,6 +1682,13 @@ function resolveAttackInner(
               cleaveTarget.type === UnitType.EMBER_DEMON
             ) {
               state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+              recordGameplayResourceTransaction({
+                resource: 'CRYSTALS',
+                amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+                source: 'EMBER_DEMON_KILL',
+                entityId: cleaveTargetId,
+                entityKind: 'unit',
+              }, undefined, cleaveEvents);
             }
             cleaveEvents?.push({
               type: 'UNIT_DEATH',
@@ -1751,6 +1766,13 @@ function resolveAttackInner(
                   rearUnit.type === UnitType.EMBER_DEMON
                 ) {
                   state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+                  recordGameplayResourceTransaction({
+                    resource: 'CRYSTALS',
+                    amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+                    source: 'EMBER_DEMON_KILL',
+                    entityId: rearUnitId,
+                    entityKind: 'unit',
+                  }, undefined, pierceEvents);
                 }
                 pierceEvents?.push({
                   type: 'UNIT_DEATH',
@@ -1906,6 +1928,7 @@ export function resolveBuildingAttack(
   buildingId: string,
   defenderId: string,
   suppressFloaters?: boolean,
+  outEvents?: GameEvent[],
 ): { defenderDamage: number } | undefined {
   const building = state.buildings[buildingId];
   const defender = state.units[defenderId];
@@ -2053,12 +2076,26 @@ export function resolveBuildingAttack(
       building.type === BuildingType.CRYSTAL_TOWER
     ) {
       state.arcaneCrystals += MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: MAGE.CRYSTAL_TOWER_KILL_CRYSTAL_REWARD,
+        source: 'CRYSTAL_TOWER_KILL',
+        entityId: building.id,
+        entityKind: 'building',
+      }, undefined, outEvents);
       // Crystal floater is emitted by the animation engine AFTER the death animation.
     }
 
     // EMBER_DEMON kill: grant crystal reward when player building kills a hostile Ember Demon
     if (buildingFaction === Faction.PLAYER && defenderFaction === Faction.ENEMY && defenderType === UnitType.EMBER_DEMON) {
       state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+        source: 'EMBER_DEMON_KILL',
+        entityId: defenderId,
+        entityKind: 'unit',
+      }, undefined, outEvents);
     }
 
     // If the dead defender was standing on an enemy spawner building, set a spawn

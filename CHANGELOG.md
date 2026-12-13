@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.137.5 - Unified game data export
+
+Gameplay and AI telemetry recording is enabled by default and can be controlled from regular Options. Victory and defeat screens now export the final save and available telemetry together in one archive.
+
 ### v0.137.4 - Trace integration validation
 
 Gameplay trace exports now include machine-readable validation for coverage, roster conservation, resource balances, actions, damage, deaths and recruitment. Rewinds are retained in run metadata.

@@ -10,6 +10,8 @@ import { Faction, BuildingType, UnitTag, TechFlag } from './types';
 import { grantArcaneShieldToAllMages } from './arcaneShieldSystem';
 import { TECH_TREE, TAG_STAT_EFFECTS, computeResearchCost, POPULATION } from './gameConfig';
 import type { GameplayResourceTransaction } from './aiTrace';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
+import type { GameEvent } from './gameEvents';
 
 // ============================================================================
 // PICK GRANTS
@@ -26,15 +28,18 @@ export function grantArcaneCrystals(
   source: 'STRONGHOLD_CAPTURE' | 'LAVA_CONSUMPTION' | 'RESONANCE',
   resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
   entityId: string | null = null,
+  events?: GameEvent[],
 ): void {
   state.arcaneCrystals += amount;
-  resourceTransactions?.push({
+  const transaction = {
     resource: 'CRYSTALS',
     amount,
     source,
     entityId,
     entityKind: entityId ? 'building' : null,
-  });
+  } as const;
+  if (resourceTransactions) resourceTransactions.push(transaction);
+  else recordGameplayResourceTransaction(transaction, undefined, events);
 }
 
 // ============================================================================
@@ -66,7 +71,11 @@ export function getAvailableTechs(state: GameState | Draft<GameState>): TechId[]
  * Spends one pending pick. No-op if the node is already unlocked or
  * the player has no pending picks.
  */
-export function unlockTech(state: Draft<GameState>, techId: TechId): void {
+export function unlockTech(
+  state: Draft<GameState>,
+  techId: TechId,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
+): void {
   const nodeState = state.techNodes[techId];
   if (!nodeState || nodeState.unlocked) return;
 
@@ -83,6 +92,13 @@ export function unlockTech(state: Draft<GameState>, techId: TechId): void {
   // Mark as unlocked and spend the crystals
   nodeState.unlocked = true;
   state.arcaneCrystals -= cost;
+  recordGameplayResourceTransaction({
+    resource: 'CRYSTALS',
+    amount: -cost,
+    source: 'TECH',
+    entityId: techId,
+    entityKind: 'tech',
+  }, resourceTransactions);
 
   // Apply effects
   for (const effect of def.effects) {

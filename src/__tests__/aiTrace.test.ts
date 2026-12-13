@@ -17,6 +17,7 @@ import {
 import {
   appendChunk,
   deleteTurnsAfter,
+  flushTraceWrites,
   getTraceCheckpoint,
   getTraceStatus,
   listSealedRuns,
@@ -34,6 +35,7 @@ import {
   GamePhase,
   TileType,
   TileStatus,
+  UnitTag,
   UnitType,
 } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
@@ -661,6 +663,93 @@ describe('aiTrace recorder', () => {
     expect(exported.gameplay.ledgerSummary.legacyGameStats.eventDeltas?.unitsKilled).toBe(1);
   });
 
+  it('records counterattack and splash damage with their actual sources', async () => {
+    const slotId = 'slot_counter_splash_attribution';
+    const attacker = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 7);
+    attacker.tags.push(UnitTag.SPLASH);
+    const defender = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6);
+    defender.stats.maxHp = 100;
+    defender.stats.currentHp = 100;
+    const splashTarget = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 6);
+    splashTarget.stats.maxHp = 100;
+    splashTarget.stats.currentHp = 100;
+    const buildings = [
+      makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+      makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+    ];
+    useAnimationStore.getState().clear();
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(makeState({ units: [attacker, defender, splashTarget], buildings, turn: 8 }));
+
+    useGameStore.getState().attackUnit(attacker.id, defender.id);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    const damage = ledger.damage as Record<string, unknown>[];
+    expect(damage).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        source: expect.objectContaining({ id: attacker.id }),
+        target: expect.objectContaining({ id: defender.id }),
+        mechanism: 'direct',
+        actualHpDeltaKnown: true,
+      }),
+      expect.objectContaining({
+        source: expect.objectContaining({ id: attacker.id }),
+        target: expect.objectContaining({ id: splashTarget.id }),
+        mechanism: 'splash',
+        actualHpDeltaKnown: true,
+      }),
+      expect.objectContaining({
+        source: expect.objectContaining({ id: defender.id }),
+        target: expect.objectContaining({ id: attacker.id }),
+        mechanism: 'counter',
+        actualHpDeltaKnown: true,
+      }),
+    ]));
+  });
+
+  it('does not count an unconfirmed unit removal as a combat kill', async () => {
+    const slotId = 'slot_unknown_unit_removal';
+    const unit = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 6);
+    const state = makeState({ units: [unit] });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState(state);
+    const removedState = {
+      ...state,
+      units: {},
+      grid: state.grid.map((row) => row.map((tile) =>
+        tile.unitId === unit.id ? { ...tile, unitId: null } : tile)),
+    };
+
+    useGameStore.getState().setGameState(removedState);
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledger = run.gameplaySegments.flatMap((segment) => segment.events)
+      .find((event) => event.kind === 'GAMEPLAY_LEDGER')!.payload;
+    expect(ledger.exits).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: unit.id,
+        cause: 'unknown',
+        exitKind: 'unknown-exit',
+        creditedSource: null,
+        credited: false,
+      }),
+    ]));
+  });
+
   it('records one successful spell cast with cost and excludes a failed cast', async () => {
     const slotId = 'slot_canonical_spell';
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 7);
@@ -711,6 +800,66 @@ describe('aiTrace recorder', () => {
       .filter((event) => event.kind === 'GAMEPLAY_LEDGER')
       .flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []);
     expect(actions).toHaveLength(1);
+  });
+
+  it('records a spell cost separately from multiple crystal rewards committed by the spell', async () => {
+    const slotId = 'slot_spell_crystal_transactions';
+    const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 8);
+    const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, Faction.PLAYER, 4, 7);
+    const demons = [
+      makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 3, 7),
+      makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 5, 7),
+    ];
+    for (const demon of demons) demon.stats.currentHp = 1;
+    useDevOptionsStore.setState({ recordAiTrace: true });
+    useMenuStore.setState({ activeSaveId: slotId });
+    useGameStore.setState({
+      ...makeState({
+        units: [mage, ...demons],
+        buildings: [
+          chamber,
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 10),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1),
+        ],
+      }),
+      unlockedSpells: ['CRYSTAL_LIGHTNING'],
+      arcaneCrystals: MAGE.SPELL_CAST_CRYSTAL_COST,
+      pendingSpellCast: { mageId: mage.id, spellId: 'CRYSTAL_LIGHTNING' },
+    });
+
+    useGameStore.getState().castSpell({ x: chamber.position.x, y: chamber.position.y });
+
+    const run = await vi.waitFor(async () => {
+      const currentRun = await readRun(slotId);
+      expect(currentRun.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      return currentRun;
+    });
+    const ledgers = run.gameplaySegments.flatMap((segment) => segment.events)
+      .filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+    expect(ledgers).toHaveLength(1);
+    const ledger = ledgers[0].payload;
+    const transactions = ledger.resourceTransactions as Record<string, unknown>[];
+    expect(transactions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        resource: 'CRYSTALS',
+        amount: -MAGE.SPELL_CAST_CRYSTAL_COST,
+        source: 'SPELL_CAST',
+        entityId: mage.id,
+      }),
+      ...demons.map((demon) => expect.objectContaining({
+        resource: 'CRYSTALS',
+        amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+        source: 'EMBER_DEMON_KILL',
+        entityId: demon.id,
+      })),
+    ]));
+    expect(transactions.filter((transaction) => transaction.source === 'SPELL_CAST')).toHaveLength(1);
+    expect(transactions.filter((transaction) => transaction.source === 'EMBER_DEMON_KILL')).toHaveLength(2);
+    expect((ledger.action as Record<string, unknown>).cost).toBe(MAGE.SPELL_CAST_CRYSTAL_COST);
+    expect(ledger.resourceStockDelta).toMatchObject({
+      CRYSTALS: 2 * MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD - MAGE.SPELL_CAST_CRYSTAL_COST,
+    });
   });
 
   it('records debug resource grants and both gross legs of a market trade', async () => {
@@ -1841,22 +1990,67 @@ describe('aiTrace recorder', () => {
 
   it('persists devOptionsStore and tolerates corrupt localStorage entries', async () => {
     const first = await import('../devOptionsStore');
-    expect(first.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+    expect(first.useDevOptionsStore.getState().recordAiTrace).toBe(true);
     first.useDevOptionsStore.getState().setShowAiScores(true);
     first.useDevOptionsStore.getState().setShowRecruitingScores(true);
-    first.useDevOptionsStore.getState().setRecordAiTrace(true);
+    first.useDevOptionsStore.getState().setRecordAiTrace(false);
 
     vi.resetModules();
     const second = await import('../devOptionsStore');
     expect(second.useDevOptionsStore.getState().showAiScores).toBe(true);
     expect(second.useDevOptionsStore.getState().showRecruitingScores).toBe(true);
-    expect(second.useDevOptionsStore.getState().recordAiTrace).toBe(true);
+    expect(second.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+
+    localStorage.setItem('volcanae_dev_options', JSON.stringify({
+      showAiScores: false,
+      showRecruitingScores: false,
+      recordAiTrace: false,
+    }));
+    vi.resetModules();
+    const migratedLegacyOptOut = await import('../devOptionsStore');
+    expect(migratedLegacyOptOut.useDevOptionsStore.getState().recordAiTrace).toBe(false);
 
     localStorage.setItem('volcanae_dev_options', '{bad json');
     vi.resetModules();
     const third = await import('../devOptionsStore');
-    expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(false);
+    expect(third.useDevOptionsStore.getState().recordAiTrace).toBe(true);
     expect(third.useDevOptionsStore.getState().showAiScores).toBe(false);
+  });
+
+  it('records recording-off and re-enabled boundaries without deleting earlier trace data', async () => {
+    const slotId = 'slot_recording_toggle_lifecycle';
+    await saveSlot({ id: slotId, name: 'Toggle lifecycle', state: makeState({ turn: 4 }) });
+    useMenuStore.setState({ screen: 'GAME', panel: 'ROOT', navDir: 'forward', activeSaveId: slotId });
+    useGameStore.setState({ ...makeState({ turn: 4 }), phase: GamePhase.PLAYER_TURN });
+    useDevOptionsStore.setState({ recordAiTrace: true });
+
+    useDevOptionsStore.getState().setRecordAiTrace(false);
+    await flushTraceWrites(slotId);
+    const afterDisable = await readRun(slotId);
+    expect(afterDisable.gameplaySegments.flatMap((segment) => segment.events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'RECORDING_STATUS',
+          payload: expect.objectContaining({ enabled: false }),
+        }),
+      ]),
+    );
+    expect(afterDisable.gameplaySegments.at(-1)?.coverage.enabled).toBe(false);
+
+    useDevOptionsStore.getState().setRecordAiTrace(true);
+    await flushTraceWrites(slotId);
+    const afterEnable = await readRun(slotId);
+    expect(afterEnable.gameplaySegments.flatMap((segment) => segment.events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'RECORDING_STATUS',
+          payload: expect.objectContaining({ enabled: true, recordingBaseline: true }),
+        }),
+      ]),
+    );
+    expect(afterEnable.gameplaySegments).toHaveLength(1);
+    expect(afterEnable.gameplaySegments[0].events).toHaveLength(2);
+    expect(afterEnable.gameplaySegments[0].coverage.enabled).toBe(true);
   });
 
   it('creates a correlated initial checkpoint and explicit disabled coverage for a new run', async () => {
@@ -1895,6 +2089,272 @@ describe('aiTrace recorder', () => {
     const withTrace = runEnemyTurn(state, { trace: true, slotId: 'slot_neutral' }).finalState;
     expect(withTrace).toEqual(withoutTrace);
     randomSpy.mockRestore();
+  });
+
+  it('records a live multi-turn campaign without changing player actions or enemy simulation', async () => {
+    const slotId = 'slot_live_multiturn';
+    const seededState = (): GameState => {
+      const player = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 8, 7, { id: 'live-player' });
+      const mage = makeUnit(UnitType.CRYSTAL_MAGE, Faction.PLAYER, 4, 8, { id: 'live-mage' });
+      const weakEnemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 8, 6, { id: 'live-weak-enemy' });
+      weakEnemy.stats.currentHp = 1;
+      const enemy = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 8, 4, { id: 'live-enemy' });
+      const demons = [
+        makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 3, 7, { id: 'live-demon-a' }),
+        makeUnit(UnitType.EMBER_DEMON, Faction.ENEMY, 5, 7, { id: 'live-demon-b' }),
+      ];
+      demons.forEach((unit) => { unit.stats.currentHp = 1; });
+      const barracks = makeBuilding(BuildingType.BARRACKS, Faction.PLAYER, 2, 2, { id: 'live-barracks' });
+      const farm = makeBuilding(BuildingType.FARM, Faction.PLAYER, 4, 2, {
+        id: 'live-farm',
+        populationCount: 10,
+      });
+      const state = makeState({
+        units: [player, mage, weakEnemy, enemy, ...demons],
+        buildings: [
+          barracks,
+          farm,
+          makeBuilding(BuildingType.CRYSTAL_CHAMBER, Faction.PLAYER, 4, 7, { id: 'live-chamber' }),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.PLAYER, 4, 12, { id: 'live-player-stronghold' }),
+          makeBuilding(BuildingType.STRONGHOLD, Faction.ENEMY, 4, 1, { id: 'live-enemy-stronghold' }),
+        ],
+        turn: 1,
+      });
+      state.resources = { iron: 100, wood: 100 };
+      state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST;
+      state.unlockedSpells = ['CRYSTAL_LIGHTNING'];
+      state.spawnFreezeUntilTurn = 100;
+      state.turnsUntilLavaAdvance = 10;
+      return state;
+    };
+    const outcomeSnapshots: Array<{
+      phase: GamePhase;
+      turn: number;
+      units: GameState['units'];
+      buildings: GameState['buildings'];
+      grid: GameState['grid'];
+      resources: GameState['resources'];
+      crystals: number;
+      gameStats: GameState['gameStats'];
+      ember: number;
+      lavaFrontRow: number;
+      turnsUntilLavaAdvance: number;
+      gameOverCause: GameState['gameOverCause'];
+    }> = [];
+    const recruitmentCost = getUnitRecruitCost(seededState(), UnitType.SPEARMAN)!;
+    let randomState = 0x51f15e;
+    const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+      randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
+      return randomState / 0x1_0000_0000;
+    });
+
+    const snapshot = () => {
+      const state = useGameStore.getState();
+      outcomeSnapshots.push({
+        phase: state.phase,
+        turn: state.turn,
+        units: state.units,
+        buildings: state.buildings,
+        grid: state.grid,
+        resources: state.resources,
+        crystals: state.arcaneCrystals,
+        gameStats: state.gameStats,
+        ember: state.ember,
+        lavaFrontRow: state.lavaFrontRow,
+        turnsUntilLavaAdvance: state.turnsUntilLavaAdvance,
+        gameOverCause: state.gameOverCause,
+      });
+    };
+    const normalizeGeneratedRecruitmentId = (value: unknown): unknown => {
+      const replace = (item: unknown, inheritedId: string | undefined = undefined): unknown => {
+        const recruitId = item && typeof item === 'object' && 'units' in item
+          ? Object.keys((item as { units: Record<string, unknown> }).units)
+            .find((entityId) => entityId.startsWith('unit_recruited_')) ?? inheritedId
+          : inheritedId;
+        if (item === recruitId && recruitId) return '<generated-recruit-id>';
+        if (Array.isArray(item)) return item.map((child) => replace(child, recruitId));
+        if (item && typeof item === 'object') {
+          return Object.fromEntries(Object.entries(item).map(([key, child]) => [
+            key === recruitId && recruitId ? '<generated-recruit-id>' : key,
+            replace(child, recruitId),
+          ]));
+        }
+        return item;
+      };
+      return replace(value);
+    };
+    const applyCommittedAnimationState = () => {
+      const resolved = useAnimationStore.getState().resolvedState;
+      if (resolved) {
+        useGameStore.getState().setGameState(resolved, {
+          deferAutosave: true,
+          gameplayAlreadyRecorded: true,
+        });
+      }
+      useAnimationStore.getState().clear();
+    };
+    const executeScenario = async (recordingEnabled: boolean) => {
+      useAnimationStore.getState().clear();
+      useDevOptionsStore.setState({ recordAiTrace: recordingEnabled });
+      useMenuStore.setState({ activeSaveId: slotId });
+      const initialState = seededState();
+      useGameStore.setState(initialState);
+      await saveSlot({ id: slotId, name: 'Live telemetry scenario', state: initialState });
+      useGameStore.getState().saveGame();
+      await vi.waitFor(async () => {
+        expect(await getSlotCheckpoint(slotId)).toMatchObject({
+          turn: 1,
+          phase: GamePhase.PLAYER_TURN,
+          verified: true,
+        });
+      });
+      const initialCheckpoint = await getSlotCheckpoint(slotId);
+
+      useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
+      snapshot();
+
+      useGameStore.getState().attackUnit('live-player', 'live-weak-enemy');
+      applyCommittedAnimationState();
+      expect(useGameStore.getState().phase).toBe(GamePhase.PLAYER_TURN);
+      snapshot();
+
+      useGameStore.setState({
+        pendingSpellCast: { mageId: 'live-mage', spellId: 'CRYSTAL_LIGHTNING' },
+      });
+      useGameStore.getState().castSpell({ x: 4, y: 7 });
+      applyCommittedAnimationState();
+      snapshot();
+
+      for (let turn = 0; turn < 2; turn += 1) {
+        useGameStore.getState().endPlayerTurn();
+        applyCommittedAnimationState();
+        snapshot();
+      }
+      const finalState = useGameStore.getState();
+      const finalOutcome = {
+        phase: finalState.phase,
+        turn: finalState.turn,
+        units: finalState.units,
+        buildings: finalState.buildings,
+        grid: finalState.grid,
+        resources: finalState.resources,
+        crystals: finalState.arcaneCrystals,
+        gameStats: finalState.gameStats,
+        ember: finalState.ember,
+        lavaFrontRow: finalState.lavaFrontRow,
+        turnsUntilLavaAdvance: finalState.turnsUntilLavaAdvance,
+        gameOverCause: finalState.gameOverCause,
+      };
+      const completedRandomState = randomState;
+      await flushTraceWrites(slotId);
+      const run = await readRun(slotId);
+      return {
+        initialCheckpoint,
+        finalOutcome,
+        completedRandomState,
+        run,
+      };
+    };
+
+    let recorded: Awaited<ReturnType<typeof executeScenario>>;
+    try {
+      recorded = await executeScenario(true);
+      const liveExport = await buildTraceExport(slotId, 'full');
+      expect(liveExport).not.toBeNull();
+      const exported = JSON.parse(await liveExport!.blob.text()) as {
+        rows: unknown[][];
+        gameplay: {
+          events: Array<{ kind: string; payload: Record<string, unknown> }>;
+          boundaries: Array<Record<string, unknown>>;
+          ledgerSummary: { perTurn: Array<Record<string, unknown>> };
+        };
+        validation: { overallStatus: string };
+      };
+      const liveEvents = recorded.run.gameplaySegments.flatMap((segment) => segment.events);
+      const ledgers = liveEvents.filter((event) => event.kind === 'GAMEPLAY_LEDGER');
+      expect(ledgers.length).toBeGreaterThanOrEqual(3);
+      expect(ledgers.flatMap((event) => event.payload.acquisitions as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: expect.any(String), type: UnitType.SPEARMAN, acquisitionKind: 'PAID_RECRUITMENT' }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.damage as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            source: expect.objectContaining({ id: 'live-player' }),
+            target: expect.objectContaining({ id: 'live-weak-enemy' }),
+            mechanism: 'direct',
+            actualHpDeltaKnown: true,
+          }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.action ? [event.payload.action as Record<string, unknown>] : []))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ actionKind: 'CAST_SPELL', spellId: 'CRYSTAL_LIGHTNING' }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[]))
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ resource: 'IRON', source: 'RECRUITMENT', amount: -recruitmentCost.iron }),
+          expect.objectContaining({ resource: 'WOOD', source: 'RECRUITMENT', amount: -recruitmentCost.wood }),
+          expect.objectContaining({ resource: 'CRYSTALS', source: 'SPELL_CAST', amount: -MAGE.SPELL_CAST_CRYSTAL_COST }),
+          expect.objectContaining({ resource: 'CRYSTALS', source: 'EMBER_DEMON_KILL', amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD }),
+        ]));
+      expect(ledgers.flatMap((event) => event.payload.resourceTransactions as Record<string, unknown>[])
+        .filter((transaction) => transaction.source === 'EMBER_DEMON_KILL')).toHaveLength(2);
+      expect(recorded.run.chunks.flatMap((chunk) => chunk.rows).length).toBeGreaterThan(0);
+      expect(exported.rows.length).toBeGreaterThan(0);
+      expect(exported.gameplay.events.some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(true);
+      expect(exported.gameplay.boundaries.some((boundary) => boundary.checkpointKind === 'PRE_ENEMY')).toBe(true);
+      expect(exported.gameplay.boundaries.some((boundary) => boundary.checkpointKind === 'TURN_CLOSING')).toBe(true);
+      expect(exported.gameplay.ledgerSummary.perTurn.length).toBeGreaterThan(0);
+      expect(exported.validation.overallStatus, JSON.stringify(exported.validation)).not.toBe('mismatch');
+
+      const recordedFinalState = recorded.finalOutcome;
+      const recordedFinalRandomState = recorded.completedRandomState;
+      const initialState = seededState();
+      await saveSlot({
+        id: slotId,
+        name: 'Live telemetry scenario',
+        state: initialState,
+        checkpoint: recorded.initialCheckpoint,
+      });
+      await useGameStore.getState().loadIntoGame(slotId);
+      await flushTraceWrites(slotId);
+      expect(useGameStore.getState().turn).toBe(1);
+      const afterRollback = await readRun(slotId);
+      expect(afterRollback.gameplaySegments.flatMap((segment) => segment.events)
+        .some((event) => event.kind === 'GAMEPLAY_LEDGER')).toBe(false);
+      expect(afterRollback.chunks.every((chunk) => chunk.turn <= 1)).toBe(true);
+
+      randomState = 0x51f15e;
+      useDevOptionsStore.setState({ recordAiTrace: false });
+      useMenuStore.setState({ activeSaveId: `${slotId}_unrecorded` });
+      const unrecordedState = seededState();
+      useGameStore.setState(unrecordedState);
+      useAnimationStore.getState().clear();
+      const unrecordedSnapshotsStart = outcomeSnapshots.length;
+      useGameStore.getState().recruitUnit('live-barracks', UnitType.SPEARMAN);
+      snapshot();
+      useGameStore.getState().attackUnit('live-player', 'live-weak-enemy');
+      applyCommittedAnimationState();
+      snapshot();
+      useGameStore.setState({ pendingSpellCast: { mageId: 'live-mage', spellId: 'CRYSTAL_LIGHTNING' } });
+      useGameStore.getState().castSpell({ x: 4, y: 7 });
+      applyCommittedAnimationState();
+      snapshot();
+      for (let turn = 0; turn < 2; turn += 1) {
+        useGameStore.getState().endPlayerTurn();
+        applyCommittedAnimationState();
+        snapshot();
+      }
+      const unrecordedFinalState = outcomeSnapshots.slice(unrecordedSnapshotsStart);
+      expect(normalizeGeneratedRecruitmentId(unrecordedFinalState))
+        .toEqual(normalizeGeneratedRecruitmentId(outcomeSnapshots.slice(0, unrecordedSnapshotsStart)));
+      expect(normalizeGeneratedRecruitmentId(unrecordedFinalState.at(-1)))
+        .toEqual(normalizeGeneratedRecruitmentId(recordedFinalState));
+      expect(randomState).toBe(recordedFinalRandomState);
+    } finally {
+      randomSpy.mockRestore();
+      useAnimationStore.getState().clear();
+    }
   });
 
   it('summarizes threatened enemy buildings with def 0 when nearby units do not respond', () => {

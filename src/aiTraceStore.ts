@@ -132,8 +132,8 @@ function legacyIdentityFromRow(row: AiUnitRow): AiTraceUnitIdentity {
     faction: null,
     firstObservedTurn: row[3],
     spawnTurn: null,
-    spawnBuildingId: row[4],
-    spawnBuildingKnown: row[4] !== null,
+    spawnBuildingId: null,
+    spawnBuildingKnown: false,
     spawnPosition: null,
     exitTurn: row[7] >= 0 ? row[7] : null,
     exitCause: row[8] || null,
@@ -394,7 +394,7 @@ export function recordGameplayCommit(args: {
               }
             }
             if (coverageChanged || safeArgs.boundary) {
-              segment.gameVersion = __APP_VERSION__;
+              segment.gameVersion ||= __APP_VERSION__;
               store.put(segment);
               meta.gameplayByteEstimate += estimateSerializedBytes(segment) - priorBytes;
               meta.gameplayCapped = true;
@@ -426,7 +426,7 @@ export function recordGameplayCommit(args: {
               segment.coverage[phaseKey] = segment.coverage.reasons.length === 0 ? 'complete' : 'partial';
             }
           }
-          segment.gameVersion = __APP_VERSION__;
+          segment.gameVersion ||= __APP_VERSION__;
           segment.schemaVersion = GAMEPLAY_TRACE_SCHEMA_VERSION;
           meta.gameplayLastEventSequence = sequence;
           meta.gameplayEventCount += 1;
@@ -512,6 +512,10 @@ async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void
         if (savedCheckpoint?.runId && base.firstTurn < 0 && base.rowCount === 0 && base.gameplayEventCount === 0) {
           base.runId = savedCheckpoint.runId;
         }
+        if (base.firstTurn < 0 && base.rowCount === 0 && !rawMeta?.gameVersion) {
+          base.gameVersion = chunk.gameVersion ?? __APP_VERSION__;
+          base.recordingGameVersion = chunk.gameVersion ?? __APP_VERSION__;
+        }
         if (previousChunk) {
           base.rowCount = Math.max(0, base.rowCount - previousChunk.rows.length);
           base.byteEstimate = Math.max(0, base.byteEstimate - estimateChunkBytes(previousChunk));
@@ -527,10 +531,13 @@ async function appendChunkNow(slotId: string, chunk: AiTraceChunk): Promise<void
         base.gridWidth = base.gridWidth || MAP.GRID_WIDTH;
         base.gridHeight = base.gridHeight || MAP.GRID_HEIGHT;
         base.schemaVersion = AI_TRACE.SCHEMA_VERSION;
-        base.gameVersion = __APP_VERSION__;
+        const recordedChunk = {
+          ...chunk,
+          gameVersion: chunk.gameVersion ?? base.gameVersion,
+        };
         base.slotName = base.slotName || slotMeta?.name || '';
-        const nextMeta = applyChunkToMeta(base, chunk);
-        store.put(chunk);
+        const nextMeta = applyChunkToMeta(base, recordedChunk);
+        store.put(recordedChunk);
         store.put(nextMeta);
         savedMeta = nextMeta;
       };

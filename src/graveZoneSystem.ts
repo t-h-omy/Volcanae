@@ -6,6 +6,7 @@ export type { GraveZoneCell } from './types';
 import type { GameEvent } from './gameEvents';
 import { isTileWithinEdgeCircleRange } from './rangeUtils';
 import { applyUnitDamage } from './unitDamage';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 import { cannotBeHealed } from './unitTraits';
 import { handleBrandmarkedUnitDeath, tryLeaveGravestone } from './combatSystem';
 import { resolveInfestedDeath } from './infestedSystem';
@@ -74,6 +75,13 @@ export function processEmberRotTick(state: Draft<GameState>, events: GameEvent[]
     const deceased = { ...unit, position, stats: { ...unit.stats }, tags: [...unit.tags] } as Unit;
     if (deceased.faction === Faction.ENEMY && deceased.type === UnitType.EMBER_DEMON) {
       state.arcaneCrystals += MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD;
+      recordGameplayResourceTransaction({
+        resource: 'CRYSTALS',
+        amount: MAGE.EMBER_DEMON_KILL_CRYSTAL_REWARD,
+        source: 'EMBER_DEMON_KILL',
+        entityId: deceased.id,
+        entityKind: 'unit',
+      }, undefined, events);
     }
     if (unit.tags.includes(UnitTag.BRANDMARKED)) {
       resolveInfestedDeath(state, unit, events);

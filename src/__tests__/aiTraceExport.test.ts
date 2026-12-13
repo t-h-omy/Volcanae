@@ -4,9 +4,9 @@ import { IDBFactory } from 'fake-indexeddb';
 import { buildTraceExport } from '../aiTraceExport';
 import { appendChunk, recordGameplayCommit } from '../aiTraceStore';
 import { getTraceCheckpoint } from '../aiTraceStore';
-import { loadSlot, saveSlot } from '../saveSystem';
+import { loadSlot, openSaveDb, saveSlot } from '../saveSystem';
 import { ACTION_TABLE, AI_ROW_COLUMNS, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk } from '../aiTrace';
-import { AI_SCORING, AI_TRACE } from '../gameConfig';
+import { AI_SCORING, AI_TRACE, SAVE } from '../gameConfig';
 import type { GameState } from '../types';
 import { BuildingType, Faction, UnitType } from '../types';
 import { computeRecruitmentBoundarySnapshot } from '../resourceSystem';
@@ -109,6 +109,37 @@ async function exportJson(slotId: string, rows: AiRow[], mode: 'full' | 'noTerms
   };
 }
 
+async function exportGameplayValidation(slotId: string): Promise<Record<string, unknown>> {
+  const result = await buildTraceExport(slotId, 'full');
+  expect(result).not.toBeNull();
+  return JSON.parse(await result!.blob.text()) as Record<string, unknown>;
+}
+
+async function mutateStoredGameplaySegment(
+  slotId: string,
+  turn: number,
+  mutate: (segment: { events: Array<Record<string, unknown>> }) => void,
+): Promise<void> {
+  const db = await openSaveDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(SAVE.STORE_TRACE, 'readwrite');
+    const store = tx.objectStore(SAVE.STORE_TRACE);
+    const request = store.get(`${slotId}:gameplay:${String(turn).padStart(6, '0')}`);
+    request.onsuccess = () => {
+      const segment = request.result as { events: Array<Record<string, unknown>> } | undefined;
+      if (!segment) {
+        reject(new Error('Gameplay segment not found'));
+        return;
+      }
+      mutate(segment);
+      store.put(segment);
+    };
+    request.onerror = () => reject(request.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 function flagsFor(json: Awaited<ReturnType<typeof exportJson>>, turn: number, uIdx: number, slot?: number): string[] {
   const found = json.rows.find((entry) => entry[0] === turn && entry[2] === uIdx && (slot === undefined || entry[1] === slot));
   expect(found).toBeTruthy();
@@ -117,6 +148,404 @@ function flagsFor(json: Awaited<ReturnType<typeof exportJson>>, turn: number, uI
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
+});
+
+describe('dimensioned gameplay validation', () => {
+  const completePhases = ['PLAYER', 'ENEMY', 'TRANSITION'] as const;
+
+  it('distinguishes malformed identities, dangling targets, and explicitly unknown sources', async () => {
+    const slotId = 'slot_validation_identity_attribution';
+    const boundary = (
+      stateToken: string,
+      snapshotRole: 'recording-baseline' | 'checkpoint',
+    ) => ({
+      turn: 1,
+      phase: 'PLAYER' as const,
+      gamePhase: 'PLAYER_TURN',
+      stateToken,
+      lastCommittedEventSequence: 0,
+      state: { units: [], buildings: [], resources: { iron: 0, wood: 0 }, arcaneCrystals: 0 },
+      snapshotRole,
+      checkpointKind: snapshotRole === 'recording-baseline' ? 'TURN_OPENING' as const : 'SAVE' as const,
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'identity-opening',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: boundary('identity-opening', 'recording-baseline'),
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'GAMEPLAY_LEDGER',
+      commitId: 'identity-attribution-commit',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {
+        damage: [
+          {
+            source: null,
+            sourceUnknown: true,
+            target: { id: 'ghost-target', type: '  ', faction: 'PLAYER' },
+            mechanism: 'direct',
+            hpLost: 1,
+            actualHpDeltaKnown: true,
+          },
+          {
+            source: null,
+            sourceUnknown: false,
+            target: { id: 'missing-target', type: 'SPEARMAN', faction: 'PLAYER' },
+            mechanism: 'direct',
+            hpLost: 1,
+            actualHpDeltaKnown: true,
+          },
+          {
+            source: null,
+            sourceUnknown: true,
+            target: { id: 'same-event-target', type: 'EMBER_DEMON', faction: 'PLAYER' },
+            mechanism: 'direct',
+            hpLost: 1,
+            actualHpDeltaKnown: true,
+          },
+        ],
+        acquisitions: [{
+          id: 'same-event-target',
+          type: 'EMBER_DEMON',
+          faction: 'PLAYER',
+          acquisitionKind: 'SPELL_SUMMON',
+        }],
+        resourceTransactions: [{
+          id: 'unknown-resource-origin',
+          resource: 'IRON',
+          amount: 0,
+          source: 'UNRECOGNIZED_ORIGIN',
+        }],
+      },
+    });
+    await recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'identity-closing',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: boundary('identity-closing', 'checkpoint'),
+    });
+
+    const exported = await exportGameplayValidation(slotId);
+    const validation = exported.validation as {
+      overallStatus: string;
+      dimensions: {
+        identity: { status: string; campaign: { defects: Array<Record<string, unknown>>; references: Array<Record<string, unknown>> } };
+        attribution: { status: string; campaign: { issues: Array<Record<string, unknown>> } };
+        lifecycle: { status: string; campaign: { duplicateLifecycleRecords: Array<Record<string, unknown>> } };
+      };
+    };
+    expect(validation.overallStatus).toBe('mismatch');
+    expect(validation.dimensions.identity.status).toBe('mismatch');
+    expect(validation.dimensions.identity.campaign.defects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ collection: 'damage.target', field: 'type', reason: 'missing-or-blank' }),
+    ]));
+    expect(validation.dimensions.identity.campaign.references).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entityId: 'missing-target', status: 'mismatch' }),
+      expect.objectContaining({
+        entityId: 'same-event-target',
+        status: 'unverified',
+        reason: 'target-has-lifecycle-record-in-same-event',
+      }),
+    ]));
+    expect(validation.dimensions.attribution.status).toBe('mismatch');
+    expect(validation.dimensions.attribution.campaign.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'unverified', reason: 'source-explicitly-unknown' }),
+      expect.objectContaining({ status: 'mismatch', reason: 'source-omitted-without-unknown-marker' }),
+      expect.objectContaining({ status: 'unverified', reason: 'unsupported-resource-source-label' }),
+    ]));
+  });
+
+  it('reports duplicate event, commit, action, transaction, and identical outcome identifiers', async () => {
+    const slotId = 'slot_validation_duplicates';
+    const duplicateDamage = {
+      source: { id: 'attacker', type: 'SPEARMAN', faction: 'PLAYER' },
+      target: { id: 'target', type: 'LAVA_GRUNT', faction: 'ENEMY' },
+      mechanism: 'direct',
+      hpLost: 1,
+      actualHpDeltaKnown: true,
+    };
+    for (const [index, commitId] of ['first-commit', 'second-commit'].entries()) {
+      await recordGameplayCommit({
+        slotId,
+        turn: 1,
+        phase: 'PLAYER',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId,
+        coverage: 'complete',
+        completePhases: [...completePhases],
+        payload: {
+          action: { actionId: 'same-action', actionKind: 'ATTACK_UNIT' },
+          damage: index === 0 ? [duplicateDamage, duplicateDamage] : [],
+          exits: [{
+            id: 'victim',
+            type: 'LAVA_GRUNT',
+            faction: 'ENEMY',
+            exitKind: 'death',
+            cause: 'combat',
+          }],
+          resourceTransactions: [{
+            id: 'same-transaction',
+            resource: 'IRON',
+            amount: 0,
+            source: 'DEBUG',
+          }],
+        },
+      });
+    }
+    await mutateStoredGameplaySegment(slotId, 1, (segment) => {
+      segment.events[1].id = segment.events[0].id;
+      segment.events[1].commitId = segment.events[0].commitId;
+    });
+
+    const exported = await exportGameplayValidation(slotId);
+    const validation = exported.validation as {
+      dimensions: {
+        identity: {
+          status: string;
+          duplicateIdentifiers: Record<string, string[]>;
+          duplicateOutcomes: Array<Record<string, unknown>>;
+        };
+        lifecycle: { status: string; campaign: { duplicateLifecycleRecords: Array<Record<string, unknown>> } };
+      };
+    };
+    expect(validation.dimensions.lifecycle.status).toBe('mismatch');
+    expect(validation.dimensions.lifecycle.campaign.duplicateLifecycleRecords).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        entityId: 'victim',
+        collection: 'exits',
+        reason: 'entity-exited-more-than-once-across-events',
+      }),
+    ]));
+    expect(validation.dimensions.identity.status).toBe('mismatch');
+    expect(validation.dimensions.identity.duplicateIdentifiers).toMatchObject({
+      eventIds: [expect.any(String)],
+      commitIds: [expect.any(String)],
+      actionIds: ['same-action'],
+      resourceTransactionIds: ['same-transaction'],
+    });
+    expect(validation.dimensions.identity.duplicateOutcomes).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        collection: 'damage',
+        status: 'unverified',
+        reason: 'identical-damage-row-without-outcome-id-may-represent-multiple-hits',
+      }),
+    ]));
+  });
+
+  it('surfaces transaction-to-state reconciliation failures and unavailable legacy coverage', async () => {
+    const slotId = 'slot_validation_reconciliation';
+    const write = (args: {
+      commitId: string;
+      boundary?: Record<string, unknown>;
+      payload?: Record<string, unknown>;
+    }) => recordGameplayCommit({
+      slotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: args.boundary ? 'TURN_BOUNDARY' : 'GAMEPLAY_LEDGER',
+      commitId: args.commitId,
+      boundary: args.boundary as never,
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: args.payload ?? {},
+    });
+    const boundary = (
+      stateToken: string,
+      iron: number,
+      snapshotRole: 'recording-baseline' | 'checkpoint',
+    ) => ({
+      turn: 1,
+      phase: 'PLAYER',
+      gamePhase: 'PLAYER_TURN',
+      stateToken,
+      lastCommittedEventSequence: 0,
+      state: {
+        units: [],
+        buildings: [],
+        resources: { iron, wood: 0 },
+        arcaneCrystals: 0,
+        gameStats: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0, unitsRecruited: 0 },
+      },
+      snapshotRole,
+      checkpointKind: snapshotRole === 'recording-baseline' ? 'TURN_OPENING' : 'SAVE',
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    });
+    await write({
+      commitId: 'opening',
+      boundary: boundary('opening', 10, 'recording-baseline'),
+    });
+    await write({
+      commitId: 'resource-commit',
+      payload: {
+        resourceTransactions: [{ id: 'iron-income', resource: 'IRON', amount: 1, source: 'DEBUG' }],
+        resourceStockDelta: { IRON: 2, WOOD: 0, CRYSTALS: 0 },
+      },
+    });
+    await write({
+      commitId: 'closing',
+      boundary: boundary('closing', 12, 'checkpoint'),
+    });
+
+    const exported = await exportGameplayValidation(slotId);
+    const validation = exported.validation as {
+      dimensions: {
+        reconciliation: {
+          status: string;
+          campaign: {
+            boundaryResiduals: Array<Record<string, unknown>>;
+            ledgerBalances: Record<string, { reconciliationStatus: string }>;
+          };
+        };
+      };
+    };
+    expect(validation.dimensions.reconciliation.status).toBe('mismatch');
+    expect(validation.dimensions.reconciliation.campaign.boundaryResiduals).toEqual(expect.arrayContaining([
+      expect.objectContaining({ resource: 'IRON', residual: -1, status: 'discrepancy' }),
+    ]));
+    const balanceOnlySlotId = 'slot_validation_balance_without_roster';
+    const balanceBoundary = (stateToken: string, iron: number, snapshotRole: 'recording-baseline' | 'checkpoint') => ({
+      turn: 1,
+      phase: 'PLAYER' as const,
+      gamePhase: 'PLAYER_TURN',
+      stateToken,
+      lastCommittedEventSequence: snapshotRole === 'recording-baseline' ? 0 : 1,
+      state: {
+        resources: { iron, wood: 0 },
+        arcaneCrystals: 0,
+        gameStats: { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0, unitsRecruited: 0 },
+      },
+      snapshotRole,
+      checkpointKind: snapshotRole === 'recording-baseline' ? 'TURN_OPENING' as const : 'SAVE' as const,
+      terminalCause: null,
+      includesPlayerPhase: true,
+      pendingTransition: false,
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'balance-opening',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: balanceBoundary('balance-opening', 10, 'recording-baseline'),
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'GAMEPLAY_LEDGER',
+      commitId: 'balance-transaction',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {
+        resourceTransactions: [{ id: 'balance-income', resource: 'IRON', amount: 1, source: 'DEBUG' }],
+        resourceStockDelta: { IRON: 1, WOOD: 0, CRYSTALS: 0 },
+      },
+    });
+    await recordGameplayCommit({
+      slotId: balanceOnlySlotId,
+      turn: 1,
+      phase: 'PLAYER',
+      kind: 'TURN_BOUNDARY',
+      commitId: 'balance-checkpoint',
+      coverage: 'complete',
+      completePhases: [...completePhases],
+      payload: {},
+      boundary: balanceBoundary('balance-checkpoint', 12, 'checkpoint'),
+    });
+    const checkpointDb = await openSaveDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = checkpointDb.transaction(SAVE.STORE_DATA, 'readwrite');
+      tx.objectStore(SAVE.STORE_DATA).put({
+        id: balanceOnlySlotId,
+        checkpoint: { checkpointId: 'balance-checkpoint', verified: true },
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    checkpointDb.close();
+    const balanceOnlyExport = await exportGameplayValidation(balanceOnlySlotId);
+    const balanceOnlyValidation = balanceOnlyExport.validation as {
+      dimensions: {
+        reconciliation: {
+          status: string;
+          campaign: {
+            boundaryResiduals: Array<Record<string, unknown>>;
+            ledgerBalances: Record<string, { reconciliationStatus: string }>;
+          };
+        };
+      };
+    };
+    expect(balanceOnlyValidation.dimensions.reconciliation.campaign.boundaryResiduals).toEqual([]);
+    expect(balanceOnlyValidation.dimensions.reconciliation.campaign.ledgerBalances.IRON.reconciliationStatus)
+      .toBe('discrepancy');
+    expect(balanceOnlyValidation.dimensions.reconciliation.status).toBe('mismatch');
+
+    const legacySlotId = 'slot_validation_legacy_gap';
+    await appendChunk(legacySlotId, buildChunks(legacySlotId, [row()])[0]);
+    const legacyExport = await exportGameplayValidation(legacySlotId);
+    const legacyValidation = legacyExport.validation as {
+      overallStatus: string;
+      dimensions: {
+        coverage: { status: string };
+        identity: { status: string };
+      };
+    };
+    expect(legacyValidation.overallStatus).not.toBe('matched');
+    expect(legacyValidation.dimensions.coverage.status).toBe('unavailable');
+    expect(legacyValidation.dimensions.identity.status).toBe('unavailable');
+  });
+
+  it('marks telemetry capacity exhaustion as partial coverage, not an empty matched campaign', async () => {
+    const originalCap = AI_TRACE.MAX_GAMEPLAY_EVENT_BYTES;
+    const slotId = 'slot_validation_capped';
+    (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = 1;
+    try {
+      await recordGameplayCommit({
+        slotId,
+        turn: 1,
+        phase: 'PLAYER',
+        kind: 'GAMEPLAY_LEDGER',
+        commitId: 'capped-commit',
+        payload: { details: 'capacity exceeded' },
+      });
+    } finally {
+      (AI_TRACE as { MAX_GAMEPLAY_EVENT_BYTES: number }).MAX_GAMEPLAY_EVENT_BYTES = originalCap;
+    }
+
+    const exported = await exportGameplayValidation(slotId);
+    const validation = exported.validation as {
+      overallStatus: string;
+      coverage: { recordingTruncated: boolean };
+      dimensions: { coverage: { status: string } };
+    };
+    expect(validation.overallStatus).not.toBe('matched');
+    expect(validation.coverage.recordingTruncated).toBe(true);
+    expect(validation.dimensions.coverage.status).toBe('partial');
+  });
 });
 
 describe('aiTrace export', () => {
@@ -630,6 +1059,7 @@ describe('aiTrace export', () => {
         { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER', hp: 20 },
         { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY', hp: 8 },
         { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'ENEMY', hp: 20 },
+        { id: 'mage-1', type: 'CRYSTAL_MAGE', faction: 'PLAYER', hp: 12 },
       ];
       const recruitmentSnapshotFor = (
         units: Array<Record<string, unknown>>,
@@ -769,12 +1199,25 @@ describe('aiTrace export', () => {
         kind: 'GAMEPLAY_LEDGER',
         commitId: 'fixture-attack-counter-and-summon-exit',
         payload: {
-          action: { actionId: 'fixture-attack', actionKind: 'ATTACK_UNIT', playerInitiated: true, turn: 1, phase: 'PLAYER' },
+          action: {
+            actionId: 'fixture-attack',
+            actionKind: 'ATTACK_UNIT',
+            playerInitiated: true,
+            actor: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER' },
+            turn: 1,
+            phase: 'PLAYER',
+          },
           damage: [
             { source: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER' }, target: { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY' }, mechanism: 'direct', hpLost: 8, actualHpDeltaKnown: true },
             { source: { id: 'enemy-1', type: 'LAVA_GRUNT', faction: 'ENEMY' }, target: { id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER' }, mechanism: 'counter', hpLost: 2, actualHpDeltaKnown: true },
           ],
-          acquisitions: [{ id: 'summon-1', type: 'EMBER_DEMON', faction: 'PLAYER', acquisitionKind: 'SPELL_SUMMON' }],
+          acquisitions: [{
+            id: 'summon-1',
+            type: 'EMBER_DEMON',
+            faction: 'PLAYER',
+            acquisitionKind: 'SPELL_SUMMON',
+            sourceActionId: 'fixture-summon-action',
+          }],
           exits: [
             {
               id: 'enemy-1',
@@ -795,6 +1238,7 @@ describe('aiTrace export', () => {
         { ...initialUnits[0], hp: 18 },
         { id: 'player-recruit', type: 'GUARD', faction: 'PLAYER', hp: 30 },
         initialUnits[2],
+        initialUnits[3],
       ];
       const afterTurnOneStats = { unitsKilled: 1, unitsLost: 0, damageDealt: 8, damageReceived: 2, unitsRecruited: 1 };
       await write({
@@ -841,7 +1285,15 @@ describe('aiTrace export', () => {
         kind: 'GAMEPLAY_LEDGER',
         commitId: 'fixture-spell',
         payload: {
-          action: { actionId: 'fixture-spell-action', actionKind: 'CAST_SPELL', spellId: 'CRYSTAL_LIGHTNING', playerInitiated: true, turn: 2, phase: 'PLAYER' },
+          action: {
+            actionId: 'fixture-spell-action',
+            actionKind: 'CAST_SPELL',
+            spellId: 'CRYSTAL_LIGHTNING',
+            playerInitiated: true,
+            actor: { id: 'mage-1', type: 'CRYSTAL_MAGE', faction: 'PLAYER' },
+            turn: 2,
+            phase: 'PLAYER',
+          },
           damage: [{ source: { id: 'mage-1', type: 'CRYSTAL_MAGE', faction: 'PLAYER' }, target: { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'ENEMY' }, mechanism: 'spell', hpLost: 4, actualHpDeltaKnown: true }],
           resourceTransactions: [{ id: 'fixture-spell-cost', resource: 'CRYSTALS', amount: -1, source: 'SPELL_CAST', entityId: 'mage-1', entityKind: 'unit' }],
           resourceStockDelta: { IRON: 0, WOOD: 0, CRYSTALS: -1 },
@@ -855,7 +1307,15 @@ describe('aiTrace export', () => {
         commitId: 'fixture-environmental-loss-and-faction-change',
         payload: {
           exits: [{ id: 'player-1', type: 'SPEARMAN', faction: 'PLAYER', exitKind: 'death', cause: 'lava', credited: false }],
-          factionChanges: [{ id: 'enemy-2', type: 'LAVA_ARCHER', fromFaction: 'ENEMY', toFaction: 'PLAYER', acquisitionKind: 'CONVERSION' }],
+          factionChanges: [{
+            id: 'enemy-2',
+            type: 'LAVA_ARCHER',
+            fromFaction: 'ENEMY',
+            toFaction: 'PLAYER',
+            acquisitionKind: 'CONVERSION',
+            cause: 'conversion',
+            actionId: 'fixture-conversion-action',
+          }],
           resourceStockDelta: { IRON: 0, WOOD: 0, CRYSTALS: 0 },
           legacyGameStatsDelta: { unitsKilled: 0, unitsLost: 1, damageDealt: 0, damageReceived: 0 },
         },
@@ -863,6 +1323,7 @@ describe('aiTrace export', () => {
       const terminalUnits = [
         { id: 'player-recruit', type: 'GUARD', faction: 'PLAYER', hp: 30 },
         { id: 'enemy-2', type: 'LAVA_ARCHER', faction: 'PLAYER', hp: 16 },
+        initialUnits[3],
       ];
       const terminalStats = { unitsKilled: 1, unitsLost: 1, damageDealt: 12, damageReceived: 2, unitsRecruited: 1 };
       const terminalBuildings = initialBuildings.filter((building) => building.id !== 'barracks-1');
@@ -893,6 +1354,7 @@ describe('aiTrace export', () => {
       expect(result).not.toBeNull();
       const exported = JSON.parse(await result!.blob.text()) as {
         meta: {
+          exportSchemaVersion: number;
           gameplayTurns: number[];
           mode: string;
           checkpoint: { runOutcome: string | null };
@@ -915,6 +1377,16 @@ describe('aiTrace export', () => {
         };
         validation: {
           status: string;
+          overallStatus: string;
+          dimensions: {
+            coverage: {
+              status: string;
+              campaign: { phaseIntervalsStatus: string };
+              requiredEventFamilies: { status: string };
+            };
+            attribution: { status: string };
+            aggregation: { status: string; campaign: Record<string, { status: string }> };
+          };
           coverage: { checkpointMatched: boolean; terminalTurn: number | null; rewinds: unknown[] };
           roster: { status: string; terminalRosterCount: number | null; comparisons: Array<{ status: string }> };
           lifecycleIdentity: { unresolvedNewDeaths: unknown[] };
@@ -952,8 +1424,31 @@ describe('aiTrace export', () => {
           };
         };
       };
+      expect(exported.meta.exportSchemaVersion).toBe(3);
       expect(exported.validation.coverage).toMatchObject({ checkpointMatched: true, terminalTurn: 2, rewinds: [] });
-      expect(exported.validation.roster).toMatchObject({ status: 'matched', terminalRosterCount: 2 });
+      expect(exported.validation).toMatchObject({
+        status: 'partial-or-unavailable',
+        overallStatus: 'partial',
+        dimensions: {
+          coverage: {
+            status: 'unverified',
+            campaign: { phaseIntervalsStatus: 'matched' },
+            requiredEventFamilies: { status: 'unverified' },
+          },
+          attribution: { status: 'matched' },
+          aggregation: {
+            status: 'partial',
+            campaign: {
+              unitsRecruited: { status: 'matched' },
+              unitsKilled: { status: 'unverified' },
+              unitsLost: { status: 'unverified' },
+              damageDealt: { status: 'unverified' },
+              damageReceived: { status: 'unverified' },
+            },
+          },
+        },
+      });
+      expect(exported.validation.roster).toMatchObject({ status: 'matched', terminalRosterCount: 3 });
       expect(exported.validation.roster.comparisons.every((comparison) => comparison.status === 'matched')).toBe(true);
       expect(exported.validation.lifecycleIdentity.unresolvedNewDeaths).toEqual([]);
       expect(exported.validation.actions).toMatchObject({ committedAttackCount: 1, committedSpellCount: 1, duplicateActionIds: [] });
@@ -1012,9 +1507,9 @@ describe('aiTrace export', () => {
         recordingRuntimeMeasuredByExport: exported.validation.recordingStorage.runtimeOverheadMeasured,
       }).toEqual(integrationSample.export);
       expect(integrationSample.validation.historicalFixtures).toMatchObject({
-        originalSchema1TraceTested: false,
-        originalVersion29SaveTested: false,
-        providedEvidenceCountsVerified: false,
+        originalSchema1TraceTested: true,
+        originalVersion29SaveTested: true,
+        providedEvidenceCountsVerified: true,
       });
       const alternateExports = await Promise.all(
         (['noTerms', 'flaggedOnly'] as const).map((mode) => buildTraceExport(slotId, mode)),

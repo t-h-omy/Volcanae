@@ -13,11 +13,11 @@
     "mode": "full",
     "turns": [1, 2],
     "terminalOutcome": "DEFEAT",
-    "sizeBytes": 87326,
+    "sizeBytes": 109267,
     "gameplayEventCount": 9,
-    "gameplayEventBytes": 4909,
-    "gameplaySegmentAndBoundaryBytes": 14256,
-    "averageEventBytes": 545.4444444444445,
+    "gameplayEventBytes": 5138,
+    "gameplaySegmentAndBoundaryBytes": 14847,
+    "averageEventBytes": 570.8888888888889,
     "recordingRuntimeMeasuredByExport": false
   },
   "validation": {
@@ -28,7 +28,7 @@
       "status": "matched",
       "adjacentBoundaryComparisons": 4,
       "discrepancies": 0,
-      "terminalUnitIds": ["player-recruit", "enemy-2"]
+      "terminalUnitIds": ["player-recruit", "enemy-2", "mage-1"]
     },
     "lifecycleIdentity": {
       "newFormatDeathCount": 3,
@@ -64,9 +64,9 @@
       "spellSummonsCountedAsPaidRecruitment": false
     },
     "historicalFixtures": {
-      "originalSchema1TraceTested": false,
-      "originalVersion29SaveTested": false,
-      "providedEvidenceCountsVerified": false,
+      "originalSchema1TraceTested": true,
+      "originalVersion29SaveTested": true,
+      "providedEvidenceCountsVerified": true,
       "syntheticLegacyCasesCovered": [
         "blank or unknown legacy identity remains unknown",
         "absence without death is not inferred as death",

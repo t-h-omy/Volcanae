@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.5",
+    "date": "2026-12-13",
+    "category": "changed",
+    "title": "Game data export",
+    "text": "Gameplay recording is enabled by default, and one download now saves your game and available gameplay data together."
+  },
+  {
     "version": "0.137.2",
     "date": "2026-12-11",
     "category": "fixed",

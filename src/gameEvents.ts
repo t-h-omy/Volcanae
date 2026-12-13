@@ -7,6 +7,19 @@ import type { Faction, Position, BuildingType, Unit, Building, Portal } from './
 
 export type GameEvent =
   | {
+      type: 'GAMEPLAY_RESOURCE_TRANSACTION';
+      transaction: {
+        resource: 'IRON' | 'WOOD' | 'CRYSTALS';
+        amount: number;
+        source: string;
+        entityId: string | null;
+        entityKind: string | null;
+        upkeepDue?: number;
+        upkeepPaid?: number;
+        upkeepUnpaid?: number;
+      };
+    }
+  | {
       type: 'EMBER_ROT_TICK';
       hits: Array<{ unitId: string; position: Position; amount: number; damageAmount: number }>;
     }
@@ -53,6 +66,7 @@ export type GameEvent =
       advancedToPosition: Position | null;
       attackerXpGained?: number | null;
       defenderXpGained?: number | null;
+      mechanism?: 'reactive';
       /** If the attack applied BURNING status to the defender tile, update it immediately in display state. */
       tileBurningPosition?: Position;
     }
@@ -67,6 +81,7 @@ export type GameEvent =
       advancedToPosition: Position | null;
       attackerXpGained?: number | null;
       defenderXpGained?: number | null;
+      mechanism?: 'reactive';
       /** If the attack applied BURNING status to the defender tile, update it immediately in display state. */
       tileBurningPosition?: Position;
     }
@@ -89,6 +104,7 @@ export type GameEvent =
       buildingHpLost: number;
       defenderHpLost: number;
       defenderXpGained?: number | null;
+      mechanism?: 'reactive';
       /** If the attack also applied CORRUPTED status to the defender's tile, the position is stored here for instant visual update. */
       tileCorruptedPosition?: Position;
     }

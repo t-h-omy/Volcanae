@@ -19,6 +19,7 @@ import { grantArcaneShield, regenerateArcaneShields } from './arcaneShieldSystem
 import { cannotBeHealed, isExcludedFromUnitLimit, isPopulationFree } from './unitTraits';
 import { processGraveBlessingTick } from './graveZoneSystem';
 import type { GameplayResourceTransaction } from './aiTrace';
+import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -588,7 +589,7 @@ export function collectResources(
     source: string,
     entityId: string | null,
     entityKind: string | null,
-    upkeep?: { due: number; paid: number; unpaid: number },
+    upkeep?: { due: number; paid: number; unpaid: number; unitTypeCounts?: Record<string, number> },
   ): void => {
     resourceTransactions?.push({
       resource,
@@ -600,6 +601,7 @@ export function collectResources(
         upkeepDue: upkeep.due,
         upkeepPaid: upkeep.paid,
         upkeepUnpaid: upkeep.unpaid,
+        ...(upkeep.unitTypeCounts ? { unitTypeCounts: upkeep.unitTypeCounts } : {}),
       } : {}),
     });
   };
@@ -688,15 +690,20 @@ export function collectResources(
   }
 
   const unitUpkeep = computeUnitUpkeep(state);
+  const unitTypeCounts = Object.fromEntries(
+    [...getPlayerUnitUpkeepByType(state)].map(([type, upkeep]) => [type, upkeep.count]),
+  );
   const ironUnitPaid = Math.min(state.resources.iron, unitUpkeep.ironUpkeep);
   const woodUnitPaid = Math.min(state.resources.wood, unitUpkeep.woodUpkeep);
   state.resources.iron = Math.max(0, state.resources.iron - unitUpkeep.ironUpkeep);
   state.resources.wood = Math.max(0, state.resources.wood - unitUpkeep.woodUpkeep);
-  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+  if (unitUpkeep.ironUpkeep > 0) record('IRON', -ironUnitPaid, 'UNIT_UPKEEP', null, null, {
     due: unitUpkeep.ironUpkeep, paid: ironUnitPaid, unpaid: unitUpkeep.ironUpkeep - ironUnitPaid,
+    unitTypeCounts,
   });
-  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, 'unit', {
+  if (unitUpkeep.woodUpkeep > 0) record('WOOD', -woodUnitPaid, 'UNIT_UPKEEP', null, null, {
     due: unitUpkeep.woodUpkeep, paid: woodUnitPaid, unpaid: unitUpkeep.woodUpkeep - woodUnitPaid,
+    unitTypeCounts,
   });
 
   // Read before the tick loop decrements counters so an N-turn Resonance yields N shield ticks.
@@ -1583,7 +1590,8 @@ export function canAfford(
 export function recruitUnit(
   state: Draft<GameState>,
   buildingId: string,
-  unitType: UnitType
+  unitType: UnitType,
+  resourceTransactions?: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>>,
 ): void {
   const building = state.buildings[buildingId];
 
@@ -1646,6 +1654,20 @@ export function recruitUnit(
   state.resources.iron -= cost.iron;
   state.resources.wood -= cost.wood;
   state.arcaneCrystals -= cost.crystals;
+  for (const [resource, amount] of [
+    ['IRON', cost.iron],
+    ['WOOD', cost.wood],
+    ['CRYSTALS', cost.crystals],
+  ] as const) {
+    if (amount <= 0) continue;
+    recordGameplayResourceTransaction({
+      resource,
+      amount: -amount,
+      source: 'RECRUITMENT',
+      entityId: buildingId,
+      entityKind: 'building',
+    }, resourceTransactions);
+  }
 
   // Spawn the unit immediately, but flag it as having used all actions this turn
   const unitId = generateUnitId();
