@@ -1,5 +1,5 @@
 import { AI_RECRUITMENT, AI_SCORING, AI_TRACE, SAVE, SPAWN_BUDGET, UNIT_DEFINITIONS } from './gameConfig';
-import { getSlotCheckpoint, getSlotMeta } from './saveSystem';
+import { getSlotCheckpoint, getSlotMeta, SAVE_VERSION } from './saveSystem';
 import { getTraceStatus, readRun } from './aiTraceStore';
 import { ACTION_TABLE, AI_ROW_COLUMNS, GAMEPLAY_TRACE_SCHEMA_VERSION, RESOURCE_LEDGER_SCHEMA_VERSION, OUTCOME_BITS, STOP_TABLE, TERM_TABLE, getOutcomeBitMask, getStopCode, type AiRow, type AiTraceChunk, type AiTraceMeta, type AiTraceUnitIdentity, type AiUnitRow } from './aiTrace';
 import { edgeCircleDistance } from './rangeUtils';
@@ -38,6 +38,8 @@ type SummaryRow = [
 
 type ActionStatsRow = [string, number, number, number | null, number | null, number | null, boolean, string | null];
 
+const TRACE_EXPORT_SCHEMA_VERSION = 2;
+
 const ANALYSIS_GUIDE = [
   'import json, pandas as pd',
   'd = json.load(open(PATH))',
@@ -47,6 +49,9 @@ const ANALYSIS_GUIDE = [
   'registry = pd.DataFrame(d["unitRegistry"]["rows"], columns=d["unitRegistry"]["columns"])',
   'gameplay = d["gameplay"]',
   'gameplay schema version is independent of the legacy AI trace schema version',
+  'meta.schemaVersion remains the legacy AI trace schema. meta.exportSchemaVersion identifies additions to the export envelope.',
+  'meta.game and meta.recordingGameVersion retain the original recording version, meta.exportGameVersion is the version creating this export, and meta.saveFormatVersion is the associated save format or null when unavailable.',
+  'meta.gameVersionHistory lists recorded version ranges from AI chunks and gameplay events where versions were captured. Missing historical versions are not reconstructed.',
   'gameplay events use runId:turn:sequence IDs, monotonic by commit order, with stable commit IDs for idempotent writes',
   'PLAYER records committed player-phase changes, ENEMY records committed enemy resolution, and TRANSITION records phase boundaries and run transitions',
   'events are ordered by sequence; boundary snapshots capture opening, pre-enemy, saved, resumed, and closing states',
@@ -55,6 +60,7 @@ const ANALYSIS_GUIDE = [
   'loading an earlier checkpoint removes later events and boundaries, including later commits in the same turn',
   'complete means the phase ended with continuous recording and all committed changes were observed, partial means only some commits or a boundary were observed, unavailable means storage prevented observation',
   'coverage intervals distinguish missing phases from empty phases; null means unknown or unverified, and a missing segment is not proof of no actions',
+  'historicalGameplayUnavailable is true when gameplay coverage is absent, partial, or from an older gameplay schema. Older intervals remain explicitly missing.',
   'STATE_PATCH payloads are committed-state deltas, not animation replay events; no Immer draft is retained',
   'GAMEPLAY_LEDGER events are derived once from committed Zustand state, not AI decision rows or animation playback',
   'resourceLedger is independent of AI decision rows and reports signed committed transactions, source and phase aggregates, and stock reconciliation',
@@ -82,10 +88,13 @@ const ANALYSIS_GUIDE = [
   'Boundary recruitmentSnapshot is captured from the same state as the roster and includes full faction/type composition, helper-derived population usage/capacity, current recruitment building identities, and shared/per-instance cap data. Null means unavailable, not zero.',
   'Boundary recruitment building capacity groups report shared limits once per type; CRYSTAL_CAVE per-instance usage is separately identified. Unbounded limits serialize as null with unbounded=true.',
   'eventDeltas compares ledger deltas only from the latest recording baseline through the latest saved checkpoint; allObservedEventDeltas is the full retained trace total',
+  'allObservedEventDeltas is null when no legacy counter deltas were observed. A numeric subtotal includes an explicit coverage status and is a campaign total only when allObservedEventDeltasCampaignTotal is true.',
   'validation.status describes validation coverage and hard reconciliation failures. Per-check status distinguishes unavailable evidence from a confirmed discrepancy.',
   'validation.roster compares unit IDs, type, and faction across adjacent complete boundary snapshots. Acquisitions, exits, replacements, and faction changes are matched independently of death counters.',
   'validation.roster.terminalRoster is the authoritative roster snapshot at game over when one exists. activeRosterIdentityGaps lists malformed or unresolved active snapshot entries.',
   'validation.lifecycleIdentity checks only new gameplay schema exits. Historical AI unit rows may have blank type or unknown faction and remain unknown rather than being repaired from assumptions.',
+  'The legacy units table retains its original schema-1 columns. Its historical spawnTurn value is not proof of a spawn. unitRegistry.spawnTurn and spawnBuildingId remain null unless reliable evidence exists.',
+  'Gameplay boundary rosters register units observed at that boundary. These observations do not imply recruitment, spawn, or removal events.',
   'validation.actions counts committed GAMEPLAY_LEDGER actions by actionKind. Attack and spell counts do not include AI decision candidates or playback events.',
   'validation.damage counts hpLost only when actualHpDeltaKnown is true. Null damage is not zero. Gross hit loss is not compared with net boundary HP when healing or max-HP changes may intervene.',
   'validation.resources reports signed committed transactions, observed stock residuals, and transaction-to-stock-delta discrepancies. It does not infer a missing transaction to force balance.',
@@ -112,6 +121,7 @@ const ANALYSIS_GUIDE = [
   'A result of 32 versus 33 is a sampling-boundary discrepancy, not an automatic gameplay bug.',
   'Example for all player buildings versus AI references: gameplay buildings come from boundary state, while d["buildings"]["rows"] contains only buildings referenced by AI decisions.',
   'Known limitations: old schema-1 traces and version-29 saves do not contain historical per-turn gameplay events or trusted checkpoint IDs. Their exact checkpoint alignment is unknown and legacy stats are available only as saved cumulative values.',
+  'A version-29 save without original checkpoint identifiers cannot be matched to a historical trace checkpoint. A terminal save boundary records the terminal state without asserting checkpoint identity.',
   'Known limitations: legacy AI rows are decision observations, not the full game roster. Missing AI observations do not imply unit death or absence, and legacy death counts are not a roster-conservation source.',
   'Known limitations: the Campaign 83 last AI summary samples 32 enemy units while its save contains 33. Treat this as a sampling-boundary discrepancy unless independent gameplay evidence establishes a defect.',
   'acts = {i: a for i, a in enumerate(d["legend"]["actions"])}',
@@ -235,6 +245,7 @@ function buildGameplayLedgerSummary(
   const exitsByVictim = new Map<string, Record<string, unknown>>();
   const buildingExits: Record<string, unknown>[] = [];
   const legacyTotal: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
+  let legacyCounterObservationCount = 0;
   const legacyDeltasBySequence: Array<{ sequence: number; delta: Stats }> = [];
   const resourceTransactions: Array<Record<string, unknown> & { sequence: number; turn: number }> = [];
   const paidRecruitments: Array<Record<string, unknown> & { sequence: number; turn: number; phase: string }> = [];
@@ -298,6 +309,7 @@ function buildGameplayLedgerSummary(
       addNumber(summary.legacyGameStatsDelta, legacyDelta);
       addNumber(legacyTotal, legacyDelta);
       if (legacyDelta) {
+        legacyCounterObservationCount += 1;
         legacyDeltasBySequence.push({
           sequence: event.sequence,
           delta: {
@@ -522,6 +534,24 @@ function buildGameplayLedgerSummary(
       !!latestCheckpoint &&
       boundary.lastCommittedEventSequence <= latestCheckpoint.lastCommittedEventSequence,
     ) ?? null;
+  const allObservedCountersComplete = legacyCounterObservationCount > 0
+    && !!baseline
+    && !!latestCheckpoint
+    && checkpoint?.verified === true
+    && segments.length > 0
+    && segments.every((segment) =>
+      segment.schemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION
+      && segment.coverage.player === 'complete'
+      && segment.coverage.enemy === 'complete'
+      && segment.coverage.transition === 'complete',
+    )
+    && (() => {
+      const observedTurns = new Set(segments.map((segment) => segment.turn));
+      for (let turn = baseline.turn; turn <= latestCheckpoint.turn; turn += 1) {
+        if (!observedTurns.has(turn)) return false;
+      }
+      return true;
+    })();
   const intervalEventDelta: Stats = { unitsKilled: 0, unitsLost: 0, damageDealt: 0, damageReceived: 0 };
   if (baseline && latestCheckpoint) {
     for (const entry of legacyDeltasBySequence) {
@@ -625,7 +655,12 @@ function buildGameplayLedgerSummary(
     buildingExits,
     legacyGameStats: {
       eventDeltas: baseline && latestCheckpoint ? intervalEventDelta : null,
-      allObservedEventDeltas: legacyTotal,
+      allObservedEventDeltas: legacyCounterObservationCount > 0 ? legacyTotal : null,
+      allObservedEventDeltasObservationCount: legacyCounterObservationCount,
+      allObservedEventDeltasCoverage: legacyCounterObservationCount === 0
+        ? 'unavailable'
+        : allObservedCountersComplete ? 'complete' : 'partial',
+      allObservedEventDeltasCampaignTotal: allObservedCountersComplete,
       recordingBaseline: baseline,
       latestCheckpoint,
       boundaryDelta: intervalDelta,
@@ -898,15 +933,27 @@ function buildGameplayValidation(
   const terminalBoundary = [...uniqueRosterBoundaries].reverse().find((boundary) =>
     boundary.gamePhase === 'GAME_OVER' || boundary.gamePhase === 'VICTORY',
   );
-  const checkpointMatched = !!checkpointBoundary &&
-    checkpointBoundary.turn === checkpoint?.turn &&
-    checkpointBoundary.lastCommittedEventSequence === checkpoint?.lastCommittedEventSequence;
+  const checkpointMatched = checkpoint?.verified === true
+    && typeof checkpoint.checkpointId === 'string'
+    && checkpoint.checkpointId.length > 0
+    && checkpoint.runId === meta.runId
+    && !!checkpointBoundary
+    && checkpointBoundary.stateToken === checkpoint.checkpointId
+    && checkpointBoundary.turn === checkpoint.turn
+    && checkpointBoundary.lastCommittedEventSequence === checkpoint.lastCommittedEventSequence;
   const completeCoverageObserved = coverageIntervals.length > 0 &&
     incompleteCoverageTurns.length === 0 &&
     segments.length > 0 &&
     segments.every((segment) => segment.schemaVersion >= GAMEPLAY_TRACE_SCHEMA_VERSION) &&
     rosterComparisons.length > 0 &&
     rosterComparisons.every((comparison) => comparison.status !== 'unavailable-incomplete-coverage');
+  const historicalGameplayUnavailable = segments.length === 0
+    || hasOlderGameplaySchema
+    || coverageIntervals.some((interval) =>
+      interval.player !== 'complete'
+      || interval.enemy !== 'complete'
+      || interval.transition !== 'complete',
+    );
   const hasHardDiscrepancy =
     rosterComparisons.some((comparison) => comparison.status === 'discrepancy') ||
     unresolvedNewDeaths.length > 0 ||
@@ -925,8 +972,8 @@ function buildGameplayValidation(
     coverage: {
       completeTurns: completeCoverageTurns,
       incompleteTurns: incompleteCoverageTurns,
-      terminalTurn: checkpoint?.runCompleted ? checkpoint.turn : null,
-      terminalOutcome: checkpoint?.runOutcome ?? null,
+      terminalTurn: terminalBoundary?.turn ?? (checkpoint?.runCompleted ? checkpoint.turn : null),
+      terminalOutcome: terminalBoundary?.runOutcome ?? checkpoint?.runOutcome ?? null,
       checkpointVerified: checkpoint?.verified ?? false,
       checkpointMatched,
       recordingTruncated: meta.gameplayCapped || incompleteCoverageTurns.some((entry) =>
@@ -934,7 +981,8 @@ function buildGameplayValidation(
       ),
       oldGameplaySchemaSegments: segments.filter((segment) => segment.schemaVersion < GAMEPLAY_TRACE_SCHEMA_VERSION)
         .map((segment) => ({ turn: segment.turn, schemaVersion: segment.schemaVersion })),
-      historicalGameplayUnavailable: hasOlderGameplaySchema,
+      historicalGameplayUnavailable,
+      historicalGameplayCoverageStatus: historicalGameplayUnavailable ? 'partial-or-unavailable' : 'complete',
       rewinds: rewindHistory,
       streamCaps: { aiRowsCapped: meta.capped, gameplayEventsCapped: meta.gameplayCapped, gameplayCapBytes: meta.gameplayCapBytes },
       exportMode: mode,
@@ -1072,7 +1120,10 @@ function foldUnits(chunks: readonly AiTraceChunk[]): FoldedUnitRow[] {
   return [...byIndex.values()].sort((a, b) => a[0] - b[0]);
 }
 
-function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[] {
+function foldUnitRegistry(
+  chunks: readonly AiTraceChunk[],
+  segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
+): AiTraceUnitIdentity[] {
   const byId = new Map<string, AiTraceUnitIdentity>();
   for (const chunk of chunks) {
     const identities = new Map(
@@ -1112,8 +1163,8 @@ function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[
         faction: null,
         firstObservedTurn: row[3],
         spawnTurn: null,
-        spawnBuildingId: row[4],
-        spawnBuildingKnown: row[4] !== null,
+        spawnBuildingId: null,
+        spawnBuildingKnown: false,
         spawnPosition: null,
         exitTurn: row[7] >= 0 ? row[7] : null,
         exitCause: row[8] || null,
@@ -1135,6 +1186,48 @@ function foldUnitRegistry(chunks: readonly AiTraceChunk[]): AiTraceUnitIdentity[
           exitType: previous.exitType ?? legacy.exitType,
           exitFaction: previous.exitFaction ?? legacy.exitFaction,
           maxLevel: Math.max(previous.maxLevel, legacy.maxLevel),
+        });
+      }
+    }
+  }
+  let nextObservedIndex = Math.max(-1, ...[...byId.values()].map((identity) => identity.uIdx)) + 1;
+  for (const segment of segments) {
+    for (const boundary of segment.boundaries) {
+      const observedUnits = boundary.state.units;
+      if (!Array.isArray(observedUnits)) continue;
+      for (const observed of observedUnits as Array<Record<string, unknown>>) {
+        if (typeof observed.id !== 'string') continue;
+        const previous = byId.get(observed.id);
+        const faction = observed.faction === 'PLAYER' || observed.faction === 'ENEMY'
+          ? observed.faction
+          : null;
+        const type = typeof observed.type === 'string' ? observed.type : null;
+        if (!previous) {
+          byId.set(observed.id, {
+            uIdx: nextObservedIndex++,
+            id: observed.id,
+            type,
+            faction,
+            firstObservedTurn: boundary.turn,
+            spawnTurn: null,
+            spawnBuildingId: null,
+            spawnBuildingKnown: false,
+            spawnPosition: null,
+            exitTurn: null,
+            exitCause: null,
+            exitKind: null,
+            exitType: null,
+            exitFaction: null,
+            maxLevel: typeof observed.level === 'number' ? observed.level : 0,
+          });
+          continue;
+        }
+        byId.set(observed.id, {
+          ...previous,
+          type: previous.type ?? type,
+          faction: previous.faction ?? faction,
+          firstObservedTurn: Math.min(previous.firstObservedTurn, boundary.turn),
+          maxLevel: Math.max(previous.maxLevel, typeof observed.level === 'number' ? observed.level : 0),
         });
       }
     }
@@ -1191,6 +1284,7 @@ function buildUnitDefs(units: readonly FoldedUnitRow[]) {
     .sort()
     .map((type) => {
       const def = UNIT_DEFINITIONS[type as keyof typeof UNIT_DEFINITIONS];
+      if (!def) return null;
       return {
         type,
         maxHp: def.maxHp,
@@ -1201,7 +1295,8 @@ function buildUnitDefs(units: readonly FoldedUnitRow[]) {
         movementActions: def.movementActions,
         tags: [...def.tags],
       };
-    });
+    })
+    .filter((definition): definition is NonNullable<typeof definition> => definition !== null);
 }
 
 function deriveFlagNames(rows: readonly AiRow[], summaries: readonly SummaryRow[]): string[][] {
@@ -1335,19 +1430,65 @@ function buildModeColumns(mode: TraceExportMode): string[] {
   return [...base, FLAG_COLUMN];
 }
 
+function buildGameVersionHistory(
+  meta: AiTraceMeta,
+  chunks: readonly AiTraceChunk[],
+  segments: Awaited<ReturnType<typeof readRun>>['gameplaySegments'],
+): Array<{ gameVersion: string; firstTurn: number; lastTurn: number }> {
+  const observations = [
+    ...chunks.map((chunk) => ({
+      turn: chunk.turn,
+      sequence: -1,
+      gameVersion: chunk.gameVersion ?? meta.gameVersion,
+    })),
+    ...segments.flatMap((segment) => segment.events.length > 0
+      ? segment.events.map((event) => ({
+        turn: segment.turn,
+        sequence: event.sequence,
+        gameVersion: event.gameVersion || segment.gameVersion,
+      }))
+      : [{
+        turn: segment.turn,
+        sequence: -1,
+        gameVersion: segment.gameVersion,
+      }]),
+  ].filter((entry): entry is { turn: number; sequence: number; gameVersion: string } =>
+    typeof entry.gameVersion === 'string' && entry.gameVersion.length > 0,
+  ).sort((a, b) => a.turn - b.turn || a.sequence - b.sequence);
+  const history: Array<{ gameVersion: string; firstTurn: number; lastTurn: number }> = [];
+  for (const entry of observations) {
+    const last = history[history.length - 1];
+    if (last?.gameVersion === entry.gameVersion) {
+      last.lastTurn = Math.max(last.lastTurn, entry.turn);
+    } else {
+      history.push({
+        gameVersion: entry.gameVersion,
+        firstTurn: entry.turn,
+        lastTurn: entry.turn,
+      });
+    }
+  }
+  return history;
+}
+
 export async function buildTraceExport(slotId: string, mode: TraceExportMode): Promise<{ blob: Blob; filename: string } | null> {
   const { meta, chunks, gameplaySegments } = await readRun(slotId);
   if (!meta || (chunks.length === 0 && gameplaySegments.length === 0)) return null;
 
   const rows = chunks.flatMap((chunk) => chunk.rows);
   const units = foldUnits(chunks);
-  const unitRegistry = foldUnitRegistry(chunks);
+  const unitRegistry = foldUnitRegistry(chunks, gameplaySegments);
   const buildings = foldBuildings(chunks);
   const summaries = buildSummaries(chunks);
   const actionStats = computeActionStats(rows);
-  const unitDefs = buildUnitDefs(units);
-  const flagNames = deriveFlagNames(rows, summaries);
-  const fullRows = rows.map((row, index) => cloneRowWithFlags(row, flagNames[index]));
+  const unitDefs = meta.legacyExportSnapshot?.unitDefs ?? buildUnitDefs(units);
+  const derivedFlagNames = deriveFlagNames(rows, summaries);
+  let flatRowIndex = 0;
+  const fullRows = chunks.flatMap((chunk) => chunk.rows.map((row, index) => {
+    const derived = derivedFlagNames[flatRowIndex++];
+    const preserved = chunk.rowFlagNames?.[index];
+    return cloneRowWithFlags(row, preserved ? [...preserved] : derived);
+  }));
   const flaggedRows = fullRows.filter((row) => {
     const flagNames = row[row.length - 1] as string[];
     return flagNames.length > 0;
@@ -1358,6 +1499,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   );
   const slotMeta = await getSlotMeta(slotId);
   const checkpoint = await getSlotCheckpoint(slotId);
+  const gameVersionHistory = buildGameVersionHistory(meta, chunks, gameplaySegments);
   const safeSlotName = sanitizeSlotName(slotMeta?.name ?? meta.slotName ?? 'save');
   const timestamp = formatTimestamp(new Date());
   const lastTurn = meta.lastTurn >= 0
@@ -1368,9 +1510,13 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   const firstGameplayTurn = meta.firstGameplayTurn >= 0 ? meta.firstGameplayTurn : meta.firstTurn;
   const lastGameplayTurn = meta.lastGameplayTurn >= 0 ? meta.lastGameplayTurn : meta.lastTurn;
   const coverageByTurn = new Map(gameplaySegments.map((segment) => [segment.turn, segment]));
-  const coverageIntervals = firstGameplayTurn >= 0 && lastGameplayTurn >= firstGameplayTurn
-    ? Array.from({ length: lastGameplayTurn - firstGameplayTurn + 1 }, (_, index) => {
-      const turn = firstGameplayTurn + index;
+  const coverageStartTurn = meta.firstTurn >= 0
+    ? Math.min(meta.firstTurn, firstGameplayTurn)
+    : firstGameplayTurn;
+  const coverageEndTurn = Math.max(meta.lastTurn, lastGameplayTurn);
+  const coverageIntervals = coverageStartTurn >= 0 && coverageEndTurn >= coverageStartTurn
+    ? Array.from({ length: coverageEndTurn - coverageStartTurn + 1 }, (_, index) => {
+      const turn = coverageStartTurn + index;
       const segment = coverageByTurn.get(turn);
       return segment ? {
         turn,
@@ -1416,7 +1562,12 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
   const payload = {
     meta: {
       runId: meta.runId,
-      game: __APP_VERSION__,
+      game: meta.gameVersion || gameVersionHistory[0]?.gameVersion || null,
+      exportSchemaVersion: TRACE_EXPORT_SCHEMA_VERSION,
+      recordingGameVersion: meta.gameVersion || gameVersionHistory[0]?.gameVersion || null,
+      exportGameVersion: __APP_VERSION__,
+      saveFormatVersion: slotMeta?.version ?? null,
+      gameVersionHistory,
       schemaVersion: meta.schemaVersion,
       difficulty: meta.difficulty,
       turns: [meta.firstTurn, meta.lastTurn] as [number, number],
@@ -1455,6 +1606,8 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
     analysisGuide: ANALYSIS_GUIDE,
     legend: {
       ...buildLegend(modeColumns),
+      ...(meta.legacyExportSnapshot?.legend ?? {}),
+      columns: modeColumns,
       gameplay: {
         schemaVersion: GAMEPLAY_TRACE_SCHEMA_VERSION,
         phases: ['PLAYER', 'ENEMY', 'TRANSITION'],
@@ -1475,7 +1628,7 @@ export async function buildTraceExport(slotId: string, mode: TraceExportMode): P
         },
       },
     },
-    config: {
+    config: meta.legacyExportSnapshot?.config ?? {
       AI_SCORING: JSON.parse(JSON.stringify(AI_SCORING)),
       AI_RECRUITMENT: JSON.parse(JSON.stringify(AI_RECRUITMENT)),
       SPAWN_BUDGET: JSON.parse(JSON.stringify(SPAWN_BUDGET)),
