@@ -4544,9 +4544,9 @@ export function runEnemyTurn(
     spawnEnemyUnits(draft, events);
 
     processInfestedFactionTurn(draft, Faction.ENEMY, events);
-    processEnemyProgressionBoundary(draft, events);
     processEmberRotTick(draft, events);
     processCorruptedQorkDrain(draft, Faction.ENEMY, events);
+    processEnemyProgressionBoundary(draft, events);
 
     // 4. Reset enemy unit action flags for next turn
     for (const unit of Object.values(draft.units)) {

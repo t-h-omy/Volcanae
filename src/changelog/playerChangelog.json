@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.137.6",
+    "date": "2026-12-13",
+    "category": "fixed",
+    "title": "Enemy level-ups",
+    "text": "Enemies now apply earned level-ups at the correct time, and dying enemies no longer level up."
+  },
+  {
     "version": "0.137.5",
     "date": "2026-12-13",
     "category": "changed",

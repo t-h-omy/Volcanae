@@ -271,11 +271,8 @@ export function processEnemyLevelUps(state: Draft<GameState>, events?: GameEvent
  * damage, death prevention, secondary effects, and deaths from that action
  * have resolved. This remains a separate entry point so callers cannot make
  * progression depend on whether XP presentation effects are suppressed.
- * Enemy action producers do not call this yet. 1B must collect recipients
- * across direct and counter-kills, secondary damage, and unit/building kills,
- * then call this after the full action's deaths resolve and add matching
- * level/stat/HP replay at that beat. Existing events carry XP only, so wiring
- * these call sites before replay can represent those changes would diverge.
+ * Enemy-turn action handlers collect living enemy recipients after direct and
+ * secondary damage, deaths, and the action's remaining effects resolve.
  */
 export function processEnemyLevelUpsAtActionBoundary(
   state: Draft<GameState>,
