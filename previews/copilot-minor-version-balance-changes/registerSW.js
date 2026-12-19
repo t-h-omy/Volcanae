@@ -1,0 +1,1 @@
+if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('/Volcanae/previews/copilot-minor-version-balance-changes/sw.js', { scope: '/Volcanae/previews/copilot-minor-version-balance-changes/' })})}
