@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.138.0 - Wood cost rebalance
+
+Wood costs were adjusted for Walled Settlement income, Barracks and Farm construction, and Archer, Rider and Siege Camp upkeep.
+
 ### v0.137.13 - Mobile map tap tolerance
 
 Touch panning now starts only beyond a named 10 CSS pixel threshold measured from pointer-down with Euclidean distance, keeping small finger movements as taps while preserving recognized drags, mouse panning, pinch zoom, long presses and swipe inertia.

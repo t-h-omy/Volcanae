@@ -110,7 +110,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   BARRACKS: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 4, wood: 4 },
+    constructionCost: { iron: 4, wood: 3 },
     unitLimit: 3,
     upkeepIron: 1,
     upkeepWood: 1,
@@ -120,7 +120,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
     destroyBehavior: DestroyBehavior.RUIN,
     constructionCost: { iron: 2, wood: 14 },
     unitLimit: 3,
-    upkeepWood: 2,
+    upkeepWood: 1,
     upkeepIron: 2,
   },
   RIDER_CAMP: {
@@ -129,7 +129,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
     constructionCost: { iron: 4, wood: 18 },
     unitLimit: 3,
     upkeepIron: 2,
-    upkeepWood: 2,
+    upkeepWood: 1,
   },
   SIEGE_CAMP: {
     discoverRadius: 2,
@@ -137,7 +137,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
     constructionCost: { iron: 6, wood: 16 },
     unitLimit: 2,
     upkeepIron: 2,
-    upkeepWood: 2,
+    upkeepWood: 1,
   },
   WATCHTOWER: (() => {
     const combatStats = { maxHp: 150, attack: 55, defense: 55, attackRange: 3 };
@@ -177,7 +177,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   FARM: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 0, wood: 8 },
+    constructionCost: { iron: 0, wood: 7 },
   },
   PATRICIANHOUSE: {
     discoverRadius: 2,

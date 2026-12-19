@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.138.0",
+    "date": "2026-12-19",
+    "category": "changed",
+    "title": "Wood cost rebalance",
+    "text": "Walled Settlement income, Barracks and Farm construction, and military camp upkeep now use less wood."
+  },
+  {
     "version": "0.137.13",
     "date": "2026-12-13",
     "category": "fixed",
