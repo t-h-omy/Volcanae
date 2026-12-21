@@ -16,7 +16,12 @@ import { canCapture } from '../captureSystem';
 import { getConstructionOptionsForTile } from '../constructionSystem';
 import { MAP, MAGE, UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TAG_INFO, RESOURCES } from '../gameConfig';
 import { getStrongholdEffectiveCap } from '../techSystem';
-import { computeRecruitmentBuildingUsage, canBuildingEverRecruit, getEffectiveHousingPopulationCap } from '../resourceSystem';
+import {
+  computeRecruitmentBuildingUsage,
+  canBuildingEverRecruit,
+  getEffectiveHousingPopulationCap,
+  isLumberMillWoodcutterPairEligible,
+} from '../resourceSystem';
 import { ANIMATION } from '../../config/animation';
 import { UI } from '../../config/ui';
 import { MAGIC_PATH_COLORS, RENDER } from '../../config/render';
@@ -2959,16 +2964,17 @@ function CrystalTowerConnectionLayer({ tileSize }: { tileSize: number }) {
 function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
   const buildings = useGameStore((s) => s.buildings);
+  const gameState = useGameStore((s) => s);
   const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
 
-  interface KilnMinePair {
-    kilnPos: { x: number; y: number };
-    minePos: { x: number; y: number };
+  interface BonusPair {
+    sourcePos: { x: number; y: number };
+    targetPos: { x: number; y: number };
   }
 
-  const pairs = useMemo<KilnMinePair[]>(() => {
+  const pairs = useMemo<BonusPair[]>(() => {
     if (!selectedBuilding || selectedBuilding.faction !== Faction.PLAYER) return [];
-    const result: KilnMinePair[] = [];
+    const result: BonusPair[] = [];
 
     if (selectedBuilding.type === BuildingType.CHARCOAL_KILN) {
       // Kiln selected — draw lines to every in-range player MINE or DEEP_MINE.
@@ -2982,7 +2988,7 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
             RESOURCES.CHARCOAL_KILN_RADIUS,
           )
         ) {
-          result.push({ kilnPos: selectedBuilding.position, minePos: b.position });
+          result.push({ sourcePos: selectedBuilding.position, targetPos: b.position });
         }
       }
     } else if (selectedBuilding.type === BuildingType.MINE || selectedBuilding.type === BuildingType.DEEP_MINE) {
@@ -2997,13 +3003,25 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
             RESOURCES.CHARCOAL_KILN_RADIUS,
           )
         ) {
-          result.push({ kilnPos: b.position, minePos: selectedBuilding.position });
+          result.push({ sourcePos: b.position, targetPos: selectedBuilding.position });
+        }
+      }
+    } else if (selectedBuilding.type === BuildingType.LUMBER_MILL) {
+      for (const b of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, selectedBuilding, b)) {
+          result.push({ sourcePos: selectedBuilding.position, targetPos: b.position });
+        }
+      }
+    } else if (selectedBuilding.type === BuildingType.WOODCUTTER) {
+      for (const b of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, b, selectedBuilding)) {
+          result.push({ sourcePos: b.position, targetPos: selectedBuilding.position });
         }
       }
     }
 
     return result;
-  }, [selectedBuilding, buildings]);
+  }, [selectedBuilding, buildings, gameState]);
 
   if (pairs.length === 0) return null;
 
@@ -3017,10 +3035,10 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
       style={{ width: MAP.GRID_WIDTH * tileSize, height: MAP.GRID_HEIGHT * tileSize }}
     >
       {pairs.map((pair, i) => {
-        const kx = pair.kilnPos.x * tileSize + half;
-        const ky = pair.kilnPos.y * tileSize + half;
-        const mx = pair.minePos.x * tileSize + half;
-        const my = pair.minePos.y * tileSize + half;
+        const kx = pair.sourcePos.x * tileSize + half;
+        const ky = pair.sourcePos.y * tileSize + half;
+        const mx = pair.targetPos.x * tileSize + half;
+        const my = pair.targetPos.y * tileSize + half;
 
         const lx = mx - kx;
         const ly = my - ky;

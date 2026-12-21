@@ -69,7 +69,7 @@ const ANALYSIS_GUIDE = [
   'resource opening and closing stocks come from observed recording-baseline and verified save-checkpoint boundaries; missing baseline or checkpoint means balance cannot be verified',
   'resourceBalanceDiscrepancy is opening stock plus observed signed transactions minus closing stock. A nonzero value is reported and never repaired with a synthetic balancing transaction',
   'UNCLASSIFIED_SOURCE and UNCLASSIFIED_SINK identify mutations whose precise source or sink was not available at the commit boundary',
-  'Resource source labels include BASE_PRODUCTION, KILN_BONUS, TECH_PRODUCTION, FLAT_INCOME, BUILDING_UPKEEP, UNIT_UPKEEP, SPECIALIST_UPKEEP, RECRUITMENT, CONSTRUCTION, TECH, SPELL_CAST, MARKET, MARKET_SPECIALIST, MARKET_RESTOCK, RESONANCE, ECHO_WARDEN, GRAVE_HARVEST, CRYSTAL_TOWER_KILL, EMBER_DEMON_KILL, STRONGHOLD_CAPTURE, LAVA_CONSUMPTION, CAVE_SPECIALIST_ROBBERY, GARGOYLE_RAISE, and DEBUG',
+  'Resource source labels include BASE_PRODUCTION, KILN_BONUS, LUMBER_MILL_BONUS, TECH_PRODUCTION, FLAT_INCOME, BUILDING_UPKEEP, UNIT_UPKEEP, SPECIALIST_UPKEEP, RECRUITMENT, CONSTRUCTION, TECH, SPELL_CAST, MARKET, MARKET_SPECIALIST, MARKET_RESTOCK, RESONANCE, ECHO_WARDEN, GRAVE_HARVEST, CRYSTAL_TOWER_KILL, EMBER_DEMON_KILL, STRONGHOLD_CAPTURE, LAVA_CONSUMPTION, CAVE_SPECIALIST_ROBBERY, GARGOYLE_RAISE, and DEBUG',
   'Market offer exchanges are represented by separate give and gain transactions, including when both legs use the same currency',
   'Upkeep due, actually paid, and unpaid are reported by currency. Building and unit upkeep are clamped to available stock. Specialist upkeep is paid all-or-nothing',
   'Probabilistic production records only a realized grant. Failed rolls are not replayed for telemetry and zero-income turns are marked separately',
@@ -1008,7 +1008,7 @@ function buildGameplayValidation(
   const sourceReferences: Array<{ event: typeof currentSchemaEvents[number]; collection: string; entityId: string }> = [];
   const duplicateOutcomeIssues: Array<Record<string, unknown>> = [];
   const knownResourceSources = new Set([
-    'BASE_PRODUCTION', 'KILN_BONUS', 'TECH_PRODUCTION', 'FLAT_INCOME',
+    'BASE_PRODUCTION', 'KILN_BONUS', 'LUMBER_MILL_BONUS', 'TECH_PRODUCTION', 'FLAT_INCOME',
     'BUILDING_UPKEEP', 'UNIT_UPKEEP', 'SPECIALIST_UPKEEP', 'RECRUITMENT',
     'CONSTRUCTION', 'TECH', 'SPELL_CAST', 'MARKET', 'MARKET_SPECIALIST',
     'MARKET_RESTOCK', 'RESONANCE', 'ECHO_WARDEN', 'GRAVE_HARVEST',

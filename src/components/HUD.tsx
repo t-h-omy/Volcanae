@@ -47,6 +47,9 @@ import {
   computeCrystalIncomePerTurn,
   computePopulationBreakdown,
   getMineKilnBonusCount,
+  getLumberMillEffectiveRadius,
+  getLumberMillWoodcutterBonusCount,
+  getLumberMillAffectedWoodcutterCount,
   getEffectiveHousingPopulationCap,
   getStrongholdEffectiveCapWithDoctrines,
   getUnitRecruitCost,
@@ -3408,10 +3411,17 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
   const isDeepMine = building.type === BuildingType.DEEP_MINE && isPlayerOwned;
   const isWoodcutter = building.type === BuildingType.WOODCUTTER && isPlayerOwned;
   const isCharcoalKiln = building.type === BuildingType.CHARCOAL_KILN && isPlayerOwned;
+  const isLumberMill = building.type === BuildingType.LUMBER_MILL && isPlayerOwned;
   // Additive kiln bonus increments currently applied to this mine or deep mine.
   const isKilnEligibleMine = (isMine || isDeepMine) && !isDisabled;
   const mineKilnBonusCount = isKilnEligibleMine ? getMineKilnBonusCount(gameState, building) : 0;
   const mineHasKilnBuff = mineKilnBonusCount > 0;
+  const lumberMillBonusCount = isWoodcutter && !isDisabled
+    ? getLumberMillWoodcutterBonusCount(gameState, building)
+    : 0;
+  const lumberMillAffectedWoodcutterCount = isLumberMill
+    ? getLumberMillAffectedWoodcutterCount(gameState, building)
+    : 0;
 
   // Population info for FARM, PATRICIANHOUSE, and STRONGHOLD
   const isHousingBuilding =
@@ -3572,10 +3582,28 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
           {isDisabled && <span className="hud-dim"> ({t('hud.buildingPanel.paused')})</span>}
         </div>
       )}
+      {lumberMillBonusCount > 0 && (
+        <div className="hud-production-row hud-buff-note">
+          {t('hud.buildingPanel.lumberMillWoodcutterBonus', {
+            amount: RESOURCES.LUMBER_MILL_WOOD_BONUS * lumberMillBonusCount,
+            count: lumberMillBonusCount,
+          })}
+        </div>
+      )}
       {/* Charcoal Kiln panel: radius and current coverage */}
       {isCharcoalKiln && (
         <div className="hud-production-row">
           {t('hud.buildingPanel.kilnDescription', { radius: RESOURCES.CHARCOAL_KILN_RADIUS, amount: RESOURCES.CHARCOAL_KILN_IRON_BONUS })}
+          {isDisabled && <span className="hud-dim"> ({t('hud.buildingPanel.paused')})</span>}
+        </div>
+      )}
+      {isLumberMill && (
+        <div className="hud-production-row">
+          {t('hud.buildingPanel.lumberMillDescription', {
+            radius: getLumberMillEffectiveRadius(gameState),
+            amount: RESOURCES.LUMBER_MILL_WOOD_BONUS,
+            count: lumberMillAffectedWoodcutterCount,
+          })}
           {isDisabled && <span className="hud-dim"> ({t('hud.buildingPanel.paused')})</span>}
         </div>
       )}
