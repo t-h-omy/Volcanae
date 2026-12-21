@@ -165,6 +165,7 @@ const BUILDING_EMOJI: Record<string, string> = {
   [BuildingType.DEEP_MINE]: '⛏️',
   [BuildingType.WOODCUTTER]: '🛖',
   [BuildingType.CHARCOAL_KILN]: '🔥',
+  [BuildingType.LUMBER_MILL]: '🪵',
   [BuildingType.BARRACKS]: '🏚️',
   [BuildingType.ARCHER_CAMP]: '🏕️',
   [BuildingType.RIDER_CAMP]: '🏘️',

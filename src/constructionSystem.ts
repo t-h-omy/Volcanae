@@ -34,6 +34,7 @@ import type { GameplayResourceTransaction } from './aiTrace';
 export type ConstructableBuilding =
   | typeof BuildingType.WOODCUTTER
   | typeof BuildingType.CHARCOAL_KILN
+  | typeof BuildingType.LUMBER_MILL
   | typeof BuildingType.MINE
   | typeof BuildingType.DEEP_MINE
   | typeof BuildingType.BARRACKS
@@ -71,6 +72,7 @@ export interface ConstructionMenuOption extends ConstructionOption {
 const BUILDING_COST: Record<ConstructableBuilding, { iron: number; wood: number }> = {
   [BuildingType.WOODCUTTER]:     BUILDING_DEFINITIONS.WOODCUTTER.constructionCost,
   [BuildingType.CHARCOAL_KILN]:  BUILDING_DEFINITIONS.CHARCOAL_KILN.constructionCost,
+  [BuildingType.LUMBER_MILL]:    BUILDING_DEFINITIONS.LUMBER_MILL.constructionCost,
   [BuildingType.MINE]:           BUILDING_DEFINITIONS.MINE.constructionCost,
   [BuildingType.DEEP_MINE]:      BUILDING_DEFINITIONS.DEEP_MINE.constructionCost,
   [BuildingType.BARRACKS]:       BUILDING_DEFINITIONS.BARRACKS.constructionCost,
@@ -87,6 +89,7 @@ const BUILDING_EMOJI_MAP: Record<ConstructableBuilding, string> = {
   [BuildingType.WOODCUTTER]:     '🛖',
   // 🔥 evokes the charcoal-burning process inside the kiln
   [BuildingType.CHARCOAL_KILN]:  '🔥',
+  [BuildingType.LUMBER_MILL]:    '🪵',
   [BuildingType.MINE]:           '🏔️',
   // ⛏️ evokes deep excavation work in the mountain
   [BuildingType.DEEP_MINE]:      '⛏️',
@@ -142,6 +145,7 @@ export const RUIN_BUILDABLE_TYPES: BuildingType[] = [
   BuildingType.FARM,
   BuildingType.PATRICIANHOUSE,
   BuildingType.CRYSTAL_CHAMBER,
+  BuildingType.LUMBER_MILL,
 ];
 
 /**

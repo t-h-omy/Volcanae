@@ -557,6 +557,59 @@ export function isMineBuffedByKiln(
   return getMineKilnBonusCount(state, mine) > 0;
 }
 
+export function getLumberMillEffectiveRadius(state: GameState | Draft<GameState>): number {
+  const radiusBonus = isSpecialistEffectActive(state, 'LUMBER_MILL_RANGE')
+    ? ABILITIES.LUMBER_MILL_RADIUS_BONUS
+    : 0;
+  return RESOURCES.LUMBER_MILL_RADIUS + radiusBonus;
+}
+
+export function isLumberMillWoodcutterPairEligible(
+  state: GameState | Draft<GameState>,
+  lumberMill: Building,
+  woodcutter: Building,
+): boolean {
+  return lumberMill.type === BuildingType.LUMBER_MILL
+    && lumberMill.faction === Faction.PLAYER
+    && lumberMill.isDisabledForTurns <= 0
+    && woodcutter.type === BuildingType.WOODCUTTER
+    && woodcutter.faction === Faction.PLAYER
+    && woodcutter.isDisabledForTurns <= 0
+    && isTileWithinEdgeCircleRange(
+      lumberMill.position.x, lumberMill.position.y,
+      woodcutter.position.x, woodcutter.position.y,
+      getLumberMillEffectiveRadius(state),
+    );
+}
+
+export function getLumberMillWoodcutterBonusCount(
+  state: GameState | Draft<GameState>,
+  woodcutter: Building,
+): number {
+  if (
+    woodcutter.type !== BuildingType.WOODCUTTER
+    || woodcutter.faction !== Faction.PLAYER
+    || woodcutter.isDisabledForTurns > 0
+  ) return 0;
+  return Object.values(state.buildings).filter((lumberMill) =>
+    isLumberMillWoodcutterPairEligible(state, lumberMill, woodcutter),
+  ).length;
+}
+
+export function getLumberMillAffectedWoodcutterCount(
+  state: GameState | Draft<GameState>,
+  lumberMill: Building,
+): number {
+  if (
+    lumberMill.type !== BuildingType.LUMBER_MILL
+    || lumberMill.faction !== Faction.PLAYER
+    || lumberMill.isDisabledForTurns > 0
+  ) return 0;
+  return Object.values(state.buildings).filter((woodcutter) =>
+    isLumberMillWoodcutterPairEligible(state, lumberMill, woodcutter),
+  ).length;
+}
+
 /**
  * Collects resources from all player-owned, non-disabled resource buildings.
  * Production happens at the START of the player turn.
@@ -642,6 +695,12 @@ export function collectResources(
     } else if (building.type === BuildingType.WOODCUTTER) {
       state.resources.wood += RESOURCES.WOODCUTTER_WOOD_PER_TURN;
       record('WOOD', RESOURCES.WOODCUTTER_WOOD_PER_TURN, 'BASE_PRODUCTION', building.id, 'building');
+      const lumberMillCount = getLumberMillWoodcutterBonusCount(state, building);
+      if (lumberMillCount > 0) {
+        const bonus = RESOURCES.LUMBER_MILL_WOOD_BONUS * lumberMillCount;
+        state.resources.wood += bonus;
+        record('WOOD', bonus, 'LUMBER_MILL_BONUS', building.id, 'building');
+      }
     }
 
     // Apply bonus production from unlocked tech effects (BUILDING_PRODUCTION_MOD)
@@ -838,6 +897,7 @@ export function computeResourceIncome(
       }
     } else if (building.type === BuildingType.WOODCUTTER) {
       woodPerTurn += RESOURCES.WOODCUTTER_WOOD_PER_TURN;
+      woodPerTurn += RESOURCES.LUMBER_MILL_WOOD_BONUS * getLumberMillWoodcutterBonusCount(state, building);
     }
 
     for (const mod of getBuildingProductionMods(state, building.type)) {
@@ -911,6 +971,7 @@ export function computeResourceIncomeBreakdown(
   let mineCount = 0;
   let deepMineCount = 0;
   let woodcutterCount = 0;
+  let lumberMillBonusIncrementCount = 0;
   // Count total additive kiln bonus increments across all player mines.
   let kilnBonusIncrementCount = 0;
   const techIron = new Map<TechId | 'techBonus', number>();
@@ -928,6 +989,7 @@ export function computeResourceIncomeBreakdown(
       kilnBonusIncrementCount += getMineKilnBonusCount(state, building);
     } else if (building.type === BuildingType.WOODCUTTER) {
       woodcutterCount++;
+      lumberMillBonusIncrementCount += getLumberMillWoodcutterBonusCount(state, building);
     }
 
     for (const mod of getBuildingProductionMods(state, building.type)) {
@@ -969,6 +1031,13 @@ export function computeResourceIncomeBreakdown(
       label: { key: 'breakdown.buildingCount', params: { building: buildingNameRef(BuildingType.WOODCUTTER), count: woodcutterCount } },
       iron: 0,
       wood: woodcutterCount * RESOURCES.WOODCUTTER_WOOD_PER_TURN,
+    });
+  }
+  if (lumberMillBonusIncrementCount > 0) {
+    entries.push({
+      label: { key: 'breakdown.lumberMillBonus', params: { building: buildingNameRef(BuildingType.LUMBER_MILL), count: lumberMillBonusIncrementCount } },
+      iron: 0,
+      wood: lumberMillBonusIncrementCount * RESOURCES.LUMBER_MILL_WOOD_BONUS,
     });
   }
 
