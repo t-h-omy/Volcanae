@@ -98,7 +98,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   DEEP_MINE: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.NONE,
-    constructionCost: { iron: 0, wood: 15 },
+    constructionCost: { iron: 2, wood: 13 },
     textParams: { ironPerTurn: RESOURCES.DEEP_MINE_IRON_PER_TURN },
   },
   WOODCUTTER: {
@@ -118,25 +118,25 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   ARCHER_CAMP: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 2, wood: 14 },
+    constructionCost: { iron: 4, wood: 12 },
     unitLimit: 3,
     upkeepWood: 1,
-    upkeepIron: 2,
+    upkeepIron: 1,
   },
   RIDER_CAMP: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 4, wood: 18 },
+    constructionCost: { iron: 8, wood: 14 },
     unitLimit: 3,
-    upkeepIron: 2,
+    upkeepIron: 1,
     upkeepWood: 1,
   },
   SIEGE_CAMP: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 6, wood: 16 },
+    constructionCost: { iron: 8, wood: 14 },
     unitLimit: 2,
-    upkeepIron: 2,
+    upkeepIron: 1,
     upkeepWood: 1,
   },
   WATCHTOWER: (() => {
@@ -182,7 +182,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   PATRICIANHOUSE: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 2, wood: 16 },
+    constructionCost: { iron: 6, wood: 12 },
   },
   MAGMASPYR: (() => {
     const combatStats = { maxHp: 120, attack: 30, defense: 50, attackRange: 2, maxAttacksPerTurn: 2 };
@@ -203,7 +203,7 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   CRYSTAL_CHAMBER: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.RUIN,
-    constructionCost: { iron: 8, wood: 4 },
+    constructionCost: { iron: 10, wood: 5 },
     unitLimit: CRYSTAL_CHAMBER_CONFIG.CHAMBER_UNIT_LIMIT,
     textParams: { crystalsPerTurn: CRYSTAL_CHAMBER_CONFIG.CRYSTALS_PER_CHAMBER_PER_TURN },
   },

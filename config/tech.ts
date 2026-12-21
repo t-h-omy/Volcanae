@@ -20,10 +20,10 @@ export const TECH = {
   CRYSTALS_ON_ZONE_STRONGHOLD: 0,
 } as const;
 
-export const CRYSTAL_LIGHTNING_RESEARCH_COST = 7;
+export const CRYSTAL_LIGHTNING_RESEARCH_COST = 11;
 
 /** Arcane research cost by depth below the root (index 0 is depth 1). */
-export const ARCANE_RESEARCH_COST_BY_DEPTH = [2, 4, 7, 10] as const;
+export const ARCANE_RESEARCH_COST_BY_DEPTH = [2, 6, 11, 15] as const;
 
 /**
  * Compute the actual crystal cost to research a tech node at the current ember level.
@@ -73,7 +73,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
     // with iron production, making them natural thematic siblings on the tree.
     id: 'CHARCOAL_KILN',
     requires: ['A_NOBLE_STEAD'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.CHARCOAL_KILN },
     ],
@@ -114,7 +114,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'SIEGE_WORKS',
     requires: ['FAR_REACH'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.SIEGE_CAMP },
       { type: 'UNLOCK_UNIT',     unitType: UnitType.SIEGE },
@@ -133,7 +133,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'TO_THE_FRONT',
     requires: ['HOLD_GROUND'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'FLAG', flag: TechFlag.TO_THE_FRONT },
     ],
@@ -153,7 +153,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'HOLD_GROUND',
     requires: ['FIELD_DUTIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'FLAG', flag: TechFlag.HOLD_GROUND },
     ],
@@ -163,7 +163,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'FIELDWORK',
     requires: ['FIELD_DUTIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SPEARMAN, tag: UnitTag.FIELDWORK },
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SWORDSMAN, tag: UnitTag.FIELDWORK },
@@ -176,7 +176,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'UNLOCK_SWORDSMAN',
     requires: ['FIELD_DUTIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_UNIT', unitType: UnitType.SWORDSMAN },
       //{ type: 'UNIT_COST_MOD', unitType: UnitType.SWORDSMAN, resource: 'iron', amount: 1 },
@@ -187,7 +187,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'SWORDSMAN_CLEAVE',
     requires: ['UNLOCK_SWORDSMAN'],
-    cost: 3,
+    cost: 4,
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SWORDSMAN, tag: UnitTag.CLEAVE },
     ],
@@ -197,7 +197,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'PHALANX_FORMATION',
     requires: ['HOLD_GROUND'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.GUARD, tag: UnitTag.PHALANX },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.GUARD, resource: 'iron', amount: 1 },
@@ -221,7 +221,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'ASSASSIN',
     requires: ['BIG_EYES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SCOUT, tag: UnitTag.ASSASSIN },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.SCOUT, resource: 'iron', amount: 1 },
@@ -232,7 +232,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'PATCH_UP',
     requires: ['BIG_EYES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SCOUT, tag: UnitTag.PATCHUP },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.SCOUT, resource: 'wood', amount: 2 },
@@ -243,7 +243,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'BRIDGEBUILDER',
     requires: ['BIG_EYES'],
-    cost: 3,
+    cost: 4,
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SCOUT, tag: UnitTag.BRIDGE_BUILDER },
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.BRIDGE },
@@ -270,7 +270,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
     // unlocks the Deep Mine, a more productive alternative to the standard Mine on mountains.
     id: 'DEEP_MINING',
     requires: ['WALLED_SETTLEMENT'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.DEEP_MINE },
     ],
@@ -280,7 +280,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CITADEL',
     requires: ['WALLED_SETTLEMENT'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'STRONGHOLD_CAP_MOD', capType: 'noble', amount: ABILITIES.CITADEL_NOBLE_BONUS },
       { type: 'UNIT_STAT_MOD', unitType: UnitType.SCOUT, stat: 'maxHp', mode: 'add', value: ABILITIES.CITADEL_HP_BOOST },
@@ -292,7 +292,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'NOBLE_HERITAGE',
     requires: ['CITADEL'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.RIDER,  tag: UnitTag.ELITE },
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.GUARD,  tag: UnitTag.ELITE },
@@ -304,7 +304,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'MASTER_RECRUITER',
     requires: ['NOBLE_HERITAGE'],
-    cost: 6,
+    cost: 9,
     effects: [
       { type: 'SPECIALIST_SLOT_MOD', value: 1 },
     ],
@@ -316,7 +316,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'LANCE_CHARGE',
     requires: ['A_NOBLE_STEAD'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.RIDER, tag: UnitTag.LANCE_CHARGE },
       { type: 'REMOVE_UNIT_TAG', unitType: UnitType.RIDER, tag: UnitTag.BUILDANDCAPTURE },
@@ -328,7 +328,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'KNIGHTS',
     requires: ['A_NOBLE_STEAD'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.RIDER, tag: UnitTag.KNIGHT },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.RIDER, resource: 'iron', amount: 1 },
@@ -339,7 +339,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'HIT_AND_RUN',
     requires: ['LANCE_CHARGE'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG',  unitType: UnitType.RIDER, tag: UnitTag.HIT_AND_RUN },
       //{ type: 'UNIT_COST_MOD',   unitType: UnitType.RIDER, resource: 'wood', amount: 1 },
@@ -350,7 +350,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'OUTRIDERS',
     requires: ['KNIGHTS'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG',  unitType: UnitType.RIDER, tag: UnitTag.OUTRIDER },
       //{ type: 'UNIT_COST_MOD',   unitType: UnitType.RIDER, resource: 'wood', amount: 1 },
@@ -363,7 +363,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'COVER',
     requires: ['FAR_REACH'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.ARCHER,      tag: UnitTag.COVER },
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.CROSSBOWMAN, tag: UnitTag.COVER },
@@ -372,7 +372,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'SKIRMISHER',
     requires: ['COVER'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.ARCHER, tag: UnitTag.SKIRMISHER },
     ],
@@ -382,7 +382,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'PIN_DOWN',
     requires: ['FAR_REACH'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.ARCHER, tag: UnitTag.PIN_DOWN },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.ARCHER, resource: 'iron', amount: 2 },
@@ -393,7 +393,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'DISTRACTION',
     requires: ['PIN_DOWN'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.ARCHER, tag: UnitTag.DISTRACTION },
     ],
@@ -405,7 +405,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'PREVENTIVE_STRIKE',
     requires: ['SIEGE_WORKS'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SIEGE, tag: UnitTag.PREVENTIVE_STRIKE },
       //{ type: 'UNIT_COST_MOD',  unitType: UnitType.SIEGE, resource: 'wood', amount: 2 },
@@ -464,7 +464,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CRYSTAL_KHYRON',
     requires: ['CRYSTAL_MAGE'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_UNIT', unitType: UnitType.CRYSTAL_KHYRON },
     ],
@@ -473,19 +473,19 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CONCENTRATION',
     requires: ['ARCANE_STUDIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [{ type: 'FLAG', flag: TechFlag.CONCENTRATION }],
   },
   {
     id: 'CHAMBER_HEALING',
     requires: ['ARCANE_STUDIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [{ type: 'FLAG', flag: TechFlag.CHAMBER_HEALING }],
   },
   {
     id: 'CRYSTAL_LIGHTNING',
     requires: ['CRYSTAL_KHYRON'],
-    cost: CRYSTAL_LIGHTNING_RESEARCH_COST,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.CRYSTAL_LIGHTNING },
     ],
@@ -493,7 +493,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'TAUNT',
     requires: ['CRYSTAL_MAGE'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.TAUNT },
     ],
@@ -501,7 +501,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'STONE_SKIN',
     requires: ['TAUNT'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.STONE_SKIN },
     ],
@@ -511,7 +511,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'BLOOD_FRENZY',
     requires: ['BRANDMARK_HEAL'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.BLOOD_FRENZY },
     ],
@@ -519,7 +519,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'EMBERBIND',
     requires: ['BRANDMARK_HEAL'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.EMBERBIND },
     ],
@@ -527,7 +527,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CORRUPTED_QORK',
     requires: ['EMBERBIND'],
-    cost: 10,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[3],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.CORRUPTED_QORK },
     ],
@@ -535,7 +535,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'BRANDMARK_HEAL',
     requires: ['EMBER_CULTIST'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.BRANDMARK_HEAL },
     ],
@@ -543,7 +543,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CRYSTAL_TOWER',
     requires: ['CRYSTAL_KHYRON'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.CRYSTAL_TOWER },
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.CRYSTAL_TOWER },
@@ -557,7 +557,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'CRYSTAL_CAVE',
     requires: ['CRYSTAL_MAGE'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.CRYSTAL_CAVE },
       { type: 'UNLOCK_UNIT',  unitType: UnitType.CRYSTAL_DRAKE },
@@ -574,7 +574,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'PORTAL',
     requires: ['CRYSTAL_CAVE'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.PORTAL },
     ],
@@ -584,7 +584,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'RAISE_SKELETON',
     requires: ['NECROMANCER'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_UNIT',  unitType: UnitType.SKELETON },
       { type: 'UNLOCK_SPELL', spellId: SpellId.RAISE_SKELETON },
@@ -596,7 +596,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'SUMMON_GHOUL',
     requires: ['RAISE_SKELETON'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.SUMMON_GHOUL },
     ],
@@ -604,7 +604,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'DEATHS_DOOR',
     requires: ['NECROMANCER'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.DEATHS_DOOR },
     ],
@@ -619,7 +619,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'GRAVE_TRAP',
     requires: ['RAISE_SKELETON'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.GRAVE_TRAP },
     ],
@@ -641,7 +641,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'EMBALM',
     requires: ['GRAVE_MARK'],
-    cost: 10,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[3],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.EMBALM },
     ],
@@ -661,7 +661,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'GRAVE_WARRIORS',
     requires: ['RAISE_SKELETON'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.RIDER,    tag: UnitTag.LEAVES_GRAVESTONE },
       { type: 'GRANT_UNIT_TAG', unitType: UnitType.SWORDSMAN, tag: UnitTag.LEAVES_GRAVESTONE },
@@ -682,7 +682,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'EXPLODE',
     requires: ['EMBER_CULTIST'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.EXPLODE },
     ],
@@ -690,7 +690,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'LAVA_MOLD',
     requires: ['EXPLODE'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.LAVA_MOLD },
     ],
@@ -698,7 +698,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'BLOOD_RUSH',
     requires: ['EXPLODE'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.BLOOD_RUSH },
     ],
@@ -706,7 +706,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'SPELL_REACH',
     requires: ['ARCANE_STUDIES'],
-    cost: 4,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
     effects: [
       { type: 'UNIT_STAT_MOD', unitType: UnitType.CRYSTAL_MAGE, stat: 'attackRange', mode: 'add', value: MAGE.SPELL_RANGE_BONUS },
       { type: 'UNIT_STAT_MOD', unitType: UnitType.NECROMANCER, stat: 'attackRange', mode: 'add', value: MAGE.SPELL_RANGE_BONUS },
@@ -718,7 +718,7 @@ export const TECH_TREE: TechNodeDefinition[] = [
   {
     id: 'AMPLIFICATION',
     requires: ['SPELL_REACH'],
-    cost: 7,
+    cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
     effects: [
       { type: 'UNLOCK_SPELL', spellId: SpellId.AMPLIFICATION },
     ],

@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.1 - B04 economy balance
+
+Construction, recruitment, research, and Market values now use the B04 balance pass across all difficulties, with stronger recovery, infrastructure, and advanced research costs.
+
 ### v0.139.0 - Lumber Mill economy and Crossbowmen progression
 
 Far Reach now unlocks Lumber Mill research, which opens construction of a ruin-built Lumber Mill that boosts nearby Woodcutters and gates Crossbowmen research. The Forestry Steward specialist extends Lumber Mill range.
