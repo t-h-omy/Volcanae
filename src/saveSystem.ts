@@ -353,7 +353,22 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
       if (typeof els.other !== 'number') els.other = 0;
     }
 
-    // Migration: backfill specialist fields and re-sync effects.
+    // Migration: backfill specialist records and fields, then re-sync effects.
+    if (!s.specialists || typeof s.specialists !== 'object' || Array.isArray(s.specialists)) {
+      s.specialists = {};
+    }
+    for (const [specId, def] of Object.entries(SPECIALIST_DEFINITIONS)) {
+      if (s.specialists[specId] === undefined) {
+        s.specialists[specId] = {
+          id: specId,
+          effects: def.effects,
+          assignedBuildingId: null,
+          upkeepIron: def.upkeepIron ?? 0,
+          upkeepWood: def.upkeepWood ?? 0,
+          dormant: false,
+        };
+      }
+    }
     if (s.specialists && typeof s.specialists === 'object') {
       for (const [specId, spec] of Object.entries(s.specialists) as Array<[string, unknown]>) {
         const sp = spec as Record<string, unknown>;

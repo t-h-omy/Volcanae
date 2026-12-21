@@ -15,7 +15,7 @@ import {
   saveSlotStrict,
   SAVE_VERSION,
 } from '../saveSystem';
-import { SAVE } from '../gameConfig';
+import { SAVE, SPECIALIST_DEFINITIONS } from '../gameConfig';
 import { useLocaleStore } from '../i18n/localeStore';
 import { BuildingType, GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
 
@@ -64,6 +64,23 @@ describe('tile unit reference repair', () => {
 });
 
 describe('Lumber Mill save compatibility', () => {
+  it('backfills Forestry Steward into saves created before the specialist existed', () => {
+    const state = generateInitialGameState();
+    delete state.specialists.spec_27;
+
+    const migrated = migrateState({ version: SAVE_VERSION - 1, state });
+    const definition = SPECIALIST_DEFINITIONS.spec_27;
+
+    expect(migrated?.specialists.spec_27).toEqual({
+      id: 'spec_27',
+      effects: definition.effects,
+      assignedBuildingId: null,
+      upkeepIron: definition.upkeepIron ?? 0,
+      upkeepWood: definition.upkeepWood ?? 0,
+      dormant: false,
+    });
+  });
+
   it('backfills Lumber Mill research without losing existing Crossbowman research or recruitment', () => {
     const state = generateInitialGameState();
     state.techNodes.CROSSBOWMEN.unlocked = true;
