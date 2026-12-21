@@ -95,7 +95,7 @@ export const ABILITIES = {
   /** Iron produced by each Stronghold per turn after WALLED_SETTLEMENT */
   WALLED_SETTLEMENT_IRON_AMOUNT: 3,
   /** Wood produced by each Stronghold per turn after WALLED_SETTLEMENT */
-  WALLED_SETTLEMENT_WOOD_AMOUNT: 5,
+  WALLED_SETTLEMENT_WOOD_AMOUNT: 4,
   /** Noble-slot capacity added to each Stronghold by the CITADEL tech */
   CITADEL_NOBLE_BONUS: 2,
   /** Max-HP bonus applied to Scouts and Guards by the CITADEL tech */

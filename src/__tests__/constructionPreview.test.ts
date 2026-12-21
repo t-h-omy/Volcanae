@@ -333,7 +333,10 @@ describe('lock precedence and live research state', () => {
       constructBuilding(draft, 'unit', position, BuildingType.BARRACKS);
     });
     expect(Object.values(state.buildings).map((building) => building.type)).toEqual([BuildingType.BARRACKS]);
-    expect(state.resources).toEqual({ iron: 0, wood: 2 });
+    expect(state.resources).toEqual({
+      iron: 0,
+      wood: 6 - BUILDING_DEFINITIONS.BARRACKS.constructionCost.wood,
+    });
     expect(state.units.unit.hasConstructedThisTurn).toBe(true);
   });
 
