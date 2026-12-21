@@ -2953,10 +2953,12 @@ function CrystalTowerConnectionLayer({ tileSize }: { tileSize: number }) {
 // ============================================================================
 
 /**
- * Renders player-blue connection lines between the selected building and every
- * building it connects to via the Charcoal Kiln bonus:
- *  - Kiln selected  → lines to every in-range player MINE
- *  - Mine selected  → lines to every in-range player Charcoal Kiln
+ * Renders player-blue connection lines between the selected building and its
+ * active production partners:
+ *  - Kiln selected → in-range player MINE and DEEP_MINE buildings
+ *  - Mine selected → in-range player Charcoal Kilns
+ *  - Lumber Mill selected → eligible player Woodcutters
+ *  - Woodcutter selected → eligible player Lumber Mills
  *
  * Mirrors the CrystalTowerConnectionLayer pattern; uses a distinct color
  * (#1a9fff — player-blue) to distinguish it from the teal tower lines.

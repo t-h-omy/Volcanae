@@ -399,7 +399,9 @@ describe('aiTrace score terms', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.25);
     vi.spyOn(Date, 'now').mockReturnValue(1790708367414);
     const actual = sanitizeFixtureValue(runEnemyTurn(createEnemyTurnSnapshotState()).finalState);
-    const expected = sanitizeFixtureValue(EXPECTED_ENEMY_TURN_FINAL_STATE);
+    const expectedState = structuredClone(EXPECTED_ENEMY_TURN_FINAL_STATE);
+    expectedState.specialists.spec_27 = createInitialSpecialists().spec_27;
+    const expected = sanitizeFixtureValue(expectedState);
     expect(actual).toEqual(expected);
   });
 

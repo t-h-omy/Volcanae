@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.138.1",
+    "date": "2026-12-21",
+    "category": "new",
+    "title": "Lumber Mill",
+    "text": "Build Lumber Mills on ruins to boost nearby Woodcutters, with Forestry Steward extending their range."
+  },
+  {
     "version": "0.138.0",
     "date": "2026-12-19",
     "category": "changed",

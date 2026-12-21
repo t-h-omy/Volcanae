@@ -331,6 +331,7 @@ describe('Lumber Mill production and Forestry Steward', () => {
     const millBonus = RESOURCES.LUMBER_MILL_WOOD_BONUS;
     expect(oneMillResult.resources.wood).toBe(expectedBase + millBonus);
     expect(twoMillResult.resources.wood).toBe(expectedBase + millBonus * 2);
+    expect(computeResourceIncome(twoMillState).woodPerTurn).toBe(twoMillResult.resources.wood);
 
     const bonusEntry = computeResourceIncomeBreakdown(twoMillState)
       .find((entry) => entry.label.key === 'breakdown.lumberMillBonus');
@@ -362,6 +363,8 @@ describe('Lumber Mill production and Forestry Steward', () => {
     const state = makeState([woodcutter, edgeMill]);
     expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(0);
 
+    activateForestrySteward(state, true);
+    expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(0);
     activateForestrySteward(state);
     expect(getLumberMillEffectiveRadius(state)).toBe(extendedRadius);
     expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(1);
@@ -386,10 +389,14 @@ describe('Lumber Mill production and Forestry Steward', () => {
     woodcutter.isDisabledForTurns = 1;
     expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(0);
     woodcutter.isDisabledForTurns = 0;
+    woodcutter.faction = Faction.ENEMY;
+    expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(0);
+    woodcutter.faction = Faction.PLAYER;
 
     delete state.buildings[mill.id];
     expect(getLumberMillWoodcutterBonusCount(state, woodcutter)).toBe(0);
     const emptyForest = makeState([makeBuilding(BuildingType.LUMBER_MILL, Faction.PLAYER, 10, 10)]);
+    emptyForest.grid[10][10].terrainType = TileType.FOREST;
     expect(computeResourceIncome(emptyForest).woodPerTurn).toBe(0);
     const result = produce(emptyForest, (draft) => { collectResources(draft); });
     expect(result.resources.wood).toBe(0);
@@ -399,6 +406,28 @@ describe('Lumber Mill production and Forestry Steward', () => {
     const millRangeState = makeState([mine, kiln]);
     activateForestrySteward(millRangeState);
     expect(getMineKilnBonusCount(millRangeState, mine)).toBe(1);
+
+    const distantWoodcutter = makeBuilding(BuildingType.WOODCUTTER, Faction.PLAYER, 10, 10);
+    const distantMill = makeBuilding(
+      BuildingType.LUMBER_MILL,
+      Faction.PLAYER,
+      10 + RESOURCES.LUMBER_MILL_RADIUS + ABILITIES.KILN_RADIUS_BONUS,
+      10,
+    );
+    const kilnSpecialistOnly = makeState([distantWoodcutter, distantMill]);
+    const kilnSpecialist = SPECIALIST_DEFINITIONS.spec_07;
+    kilnSpecialistOnly.specialists = {
+      spec_07: {
+        id: 'spec_07',
+        effects: kilnSpecialist.effects as Specialist['effects'],
+        assignedBuildingId: null,
+        upkeepIron: kilnSpecialist.upkeepIron,
+        upkeepWood: kilnSpecialist.upkeepWood,
+        dormant: false,
+      },
+    };
+    kilnSpecialistOnly.globalSpecialistStorage = ['spec_07'];
+    expect(getLumberMillWoodcutterBonusCount(kilnSpecialistOnly, distantWoodcutter)).toBe(0);
   });
 
   it('records Lumber Mill income against the producing Woodcutter', () => {

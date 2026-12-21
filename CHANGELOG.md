@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.138.1 - Lumber Mill economy
+
+Lumber Mill research now unlocks a ruin-built wood economy building, Forestry Steward extends its production radius, and Crossbowmen research follows the Lumber Mill.
+
 ### v0.138.0 - Wood cost rebalance
 
 Wood costs were adjusted for Walled Settlement income, Barracks and Farm construction, and Archer, Rider and Siege Camp upkeep.

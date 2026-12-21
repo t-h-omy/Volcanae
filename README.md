@@ -94,6 +94,8 @@ A unit that has stood on a Market since the start of its turn can trade or resto
 
 The tech overlay has separate **Secular** and **Arcane** trees. **Conscription** roots the Secular tree; **Arcane Awakening** roots the Arcane tree and provides the Crystal Chamber, which can be built from the start. The Arcane tree has four entry paths: **Crystal Mage**, **Necromancer**, and **Ember Cultist** each unlock their own Mage, Transpose, and Frostcraft; **Arcane Studies** opens research that improves every Mage, including **Concentration** and **Chamber Healing**. A Mage that takes no action for a turn stores one charge, which pays for an additional spell cast before its normal cast budget. Resonating Crystal Chambers heal nearby allied units. Arcane base research costs depend on depth below Arcane Awakening: 2 crystals at depth one, 4 at depth two, 7 at depth three, and 10 at depth four. Ember is added to these base costs.
 
+Far Reach leads to Lumber Mill research, then Crossbowmen. Research unlocks Lumber Mill construction on standard ruins, and Crossbowmen research does not require building a mill. Active Lumber Mills boost nearby active Woodcutters. Forestry Steward expands their range without changing the bonus per mill. Crossbowmen remain recruitable through Archer Camps.
+
 Corrupted tiles suppress selected abilities of player units, while Crystalline tiles suppress enemy combat tags. Crystallize creates a permanent cross of Crystalline tiles on Plains, Forest and Mountain terrain. Tile statuses replace one another.
 
 Puncture ignores defensive bonuses, but does not bypass a combat building's base defense or prevent its retaliation.
