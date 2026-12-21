@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { produce } from 'immer';
 import { MAGE, BUILDING_DEFINITIONS, MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
-import { computeResearchCost } from '../../config/tech';
+import { ARCANE_RESEARCH_COST_BY_DEPTH, computeResearchCost } from '../../config/tech';
 import { resolveAttack } from '../combatSystem';
 import { computeUnitAiScores } from '../enemySystem';
 import type { GameEvent } from '../gameEvents';
@@ -183,10 +183,10 @@ describe('Taunt registration and spell', () => {
 
     expect(node).toMatchObject({
       requires: ['CRYSTAL_MAGE'],
-      cost: 4,
+      cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
       effects: [{ type: 'UNLOCK_SPELL', spellId: SpellId.TAUNT }],
     });
-    expect(computeResearchCost(node!.cost!, 0)).toBe(4);
+    expect(computeResearchCost(node!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[1]);
   });
 
   it('targets any untaunted player unit in Mage range, including the Mage and special units', () => {

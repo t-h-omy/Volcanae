@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { produce, type Draft } from 'immer';
 import { BURNING_TILE_DAMAGE, MAGE, MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
-import { computeResearchCost } from '../../config/tech';
+import { ARCANE_RESEARCH_COST_BY_DEPTH, computeResearchCost } from '../../config/tech';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
 import {
   clearInfestedOnCreditedKill,
@@ -149,10 +149,10 @@ describe('Lava Mold', () => {
     const node = TECH_TREE.find((tech) => tech.id === 'LAVA_MOLD');
     expect(node).toMatchObject({
       requires: ['EXPLODE'],
-      cost: 7,
+      cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],
       effects: [{ type: 'UNLOCK_SPELL', spellId: SpellId.LAVA_MOLD }],
     });
-    expect(computeResearchCost(node!.cost!, 0)).toBe(7);
+    expect(computeResearchCost(node!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
   });
 
   it('infects an enemy and persists its original Mage source', () => {

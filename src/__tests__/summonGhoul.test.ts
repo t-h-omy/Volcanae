@@ -3,6 +3,7 @@ import { produce } from 'immer';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { GHOUL, MAGE, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
+import { ARCANE_RESEARCH_COST_BY_DEPTH } from '../../config/tech';
 import { generateInitialGameState } from '../mapGenerator';
 import { useGameStore } from '../gameStore';
 import { useFloaterStore } from '../floaterStore';
@@ -223,7 +224,7 @@ describe('Summon Ghoul', () => {
     const raise = TECH_TREE.findIndex((node) => node.id === 'RAISE_SKELETON');
     const node = TECH_TREE.find((candidate) => candidate.id === 'SUMMON_GHOUL');
     expect(node?.requires).toEqual(['RAISE_SKELETON']);
-    expect(node?.cost).toBe(7);
+    expect(node?.cost).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
     expect(node?.effects).toEqual([{ type: 'UNLOCK_SPELL', spellId: SpellId.SUMMON_GHOUL }]);
     expect(TECH_TREE[raise + 1].id).toBe('SUMMON_GHOUL');
   });

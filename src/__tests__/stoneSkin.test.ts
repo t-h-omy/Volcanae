@@ -3,7 +3,7 @@ import { produce } from 'immer';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { MAGE, MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
-import { computeResearchCost } from '../../config/tech';
+import { ARCANE_RESEARCH_COST_BY_DEPTH, computeResearchCost } from '../../config/tech';
 import { SPELL_DEFINITIONS } from '../../config/magic';
 import { applyUnitDamage } from '../unitDamage';
 import { resolveAttack, resolveBuildingAttack, calculateCombat } from '../combatSystem';
@@ -202,8 +202,8 @@ describe('Stone Skin tech and spell', () => {
     const node = TECH_TREE.find((tech) => tech.id === 'STONE_SKIN');
 
     expect(node?.requires).toEqual(['TAUNT']);
-    expect(node?.cost).toBe(7);
-    expect(computeResearchCost(node!.cost!, 0)).toBe(7);
+    expect(node?.cost).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
+    expect(computeResearchCost(node!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
     expect(node?.effects).toEqual([{ type: 'UNLOCK_SPELL', spellId: SpellId.STONE_SKIN }]);
     expect(SPELL_DEFINITIONS[SpellId.STONE_SKIN].textParams).toEqual({ stoneHp: MAGE.STONE_SKIN_HP });
     expect(MAGE.STONE_SKIN_HP).toBe(50);
