@@ -3079,7 +3079,7 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
 function LumberMillConnectionLayer({ tileSize }: { tileSize: number }) {
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
   const buildings = useGameStore((s) => s.buildings);
-  const gameState = useGameStore();
+  const gameState = useGameStore((s) => s);
   const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
 
   const pairs = useMemo(() => {

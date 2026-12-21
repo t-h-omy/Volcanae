@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.0",
+    "date": "2026-12-21",
+    "category": "new",
+    "title": "Lumber Mill",
+    "text": "Build Lumber Mills on ruins to boost nearby Woodcutters, and research them to unlock Crossbowmen."
+  },
+  {
     "version": "0.138.0",
     "date": "2026-12-19",
     "category": "changed",
