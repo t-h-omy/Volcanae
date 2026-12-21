@@ -258,6 +258,15 @@ export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
       radius: RESOURCES.CHARCOAL_KILN_RADIUS,
     },
   },
+  LUMBER_MILL: {
+    discoverRadius: 2,
+    destroyBehavior: DestroyBehavior.RUIN,
+    constructionCost: { iron: 4, wood: 4 },
+    textParams: {
+      woodBonus: RESOURCES.LUMBER_MILL_WOOD_BONUS,
+      radius: RESOURCES.LUMBER_MILL_RADIUS,
+    },
+  },
   MARKET: {
     discoverRadius: 2,
     destroyBehavior: DestroyBehavior.NONE,

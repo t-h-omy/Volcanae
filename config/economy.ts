@@ -46,6 +46,10 @@ export const RESOURCES = {
    * from a given Charcoal Kiln (measured via isTileWithinEdgeCircleRange).
    */
   CHARCOAL_KILN_RADIUS: 2,
+  /** Flat wood bonus per active in-range Lumber Mill for each active player Woodcutter. */
+  LUMBER_MILL_WOOD_BONUS: 2,
+  /** Edge-circle radius used to determine which Woodcutters benefit from a Lumber Mill. */
+  LUMBER_MILL_RADIUS: 2,
 } as const;
 
 

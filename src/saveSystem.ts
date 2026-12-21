@@ -353,6 +353,21 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
       if (typeof els.other !== 'number') els.other = 0;
     }
 
+    // Migration: backfill specialists added after the save was created.
+    if (!s.specialists || typeof s.specialists !== 'object') s.specialists = {};
+    for (const [specId, def] of Object.entries(SPECIALIST_DEFINITIONS)) {
+      if (!(specId in s.specialists)) {
+        s.specialists[specId] = {
+          id: specId,
+          effects: def.effects,
+          assignedBuildingId: null,
+          upkeepIron: def.upkeepIron ?? 0,
+          upkeepWood: def.upkeepWood ?? 0,
+          dormant: false,
+        };
+      }
+    }
+
     // Migration: backfill specialist fields and re-sync effects.
     if (s.specialists && typeof s.specialists === 'object') {
       for (const [specId, spec] of Object.entries(s.specialists) as Array<[string, unknown]>) {

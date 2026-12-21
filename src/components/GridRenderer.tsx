@@ -16,7 +16,12 @@ import { canCapture } from '../captureSystem';
 import { getConstructionOptionsForTile } from '../constructionSystem';
 import { MAP, MAGE, UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TAG_INFO, RESOURCES } from '../gameConfig';
 import { getStrongholdEffectiveCap } from '../techSystem';
-import { computeRecruitmentBuildingUsage, canBuildingEverRecruit, getEffectiveHousingPopulationCap } from '../resourceSystem';
+import {
+  computeRecruitmentBuildingUsage,
+  canBuildingEverRecruit,
+  getEffectiveHousingPopulationCap,
+  isLumberMillWoodcutterPairEligible,
+} from '../resourceSystem';
 import { ANIMATION } from '../../config/animation';
 import { UI } from '../../config/ui';
 import { MAGIC_PATH_COLORS, RENDER } from '../../config/render';
@@ -1263,6 +1268,7 @@ export default function GridRenderer() {
           <LeashLineLayer tileSize={tileSize} />
           <CrystalTowerConnectionLayer tileSize={tileSize} />
           <CharcoalKilnConnectionLayer tileSize={tileSize} />
+          <LumberMillConnectionLayer tileSize={tileSize} />
           <ProjectileLayer />
           <SlideKillGhostLayer tileSize={tileSize} />
           <ShockwaveLayer />
@@ -3066,6 +3072,83 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
           <feGaussianBlur stdDeviation="4" />
         </filter>
       </defs>
+    </svg>
+  );
+}
+
+function LumberMillConnectionLayer({ tileSize }: { tileSize: number }) {
+  const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const buildings = useGameStore((s) => s.buildings);
+  const gameState = useGameStore();
+  const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
+
+  const pairs = useMemo(() => {
+    if (!selectedBuilding || selectedBuilding.faction !== Faction.PLAYER) return [];
+    const result: Array<{ millPos: { x: number; y: number }; woodcutterPos: { x: number; y: number } }> = [];
+    if (selectedBuilding.type === BuildingType.LUMBER_MILL) {
+      for (const woodcutter of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, selectedBuilding, woodcutter)) {
+          result.push({ millPos: selectedBuilding.position, woodcutterPos: woodcutter.position });
+        }
+      }
+    } else if (selectedBuilding.type === BuildingType.WOODCUTTER) {
+      for (const mill of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, mill, selectedBuilding)) {
+          result.push({ millPos: mill.position, woodcutterPos: selectedBuilding.position });
+        }
+      }
+    }
+    return result;
+  }, [selectedBuilding, buildings, gameState]);
+
+  if (pairs.length === 0) return null;
+
+  const half = tileSize / 2;
+  const color = '#1a9fff';
+  return (
+    <svg
+      className="leash-line-layer lumber-mill-connection-layer"
+      style={{ width: MAP.GRID_WIDTH * tileSize, height: MAP.GRID_HEIGHT * tileSize }}
+    >
+      {pairs.map((pair, i) => {
+        const mx = pair.millPos.x * tileSize + half;
+        const my = pair.millPos.y * tileSize + half;
+        const wx = pair.woodcutterPos.x * tileSize + half;
+        const wy = pair.woodcutterPos.y * tileSize + half;
+        const dx = wx - mx;
+        const dy = wy - my;
+        const len = Math.sqrt(dx * dx + dy * dy) || 1;
+        const px = (-dy / len) * tileSize * 0.6;
+        const py = (dx / len) * tileSize * 0.6;
+        const cp1x = mx + dx / 3 + px;
+        const cp1y = my + dy / 3 + py;
+        const cp2x = mx + (dx * 2) / 3 - px;
+        const cp2y = my + (dy * 2) / 3 - py;
+        const d = `M ${mx},${my} C ${cp1x},${cp1y} ${cp2x},${cp2y} ${wx},${wy}`;
+
+        return (
+          <g key={i}>
+            <path
+              d={d}
+              stroke={color}
+              strokeWidth={8}
+              fill="none"
+              strokeLinecap="round"
+              opacity={0.25}
+            />
+            <path
+              d={d}
+              stroke={color}
+              strokeWidth={2.5}
+              fill="none"
+              strokeLinecap="round"
+              strokeDasharray="8 5"
+              className="kiln-mine-line-dash"
+              opacity={0.9}
+            />
+          </g>
+        );
+      })}
     </svg>
   );
 }

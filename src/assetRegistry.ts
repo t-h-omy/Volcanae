@@ -134,6 +134,7 @@ export const BUILDING_SPRITE: Partial<Record<BuildingType, string>> = withBase({
   CRYSTAL_TOWER:   '/sprites/buildings/crystal_tower_100px.png',
   CRYSTAL_CAVE:    '/sprites/buildings/crystal_cave_100px.png',
   CHARCOAL_KILN:   '/sprites/buildings/charcoal_kiln_100px.png',
+  LUMBER_MILL:     '',
   MARKET:          '/sprites/buildings/marketplace_100px.png',
   BRIDGE:          BRIDGE_SPRITE.EW ?? '',
 });

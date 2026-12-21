@@ -92,8 +92,20 @@ export const TECH_TREE: TechNodeDefinition[] = [
     ],
   },
   {
-    id: 'CROSSBOWMEN',
+    id: 'LUMBER_MILL',
     requires: ['FAR_REACH'],
+    cost: 4,
+    effects: [
+      { type: 'UNLOCK_BUILDING', buildingType: BuildingType.LUMBER_MILL },
+    ],
+    textParams: {
+      woodBonus: RESOURCES.LUMBER_MILL_WOOD_BONUS,
+      radius: RESOURCES.LUMBER_MILL_RADIUS,
+    },
+  },
+  {
+    id: 'CROSSBOWMEN',
+    requires: ['LUMBER_MILL'],
     cost: 2,
     effects: [
       { type: 'UNLOCK_UNIT', unitType: UnitType.CROSSBOWMAN },
