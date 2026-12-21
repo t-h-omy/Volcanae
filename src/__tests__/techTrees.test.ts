@@ -106,6 +106,20 @@ describe('separate technology trees', () => {
     const studies = produce(second, (draft) => unlockTech(draft, 'ARCANE_STUDIES'));
     expect(getAvailableTechs(studies)).toContain('SPELL_REACH');
   });
+
+  it('unlocks the Lumber Mill after Far Reach and Crossbowmen after Lumber Mill research', () => {
+    let state = { ...generateInitialGameState(), arcaneCrystals: 20 };
+    expect(getAvailableTechs(state)).toContain('FAR_REACH');
+    state = produce(state, (draft) => unlockTech(draft, 'FAR_REACH'));
+    expect(getAvailableTechs(state)).toContain('LUMBER_MILL');
+    expect(state.unlockedBuildings).not.toContain(BuildingType.LUMBER_MILL);
+    state = produce(state, (draft) => unlockTech(draft, 'LUMBER_MILL'));
+    expect(state.unlockedBuildings).toContain(BuildingType.LUMBER_MILL);
+    expect(getAvailableTechs(state)).toContain('CROSSBOWMEN');
+    expect(Object.values(state.buildings).some((building) => building.type === BuildingType.LUMBER_MILL)).toBe(false);
+    state = produce(state, (draft) => unlockTech(draft, 'CROSSBOWMEN'));
+    expect(state.unlockedUnits).toContain(UnitType.CROSSBOWMAN);
+  });
 });
 
 describe('per-tree tech layouts', () => {

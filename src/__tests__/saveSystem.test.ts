@@ -15,9 +15,9 @@ import {
   saveSlotStrict,
   SAVE_VERSION,
 } from '../saveSystem';
-import { SAVE } from '../gameConfig';
+import { SAVE, SPECIALIST_DEFINITIONS } from '../gameConfig';
 import { useLocaleStore } from '../i18n/localeStore';
-import { GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
+import { BuildingType, GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -43,6 +43,25 @@ describe('tile unit reference repair', () => {
     expect(mismatch.unitId).toBeNull();
     expect(valid.unitId).toBe(unit.id);
     expect(state.units[unit.id]).toBe(unit);
+  });
+
+  describe('Lumber Mill save compatibility', () => {
+    it('backfills its tech and specialist while preserving researched Crossbowmen', () => {
+      const state = generateInitialGameState();
+      state.techNodes.CROSSBOWMEN.unlocked = true;
+      state.unlockedUnits.push(UnitType.CROSSBOWMAN);
+      state.unlockedBuildings.push(BuildingType.ARCHER_CAMP);
+      delete state.techNodes.LUMBER_MILL;
+      delete state.specialists.spec_27;
+
+      const migrated = migrateState({ version: SAVE_VERSION - 1, state });
+
+      expect(migrated?.techNodes.CROSSBOWMEN.unlocked).toBe(true);
+      expect(migrated?.unlockedUnits).toContain(UnitType.CROSSBOWMAN);
+      expect(migrated?.unlockedBuildings).toContain(BuildingType.ARCHER_CAMP);
+      expect(migrated?.techNodes.LUMBER_MILL).toMatchObject({ unlocked: false });
+      expect(migrated?.specialists.spec_27?.effects).toEqual(SPECIALIST_DEFINITIONS.spec_27.effects);
+    });
   });
 
   const loadableVersions = Array.from(

@@ -123,6 +123,8 @@ export const ABILITIES = {
   KILN_RADIUS_BONUS: 1,
   /** Extra iron/turn added to each in-range mine or deep mine by the Ashwright specialist (on top of base kiln bonus) */
   KILN_IRON_BONUS: 0,
+  /** Extra tile radius added to Lumber Mills by the Forestry Steward specialist. */
+  LUMBER_MILL_RADIUS_BONUS: 1,
   /** Wood cost for a Scout to place a Scout Trap */
   SCOUT_TRAP_WOOD_COST: 4,
   /** Iron cost for a Scout to place a Scout Trap */

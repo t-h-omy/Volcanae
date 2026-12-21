@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.0 - Lumber Mill economy and Crossbowmen progression
+
+Far Reach now unlocks Lumber Mill research, which opens construction of a ruin-built Lumber Mill that boosts nearby Woodcutters and gates Crossbowmen research. The Forestry Steward specialist extends Lumber Mill range.
+
 ### v0.138.0 - Wood cost rebalance
 
 Wood costs were adjusted for Walled Settlement income, Barracks and Farm construction, and Archer, Rider and Siege Camp upkeep.
