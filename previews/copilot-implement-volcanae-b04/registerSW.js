@@ -1,0 +1,1 @@
+if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('/Volcanae/previews/copilot-implement-volcanae-b04/sw.js', { scope: '/Volcanae/previews/copilot-implement-volcanae-b04/' })})}
