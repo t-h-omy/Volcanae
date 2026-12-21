@@ -104,6 +104,11 @@ export const BuildingType = {
    */
   CHARCOAL_KILN: 'CHARCOAL_KILN',
   /**
+   * Player economy building built on a standard ruin. Adds wood production to
+   * nearby player Woodcutters. Unlocked by LUMBER_MILL research.
+   */
+  LUMBER_MILL: 'LUMBER_MILL',
+  /**
    * Advanced mining building constructed on a MOUNTAIN tile as an alternative to
    * the standard Mine. Produces more iron per turn than a regular Mine.
    * Unlocked by the DEEP_MINING tech node (requires WALLED_SETTLEMENT).
