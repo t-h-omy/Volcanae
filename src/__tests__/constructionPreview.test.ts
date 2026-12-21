@@ -227,6 +227,7 @@ describe('effect-derived construction unlocks', () => {
     [BuildingType.PATRICIANHOUSE, 'A_NOBLE_STEAD'],
     [BuildingType.SIEGE_CAMP, 'SIEGE_WORKS'],
     [BuildingType.CHARCOAL_KILN, 'CHARCOAL_KILN'],
+    [BuildingType.LUMBER_MILL, 'LUMBER_MILL'],
     [BuildingType.DEEP_MINE, 'DEEP_MINING'],
     [BuildingType.BRIDGE, 'BRIDGEBUILDER'],
     [BuildingType.WOODCUTTER, null],

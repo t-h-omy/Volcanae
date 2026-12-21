@@ -17,7 +17,7 @@ import {
 } from '../saveSystem';
 import { SAVE } from '../gameConfig';
 import { useLocaleStore } from '../i18n/localeStore';
-import { GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
+import { BuildingType, GamePhase, TileStatus, TileType, UnitTag, UnitType } from '../types';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -60,6 +60,25 @@ describe('tile unit reference repair', () => {
     expect(tileAt(missing.position)?.unitId).toBeNull();
     expect(tileAt(mismatch.position)?.unitId).toBeNull();
     expect(tileAt(valid.position)?.unitId).toBe(unit.id);
+  });
+});
+
+describe('Lumber Mill save compatibility', () => {
+  it('backfills Lumber Mill research without losing existing Crossbowman research or recruitment', () => {
+    const state = generateInitialGameState();
+    state.techNodes.CROSSBOWMEN.unlocked = true;
+    state.unlockedUnits.push(UnitType.CROSSBOWMAN);
+    delete state.techNodes.LUMBER_MILL;
+
+    const migrated = migrateState({ version: SAVE_VERSION, state });
+
+    expect(migrated?.techNodes.LUMBER_MILL).toEqual({
+      id: 'LUMBER_MILL',
+      unlocked: false,
+    });
+    expect(migrated?.techNodes.CROSSBOWMEN.unlocked).toBe(true);
+    expect(migrated?.unlockedUnits).toContain(UnitType.CROSSBOWMAN);
+    expect(migrated?.unlockedBuildings).not.toContain(BuildingType.LUMBER_MILL);
   });
 });
 

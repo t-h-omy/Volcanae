@@ -557,15 +557,26 @@ export function isMineBuffedByKiln(
   return getMineKilnBonusCount(state, mine) > 0;
 }
 
-export function getLumberMillEffectiveRadius(state: GameState | Draft<GameState>): number {
-  const radiusBonus = isSpecialistEffectActive(state, 'LUMBER_MILL_RANGE')
+type LumberMillBonusState = Pick<GameState, 'buildings' | 'globalSpecialistStorage' | 'specialists'>;
+
+function isLumberMillRangeBonusActive(state: LumberMillBonusState): boolean {
+  return state.globalSpecialistStorage.some((specialistId) => {
+    const specialist = state.specialists[specialistId];
+    return !!specialist
+      && !specialist.dormant
+      && specialist.effects.some((effect) => effect.type === 'LUMBER_MILL_RANGE');
+  });
+}
+
+export function getLumberMillEffectiveRadius(state: LumberMillBonusState): number {
+  const radiusBonus = isLumberMillRangeBonusActive(state)
     ? ABILITIES.LUMBER_MILL_RADIUS_BONUS
     : 0;
   return RESOURCES.LUMBER_MILL_RADIUS + radiusBonus;
 }
 
 export function isLumberMillWoodcutterPairEligible(
-  state: GameState | Draft<GameState>,
+  state: LumberMillBonusState,
   lumberMill: Building,
   woodcutter: Building,
 ): boolean {
@@ -583,7 +594,7 @@ export function isLumberMillWoodcutterPairEligible(
 }
 
 export function getLumberMillWoodcutterBonusCount(
-  state: GameState | Draft<GameState>,
+  state: LumberMillBonusState,
   woodcutter: Building,
 ): number {
   if (
@@ -597,7 +608,7 @@ export function getLumberMillWoodcutterBonusCount(
 }
 
 export function getLumberMillAffectedWoodcutterCount(
-  state: GameState | Draft<GameState>,
+  state: LumberMillBonusState,
   lumberMill: Building,
 ): number {
   if (

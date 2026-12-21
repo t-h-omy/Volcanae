@@ -2964,7 +2964,12 @@ function CrystalTowerConnectionLayer({ tileSize }: { tileSize: number }) {
 function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
   const buildings = useGameStore((s) => s.buildings);
-  const gameState = useGameStore((s) => s);
+  const specialists = useGameStore((s) => s.specialists);
+  const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
+  const gameState = useMemo(
+    () => ({ buildings, specialists, globalSpecialistStorage }),
+    [buildings, specialists, globalSpecialistStorage],
+  );
   const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
 
   interface BonusPair {

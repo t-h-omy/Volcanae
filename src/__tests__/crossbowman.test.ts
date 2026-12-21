@@ -517,10 +517,10 @@ describe('Crossbowman — recruitment and unlock', () => {
     expect(hasUnlockEffect).toBe(true);
   });
 
-  it('CROSSBOWMEN tech requires FAR_REACH', () => {
+  it('CROSSBOWMEN tech requires LUMBER_MILL', () => {
     const node = TECH_TREE.find((n) => n.id === 'CROSSBOWMEN');
     expect(node).toBeDefined();
-    expect(node!.requires).toContain('FAR_REACH');
+    expect(node!.requires).toEqual(['LUMBER_MILL']);
   });
 
   it('CROSSBOWMAN shares the ARCHER_CAMP unitLimit with archers', () => {
