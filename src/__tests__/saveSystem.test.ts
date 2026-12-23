@@ -82,6 +82,42 @@ describe('tile unit reference repair', () => {
   });
 });
 
+describe('Lumber Mill save compatibility', () => {
+  it('backfills Forestry Steward into saves created before the specialist existed', () => {
+    const state = generateInitialGameState();
+    delete state.specialists.spec_27;
+
+    const migrated = migrateState({ version: SAVE_VERSION - 1, state });
+    const definition = SPECIALIST_DEFINITIONS.spec_27;
+
+    expect(migrated?.specialists.spec_27).toEqual({
+      id: 'spec_27',
+      effects: definition.effects,
+      assignedBuildingId: null,
+      upkeepIron: definition.upkeepIron ?? 0,
+      upkeepWood: definition.upkeepWood ?? 0,
+      dormant: false,
+    });
+  });
+
+  it('backfills Lumber Mill research without losing existing Crossbowman research or recruitment', () => {
+    const state = generateInitialGameState();
+    state.techNodes.CROSSBOWMEN.unlocked = true;
+    state.unlockedUnits.push(UnitType.CROSSBOWMAN);
+    delete state.techNodes.LUMBER_MILL;
+
+    const migrated = migrateState({ version: SAVE_VERSION, state });
+
+    expect(migrated?.techNodes.LUMBER_MILL).toEqual({
+      id: 'LUMBER_MILL',
+      unlocked: false,
+    });
+    expect(migrated?.techNodes.CROSSBOWMEN.unlocked).toBe(true);
+    expect(migrated?.unlockedUnits).toContain(UnitType.CROSSBOWMAN);
+    expect(migrated?.unlockedBuildings).not.toContain(BuildingType.LUMBER_MILL);
+  });
+});
+
 describe('getNextDefaultSlotName', () => {
   it('starts at Campaign 1 when no saves exist', () => {
     expect(getNextDefaultSlotName([])).toBe('Campaign 1');

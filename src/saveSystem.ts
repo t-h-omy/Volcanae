@@ -353,10 +353,12 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
       if (typeof els.other !== 'number') els.other = 0;
     }
 
-    // Migration: backfill specialists added after the save was created.
-    if (!s.specialists || typeof s.specialists !== 'object') s.specialists = {};
+    // Migration: backfill specialist records and fields, then re-sync effects.
+    if (!s.specialists || typeof s.specialists !== 'object' || Array.isArray(s.specialists)) {
+      s.specialists = {};
+    }
     for (const [specId, def] of Object.entries(SPECIALIST_DEFINITIONS)) {
-      if (!(specId in s.specialists)) {
+      if (s.specialists[specId] === undefined) {
         s.specialists[specId] = {
           id: specId,
           effects: def.effects,
@@ -367,8 +369,6 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
         };
       }
     }
-
-    // Migration: backfill specialist fields and re-sync effects.
     if (s.specialists && typeof s.specialists === 'object') {
       for (const [specId, spec] of Object.entries(s.specialists) as Array<[string, unknown]>) {
         const sp = spec as Record<string, unknown>;

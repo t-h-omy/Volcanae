@@ -103,7 +103,7 @@
   "building.STRONGHOLD.desc": "La tua capitale. Se perdi tutte le roccaforti, la partita termina.",
   "building.MINE.name": "Miniera",
   "building.MINE.desc": "Produce {ironPerTurn} ferro per turno, la risorsa principale per addestrare le unità.",
-  "building.WOODCUTTER.name": "Segheria",
+  "building.WOODCUTTER.name": "Taglialegna",
   "building.WOODCUTTER.desc": "Produce {woodPerTurn} legno per turno, usato insieme al ferro per edifici e reclutamento.",
   "building.BARRACKS.name": "Caserma",
   "building.BARRACKS.desc": "Edificio militare che addestra lancieri e spadaccini.",
