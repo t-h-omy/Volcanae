@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
 import { BUILDING_DEFINITIONS, MAP, MAGE, SPELL_DEFINITIONS, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
-import { CRYSTAL_LIGHTNING_RESEARCH_COST, computeResearchCost } from '../../config/tech';
+import { ARCANE_RESEARCH_COST_BY_DEPTH, CRYSTAL_LIGHTNING_RESEARCH_COST, computeResearchCost } from '../../config/tech';
 import { calculateCrystalLightningDamage } from '../combatSystem';
 import type { GameEvent } from '../gameEvents';
 import { useAnimationStore } from '../animationStore';
@@ -222,7 +222,7 @@ describe('Crystal Lightning tech and target validation', () => {
     const node = TECH_TREE.find((tech) => tech.id === 'CRYSTAL_LIGHTNING');
     expect(node?.requires).toEqual(['CRYSTAL_KHYRON']);
     expect(node?.cost).toBe(CRYSTAL_LIGHTNING_RESEARCH_COST);
-    expect(computeResearchCost(node!.cost!, 0)).toBe(7);
+    expect(computeResearchCost(node!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
     expect(node?.effects).toEqual([{ type: 'UNLOCK_SPELL', spellId: SpellId.CRYSTAL_LIGHTNING }]);
     expect(MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER).toBe(20);
     expect(SPELL_DEFINITIONS[SpellId.CRYSTAL_LIGHTNING].textParams).toEqual({ attackPower: 20 });

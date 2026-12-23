@@ -3,6 +3,7 @@ import { produce } from 'immer';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
+import { ARCANE_RESEARCH_COST_BY_DEPTH } from '../../config/tech';
 import { SPELL_DEFINITIONS } from '../../config/magic';
 import { canConstructAt } from '../constructionSystem';
 import { computeUnitAiScores } from '../enemySystem';
@@ -254,7 +255,7 @@ describe('Mage Portal tech and spell', () => {
   it('is a 7-crystal child of Crystal Cave that unlocks Portal', () => {
     const node = TECH_TREE.find((tech) => tech.id === 'PORTAL');
     expect(node?.requires).toEqual(['CRYSTAL_CAVE']);
-    expect(node?.cost).toBe(7);
+    expect(node?.cost).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
     expect(node?.effects).toContainEqual({ type: 'UNLOCK_SPELL', spellId: SpellId.PORTAL });
     expect(SPELL_DEFINITIONS[SpellId.PORTAL].emoji).toBeTruthy();
   });

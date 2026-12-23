@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { CORRUPTED_QORK, LEVEL_UP_VALUES, MAP, MAGE, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
 import { SPELL_DEFINITIONS } from '../../config/magic';
-import { computeResearchCost } from '../../config/tech';
+import { ARCANE_RESEARCH_COST_BY_DEPTH, computeResearchCost } from '../../config/tech';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets, checkAndDefectLeash, getLeashedUnitsForMage, sweepLeashes } from '../spellSystem';
 import { shouldLeaveGravestone } from '../combatSystem';
 import { resolveInfestedDeath } from '../infestedSystem';
@@ -162,10 +162,10 @@ describe('Corrupted Qork registration and targeting', () => {
     const tech = TECH_TREE.find((entry) => entry.id === 'CORRUPTED_QORK');
     expect(tech).toMatchObject({
       requires: ['EMBERBIND'],
-      cost: 10,
+      cost: ARCANE_RESEARCH_COST_BY_DEPTH[3],
       effects: [{ type: 'UNLOCK_SPELL', spellId: SpellId.CORRUPTED_QORK }],
     });
-    expect(computeResearchCost(tech!.cost!, 0)).toBe(10);
+    expect(computeResearchCost(tech!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[3]);
   });
 
   it('uses Skeleton-like movement and progression with range 2 and lower defense', () => {

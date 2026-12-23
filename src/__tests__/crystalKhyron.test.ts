@@ -15,6 +15,7 @@ import {
 } from '../types';
 import type { GameState, Unit, Building, Tile, Position } from '../types';
 import { UNIT_DEFINITIONS, TECH_TREE, MAP, CRYSTAL_KHYRON, CRYSTAL_CHAMBER_CONFIG, XP, ABILITIES } from '../gameConfig';
+import { ARCANE_RESEARCH_COST_BY_DEPTH } from '../../config/tech';
 import {
   recruitUnit,
   getRecruitableUnitTypes,
@@ -193,7 +194,7 @@ describe('Crystal Khyron tech', () => {
   it('is a direct child of Crystal Mage costing 4 that unlocks the unit', () => {
     expect(node).toBeDefined();
     expect(node!.requires).toEqual(['CRYSTAL_MAGE']);
-    expect(node!.cost).toBe(4);
+    expect(node!.cost).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[1]);
     expect(node!.effects).toEqual([{ type: 'UNLOCK_UNIT', unitType: UnitType.CRYSTAL_KHYRON }]);
   });
   it('is placed after the four Arcane entry nodes', () => {
