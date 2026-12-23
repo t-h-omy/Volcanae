@@ -1268,6 +1268,7 @@ export default function GridRenderer() {
           <LeashLineLayer tileSize={tileSize} />
           <CrystalTowerConnectionLayer tileSize={tileSize} />
           <CharcoalKilnConnectionLayer tileSize={tileSize} />
+          <LumberMillConnectionLayer tileSize={tileSize} />
           <ProjectileLayer />
           <SlideKillGhostLayer tileSize={tileSize} />
           <ShockwaveLayer />
@@ -2953,12 +2954,10 @@ function CrystalTowerConnectionLayer({ tileSize }: { tileSize: number }) {
 // ============================================================================
 
 /**
- * Renders player-blue connection lines between the selected building and its
- * active production partners:
- *  - Kiln selected → in-range player MINE and DEEP_MINE buildings
- *  - Mine selected → in-range player Charcoal Kilns
- *  - Lumber Mill selected → eligible player Woodcutters
- *  - Woodcutter selected → eligible player Lumber Mills
+ * Renders player-blue connection lines between the selected building and every
+ * building it connects to via the Charcoal Kiln bonus:
+ *  - Kiln selected  → lines to every in-range player MINE
+ *  - Mine selected  → lines to every in-range player Charcoal Kiln
  *
  * Mirrors the CrystalTowerConnectionLayer pattern; uses a distinct color
  * (#1a9fff — player-blue) to distinguish it from the teal tower lines.
@@ -2966,22 +2965,16 @@ function CrystalTowerConnectionLayer({ tileSize }: { tileSize: number }) {
 function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
   const buildings = useGameStore((s) => s.buildings);
-  const specialists = useGameStore((s) => s.specialists);
-  const globalSpecialistStorage = useGameStore((s) => s.globalSpecialistStorage);
-  const gameState = useMemo(
-    () => ({ buildings, specialists, globalSpecialistStorage }),
-    [buildings, specialists, globalSpecialistStorage],
-  );
   const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
 
-  interface BonusPair {
-    sourcePos: { x: number; y: number };
-    targetPos: { x: number; y: number };
+  interface KilnMinePair {
+    kilnPos: { x: number; y: number };
+    minePos: { x: number; y: number };
   }
 
-  const pairs = useMemo<BonusPair[]>(() => {
+  const pairs = useMemo<KilnMinePair[]>(() => {
     if (!selectedBuilding || selectedBuilding.faction !== Faction.PLAYER) return [];
-    const result: BonusPair[] = [];
+    const result: KilnMinePair[] = [];
 
     if (selectedBuilding.type === BuildingType.CHARCOAL_KILN) {
       // Kiln selected — draw lines to every in-range player MINE or DEEP_MINE.
@@ -2995,7 +2988,7 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
             RESOURCES.CHARCOAL_KILN_RADIUS,
           )
         ) {
-          result.push({ sourcePos: selectedBuilding.position, targetPos: b.position });
+          result.push({ kilnPos: selectedBuilding.position, minePos: b.position });
         }
       }
     } else if (selectedBuilding.type === BuildingType.MINE || selectedBuilding.type === BuildingType.DEEP_MINE) {
@@ -3010,25 +3003,13 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
             RESOURCES.CHARCOAL_KILN_RADIUS,
           )
         ) {
-          result.push({ sourcePos: b.position, targetPos: selectedBuilding.position });
-        }
-      }
-    } else if (selectedBuilding.type === BuildingType.LUMBER_MILL) {
-      for (const b of Object.values(buildings)) {
-        if (isLumberMillWoodcutterPairEligible(gameState, selectedBuilding, b)) {
-          result.push({ sourcePos: selectedBuilding.position, targetPos: b.position });
-        }
-      }
-    } else if (selectedBuilding.type === BuildingType.WOODCUTTER) {
-      for (const b of Object.values(buildings)) {
-        if (isLumberMillWoodcutterPairEligible(gameState, b, selectedBuilding)) {
-          result.push({ sourcePos: b.position, targetPos: selectedBuilding.position });
+          result.push({ kilnPos: b.position, minePos: selectedBuilding.position });
         }
       }
     }
 
     return result;
-  }, [selectedBuilding, buildings, gameState]);
+  }, [selectedBuilding, buildings]);
 
   if (pairs.length === 0) return null;
 
@@ -3042,10 +3023,10 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
       style={{ width: MAP.GRID_WIDTH * tileSize, height: MAP.GRID_HEIGHT * tileSize }}
     >
       {pairs.map((pair, i) => {
-        const kx = pair.sourcePos.x * tileSize + half;
-        const ky = pair.sourcePos.y * tileSize + half;
-        const mx = pair.targetPos.x * tileSize + half;
-        const my = pair.targetPos.y * tileSize + half;
+        const kx = pair.kilnPos.x * tileSize + half;
+        const ky = pair.kilnPos.y * tileSize + half;
+        const mx = pair.minePos.x * tileSize + half;
+        const my = pair.minePos.y * tileSize + half;
 
         const lx = mx - kx;
         const ly = my - ky;
@@ -3091,6 +3072,83 @@ function CharcoalKilnConnectionLayer({ tileSize }: { tileSize: number }) {
           <feGaussianBlur stdDeviation="4" />
         </filter>
       </defs>
+    </svg>
+  );
+}
+
+function LumberMillConnectionLayer({ tileSize }: { tileSize: number }) {
+  const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const buildings = useGameStore((s) => s.buildings);
+  const gameState = useGameStore((s) => s);
+  const selectedBuilding = selectedBuildingId ? buildings[selectedBuildingId] : undefined;
+
+  const pairs = useMemo(() => {
+    if (!selectedBuilding || selectedBuilding.faction !== Faction.PLAYER) return [];
+    const result: Array<{ millPos: { x: number; y: number }; woodcutterPos: { x: number; y: number } }> = [];
+    if (selectedBuilding.type === BuildingType.LUMBER_MILL) {
+      for (const woodcutter of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, selectedBuilding, woodcutter)) {
+          result.push({ millPos: selectedBuilding.position, woodcutterPos: woodcutter.position });
+        }
+      }
+    } else if (selectedBuilding.type === BuildingType.WOODCUTTER) {
+      for (const mill of Object.values(buildings)) {
+        if (isLumberMillWoodcutterPairEligible(gameState, mill, selectedBuilding)) {
+          result.push({ millPos: mill.position, woodcutterPos: selectedBuilding.position });
+        }
+      }
+    }
+    return result;
+  }, [selectedBuilding, buildings, gameState]);
+
+  if (pairs.length === 0) return null;
+
+  const half = tileSize / 2;
+  const color = '#1a9fff';
+  return (
+    <svg
+      className="leash-line-layer lumber-mill-connection-layer"
+      style={{ width: MAP.GRID_WIDTH * tileSize, height: MAP.GRID_HEIGHT * tileSize }}
+    >
+      {pairs.map((pair, i) => {
+        const mx = pair.millPos.x * tileSize + half;
+        const my = pair.millPos.y * tileSize + half;
+        const wx = pair.woodcutterPos.x * tileSize + half;
+        const wy = pair.woodcutterPos.y * tileSize + half;
+        const dx = wx - mx;
+        const dy = wy - my;
+        const len = Math.sqrt(dx * dx + dy * dy) || 1;
+        const px = (-dy / len) * tileSize * 0.6;
+        const py = (dx / len) * tileSize * 0.6;
+        const cp1x = mx + dx / 3 + px;
+        const cp1y = my + dy / 3 + py;
+        const cp2x = mx + (dx * 2) / 3 - px;
+        const cp2y = my + (dy * 2) / 3 - py;
+        const d = `M ${mx},${my} C ${cp1x},${cp1y} ${cp2x},${cp2y} ${wx},${wy}`;
+
+        return (
+          <g key={i}>
+            <path
+              d={d}
+              stroke={color}
+              strokeWidth={8}
+              fill="none"
+              strokeLinecap="round"
+              opacity={0.25}
+            />
+            <path
+              d={d}
+              stroke={color}
+              strokeWidth={2.5}
+              fill="none"
+              strokeLinecap="round"
+              strokeDasharray="8 5"
+              className="kiln-mine-line-dash"
+              opacity={0.9}
+            />
+          </g>
+        );
+      })}
     </svg>
   );
 }

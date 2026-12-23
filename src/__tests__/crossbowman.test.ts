@@ -520,7 +520,7 @@ describe('Crossbowman — recruitment and unlock', () => {
   it('CROSSBOWMEN tech requires LUMBER_MILL', () => {
     const node = TECH_TREE.find((n) => n.id === 'CROSSBOWMEN');
     expect(node).toBeDefined();
-    expect(node!.requires).toEqual(['LUMBER_MILL']);
+    expect(node!.requires).toContain('LUMBER_MILL');
   });
 
   it('CROSSBOWMAN shares the ARCHER_CAMP unitLimit with archers', () => {

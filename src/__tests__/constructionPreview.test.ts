@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
 import {
-  canConstructAt, constructBuilding, getConstructionMenuOptionsForTile,
+  canConstructAt, constructBuilding, convertBuilding, getConstructionMenuOptionsForTile,
   getConstructionOptionsForTile, getConversionTargetsForTile, getRuinBuildingOptions,
   RUIN_BUILDABLE_TYPES,
 } from '../constructionSystem';
@@ -441,5 +441,71 @@ describe('preview legality safety', () => {
     state.resources = { iron: 0, wood: 0 };
     expect(canUnitPreviewConstruction(state.units.unit, state)).toBe(true);
     expect(canConstructAt(state, 'unit', position, BuildingType.BARRACKS)).toBe(false);
+  });
+
+  it('previews and constructs a researched Lumber Mill on a standard ruin for its configured cost', () => {
+    const state = makeState();
+    const lockedOption = getConstructionMenuOptionsForTile(state, position)
+      .find((option) => option.buildingType === BuildingType.LUMBER_MILL);
+    expect(lockedOption?.buildingUnlocked).toBe(false);
+    expect(lockedOption?.buildingUnlockTechId).toBe('LUMBER_MILL');
+    expect(getConstructionOptionsForTile(state, position).map((option) => option.buildingType))
+      .not.toContain(BuildingType.LUMBER_MILL);
+
+    const cost = BUILDING_DEFINITIONS.LUMBER_MILL.constructionCost;
+    state.unlockedBuildings = [BuildingType.LUMBER_MILL];
+    state.resources = { iron: cost.iron, wood: cost.wood };
+    expect(RUIN_BUILDABLE_TYPES).toContain(BuildingType.LUMBER_MILL);
+    expect(canConstructAt(state, 'unit', position, BuildingType.LUMBER_MILL)).toBe(true);
+
+    const built = produce(state, (draft) => {
+      constructBuilding(draft, 'unit', position, BuildingType.LUMBER_MILL);
+    });
+    expect(built.resources).toEqual({ iron: 0, wood: 0 });
+    expect(built.grid[0][0].isRuin).toBe(false);
+    expect(Object.values(built.buildings).map((building) => building.type))
+      .toEqual([BuildingType.LUMBER_MILL]);
+  });
+
+  it('rejects Lumber Mill construction on Stronghold ruins, invalid terrain, or unaffordable resources', () => {
+    const cost = BUILDING_DEFINITIONS.LUMBER_MILL.constructionCost;
+    const standardRuin = makeState();
+    standardRuin.unlockedBuildings = [BuildingType.LUMBER_MILL];
+    standardRuin.resources = { iron: cost.iron - 1, wood: cost.wood };
+    expect(canConstructAt(standardRuin, 'unit', position, BuildingType.LUMBER_MILL)).toBe(false);
+
+    standardRuin.resources = { iron: cost.iron, wood: cost.wood - 1 };
+    expect(canConstructAt(standardRuin, 'unit', position, BuildingType.LUMBER_MILL)).toBe(false);
+
+    const invalidTerrain = makeState({ isRuin: false });
+    invalidTerrain.unlockedBuildings = [BuildingType.LUMBER_MILL];
+    expect(canConstructAt(invalidTerrain, 'unit', position, BuildingType.LUMBER_MILL)).toBe(false);
+
+    const strongholdRuin = makeState({ isStrongholdRuin: true });
+    strongholdRuin.unlockedBuildings = [BuildingType.LUMBER_MILL];
+    expect(canConstructAt(strongholdRuin, 'unit', position, BuildingType.LUMBER_MILL)).toBe(false);
+  });
+
+  it('charges the Lumber Mill cost once when converting a ruin building', () => {
+    const state = makeState();
+    const cost = BUILDING_DEFINITIONS.LUMBER_MILL.constructionCost;
+    state.unlockedBuildings = [BuildingType.BARRACKS, BuildingType.LUMBER_MILL];
+    state.resources = { iron: 100, wood: 100 };
+    let built = produce(state, (draft) => {
+      constructBuilding(draft, 'unit', position, BuildingType.BARRACKS);
+    });
+    built = produce(built, (draft) => {
+      draft.units.unit.hasConstructedThisTurn = false;
+    });
+    const before = { ...built.resources };
+
+    built = produce(built, (draft) => {
+      convertBuilding(draft, 'unit', BuildingType.LUMBER_MILL);
+    });
+    expect(built.resources.iron).toBe(before.iron - cost.iron);
+    expect(built.resources.wood).toBe(before.wood - cost.wood);
+    expect(Object.values(built.buildings).map((building) => building.type))
+      .toEqual([BuildingType.LUMBER_MILL]);
+    expect(built.gameStats.buildingsConverted).toBe(1);
   });
 });

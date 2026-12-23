@@ -104,8 +104,8 @@ export const BuildingType = {
    */
   CHARCOAL_KILN: 'CHARCOAL_KILN',
   /**
-   * Player economy building built on a standard ruin. Adds wood production to
-   * nearby player Woodcutters. Unlocked by LUMBER_MILL research.
+   * Economy building constructed on a ruin. Each active Lumber Mill grants
+   * additional wood to nearby player Woodcutters.
    */
   LUMBER_MILL: 'LUMBER_MILL',
   /**

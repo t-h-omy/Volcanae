@@ -47,9 +47,9 @@ import {
   computeCrystalIncomePerTurn,
   computePopulationBreakdown,
   getMineKilnBonusCount,
-  getLumberMillEffectiveRadius,
-  getLumberMillWoodcutterBonusCount,
   getLumberMillAffectedWoodcutterCount,
+  getLumberMillEffectiveRadius,
+  getWoodcutterLumberMillBonusCount,
   getEffectiveHousingPopulationCap,
   getStrongholdEffectiveCapWithDoctrines,
   getUnitRecruitCost,
@@ -3416,12 +3416,13 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
   const isKilnEligibleMine = (isMine || isDeepMine) && !isDisabled;
   const mineKilnBonusCount = isKilnEligibleMine ? getMineKilnBonusCount(gameState, building) : 0;
   const mineHasKilnBuff = mineKilnBonusCount > 0;
-  const lumberMillBonusCount = isWoodcutter && !isDisabled
-    ? getLumberMillWoodcutterBonusCount(gameState, building)
+  const woodcutterLumberMillCount = isWoodcutter && !isDisabled
+    ? getWoodcutterLumberMillBonusCount(gameState, building)
     : 0;
-  const lumberMillAffectedWoodcutterCount = isLumberMill
+  const lumberMillWoodcutterCount = isLumberMill
     ? getLumberMillAffectedWoodcutterCount(gameState, building)
     : 0;
+  const lumberMillRadius = isLumberMill ? getLumberMillEffectiveRadius(gameState) : 0;
 
   // Population info for FARM, PATRICIANHOUSE, and STRONGHOLD
   const isHousingBuilding =
@@ -3582,11 +3583,11 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
           {isDisabled && <span className="hud-dim"> ({t('hud.buildingPanel.paused')})</span>}
         </div>
       )}
-      {lumberMillBonusCount > 0 && (
+      {woodcutterLumberMillCount > 0 && (
         <div className="hud-production-row hud-buff-note">
-          {t('hud.buildingPanel.lumberMillWoodcutterBonus', {
-            amount: RESOURCES.LUMBER_MILL_WOOD_BONUS * lumberMillBonusCount,
-            count: lumberMillBonusCount,
+          {t('hud.buildingPanel.lumberMillWoodBonus', {
+            amount: RESOURCES.LUMBER_MILL_WOOD_BONUS * woodcutterLumberMillCount,
+            count: woodcutterLumberMillCount,
           })}
         </div>
       )}
@@ -3600,9 +3601,9 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
       {isLumberMill && (
         <div className="hud-production-row">
           {t('hud.buildingPanel.lumberMillDescription', {
-            radius: getLumberMillEffectiveRadius(gameState),
+            radius: lumberMillRadius,
             amount: RESOURCES.LUMBER_MILL_WOOD_BONUS,
-            count: lumberMillAffectedWoodcutterCount,
+            count: lumberMillWoodcutterCount,
           })}
           {isDisabled && <span className="hud-dim"> ({t('hud.buildingPanel.paused')})</span>}
         </div>

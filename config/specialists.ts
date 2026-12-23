@@ -214,7 +214,6 @@ export const SPECIALIST_DEFINITIONS: Record<string, SpecialistDefinition> = {
     effects: [{ type: 'LUMBER_MILL_RANGE', params: { radiusBonus: ABILITIES.LUMBER_MILL_RADIUS_BONUS } }],
     upkeepIron: 0,
     upkeepWood: 0,
-  
     textParams: {
       range: RESOURCES.LUMBER_MILL_RADIUS + ABILITIES.LUMBER_MILL_RADIUS_BONUS,
       baseRange: RESOURCES.LUMBER_MILL_RADIUS,

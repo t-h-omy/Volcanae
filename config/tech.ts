@@ -98,7 +98,10 @@ export const TECH_TREE: TechNodeDefinition[] = [
     effects: [
       { type: 'UNLOCK_BUILDING', buildingType: BuildingType.LUMBER_MILL },
     ],
-    textParams: { woodBonus: RESOURCES.LUMBER_MILL_WOOD_BONUS },
+    textParams: {
+      woodBonus: RESOURCES.LUMBER_MILL_WOOD_BONUS,
+      radius: RESOURCES.LUMBER_MILL_RADIUS,
+    },
   },
   {
     id: 'CROSSBOWMEN',

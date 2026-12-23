@@ -1,8 +1,8 @@
 # Changelog
 
-### v0.138.1 - Lumber Mill economy
+### v0.139.0 - Lumber Mill economy and Crossbowmen progression
 
-Lumber Mill research now unlocks a ruin-built wood economy building, Forestry Steward extends its production radius, and Crossbowmen research follows the Lumber Mill.
+Far Reach now unlocks Lumber Mill research, which opens construction of a ruin-built Lumber Mill that boosts nearby Woodcutters and gates Crossbowmen research. The Forestry Steward specialist extends Lumber Mill range.
 
 ### v0.138.0 - Wood cost rebalance
 
