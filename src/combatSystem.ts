@@ -1416,7 +1416,7 @@ function resolveAttackInner(
       else if (defenderFaction === Faction.PLAYER) state.gameStats.unitsKilled += 1;
       // When a player unit with the right conditions dies from a counter-attack,
       // leave a Gravestone on their tile.
-      tryLeaveGravestone(state, { faction: attackerFaction, tags: attackerTags, type: attackerType }, attackerPos, { killedByPlayerGhoul: isPlayerGhoul(state, defenderId) });
+      tryLeaveGravestone(state, { faction: attackerFaction, tags: attackerTags, type: attackerType }, attackerPos);
     }
     creditedKillIds.add(defenderId);
     primaryDeathEffects.push(attacker);

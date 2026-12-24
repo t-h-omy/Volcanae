@@ -6,6 +6,8 @@ import { GHOUL, MAGE, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
 import { ARCANE_RESEARCH_COST_BY_DEPTH } from '../../config/tech';
 import { generateInitialGameState } from '../mapGenerator';
 import { useGameStore } from '../gameStore';
+import { useAnimationStore } from '../animationStore';
+import { runEnemyTurn } from '../enemySystem';
 import { useFloaterStore } from '../floaterStore';
 import { resolveAttack } from '../combatSystem';
 import { resolveInfestedDeath } from '../infestedSystem';
@@ -206,18 +208,155 @@ describe('Summon Ghoul', () => {
     enemy.stats.currentHp = 1;
     const state = makeState([attacker, enemy]);
     state.grid[enemy.position.y][enemy.position.x].terrainType = terrain;
+    const previousGraveIds = new Set(Object.keys(state.buildings));
     const result = produce(state, (draft) => { resolveAttack(draft, attacker.id, enemy.id, true); });
-    expect(!!result.grid[enemy.position.y][enemy.position.x].buildingId).toBe(expected);
+    const newGraveIds = Object.keys(result.buildings).filter((id) => !previousGraveIds.has(id));
+    expect(newGraveIds).toHaveLength(expected ? 1 : 0);
+    if (expected) {
+      const graveId = result.grid[enemy.position.y][enemy.position.x].buildingId;
+      expect(graveId).toBe(newGraveIds[0]);
+      expect(result.buildings[graveId!]).toMatchObject({
+        type: BuildingType.GRAVESTONE,
+        position: enemy.position,
+      });
+    } else {
+      expect(result.grid[enemy.position.y][enemy.position.x].buildingId).toBeNull();
+    }
   });
 
-  it('creates a grave when a player Ghoul kills an attacker by counterattack', () => {
+  it('does not create a grave when a player Ghoul kills an unmarked attacker by counterattack', () => {
     const ghoul = makeUnit(UnitType.GHOUL, { x: 4, y: 5 });
+    ghoul.stats.currentHp = GHOUL.BASE_MAX_HP - 10;
     const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    enemy.stats.currentHp = 20;
+    enemy.stats.attack = 1;
+    const state = makeState([ghoul, enemy]);
+    const previousGraveIds = new Set(Object.keys(state.buildings));
+    const events: GameEvent[] = [];
+    const result = produce(state, (draft) => { resolveAttack(draft, enemy.id, ghoul.id, true, events); });
+    expect(result.units[enemy.id]).toBeUndefined();
+    expect(Object.keys(result.buildings).filter((id) => !previousGraveIds.has(id))).toEqual([]);
+    expect(result.grid[enemy.position.y][enemy.position.x].buildingId).toBeNull();
+    expect(result.units[ghoul.id].stats.currentHp).toBeGreaterThan(ghoul.stats.currentHp);
+    expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(true);
+  });
+
+  it('replays consecutive enemy attacks without creating a phantom grave under a surviving Ghoul', () => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 5, y: 5 }, Faction.PLAYER, [UnitTag.TAUNT], {
+      stats: { ...UNIT_DEFINITIONS.GHOUL, currentHp: GHOUL.BASE_MAX_HP - 10, attack: 100 },
+    });
+    const counterAttacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 6 }, Faction.ENEMY);
+    counterAttacker.stats = { ...counterAttacker.stats, currentHp: 20, maxHp: 20, attack: 1, defense: 0 };
+    const target = makeUnit(UnitType.SPEARMAN, { x: 8, y: 5 }, Faction.PLAYER, [
+      UnitTag.TAUNT, UnitTag.LEAVES_GRAVESTONE,
+    ]);
+    target.stats.currentHp = 1;
+    const rangedAttacker = makeUnit(UnitType.LAVA_GRUNT, { x: 8, y: 7 }, Faction.ENEMY);
+    rangedAttacker.tags.push(UnitTag.RANGED);
+    rangedAttacker.stats = { ...rangedAttacker.stats, attackRange: 2, attack: 100, defense: 0 };
+    const initial = makeState([ghoul, counterAttacker, target, rangedAttacker]);
+    const { events, finalState } = runEnemyTurn(initial);
+    const counterAttackIndex = events.findIndex(
+      (event) => event.type === 'ENEMY_ATTACK' && event.attackerId === counterAttacker.id,
+    );
+    const counterDeathIndex = events.findIndex(
+      (event) => event.type === 'UNIT_DEATH' && event.unitId === counterAttacker.id,
+    );
+    const targetAttackIndex = events.findIndex(
+      (event) => event.type === 'ENEMY_ATTACK' && event.attackerId === rangedAttacker.id,
+    );
+    const targetDeathIndex = events.findIndex(
+      (event) => event.type === 'UNIT_DEATH' && event.unitId === target.id,
+    );
+    expect(counterAttackIndex).toBeGreaterThanOrEqual(0);
+    expect(counterDeathIndex).toBeGreaterThan(counterAttackIndex);
+    expect(targetAttackIndex).toBeGreaterThan(counterDeathIndex);
+    expect(targetDeathIndex).toBeGreaterThan(targetAttackIndex);
+    expect(finalState.units[ghoul.id]).toBeDefined();
+    expect(finalState.grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
+    expect(finalState.units[counterAttacker.id]).toBeUndefined();
+    expect(finalState.units[target.id]).toBeUndefined();
+    const finalGraveId = finalState.grid[target.position.y][target.position.x].buildingId;
+    expect(finalGraveId).toBeTruthy();
+    expect(finalState.buildings[finalGraveId!]).toMatchObject({
+      type: BuildingType.GRAVESTONE,
+      position: target.position,
+    });
+
+    const gameStateBefore = useGameStore.getState();
+    const animationStateBefore = useAnimationStore.getState();
+    try {
+      useGameStore.setState(initial);
+      useAnimationStore.setState({ resolvedState: finalState });
+      for (let index = 0; index < events.length; index += 1) {
+        useGameStore.getState().applyEvent(events[index], { silent: true });
+        const replay = useGameStore.getState();
+        expect(replay.grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
+        if (index < targetDeathIndex) {
+          expect(replay.grid[target.position.y][target.position.x].buildingId).toBeNull();
+        }
+        if (index === counterDeathIndex) {
+          expect(replay.units[ghoul.id]).toBeDefined();
+          expect(replay.grid[counterAttacker.position.y][counterAttacker.position.x].buildingId).toBeNull();
+        }
+        if (index === targetDeathIndex) {
+          expect(replay.grid[target.position.y][target.position.x].buildingId).toBe(finalGraveId);
+        }
+      }
+      expect(useGameStore.getState().units[ghoul.id]).toBeDefined();
+      expect(useGameStore.getState().grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
+      expect(useGameStore.getState().buildings[finalGraveId!]).toEqual(finalState.buildings[finalGraveId!]);
+      useGameStore.getState().setGameState(finalState);
+      expect(useGameStore.getState().grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
+    } finally {
+      useGameStore.setState(gameStateBefore);
+      useAnimationStore.setState(animationStateBefore);
+    }
+  });
+
+  it('still creates a grave for an independently marked counter-kill victim', () => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 4, y: 5 });
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY, [UnitTag.GRAVE_MARKED]);
     enemy.stats.currentHp = 1;
     const state = makeState([ghoul, enemy]);
+    const previousGraveIds = new Set(Object.keys(state.buildings));
     const result = produce(state, (draft) => { resolveAttack(draft, enemy.id, ghoul.id, true); });
+    const newGraveIds = Object.keys(result.buildings).filter((id) => !previousGraveIds.has(id));
+    expect(newGraveIds).toHaveLength(1);
     const graveId = result.grid[enemy.position.y][enemy.position.x].buildingId;
-    expect(graveId && result.buildings[graveId]).toMatchObject({ type: BuildingType.GRAVESTONE, faction: Faction.PLAYER });
+    expect(graveId).toBe(newGraveIds[0]);
+    expect(result.buildings[graveId!]).toMatchObject({
+      type: BuildingType.GRAVESTONE,
+      faction: Faction.PLAYER,
+      position: enemy.position,
+    });
+  });
+
+  it('does not create a grave when a Ghoul takes nonlethal damage', () => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 4, y: 5 });
+    ghoul.stats.attack = 0;
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    enemy.stats.attack = 1;
+    const state = makeState([ghoul, enemy]);
+    const previousGraveIds = new Set(Object.keys(state.buildings));
+    const result = produce(state, (draft) => { resolveAttack(draft, enemy.id, ghoul.id, true); });
+    expect(result.units[ghoul.id]).toBeDefined();
+    expect(result.units[enemy.id]).toBeDefined();
+    expect(Object.keys(result.buildings).filter((id) => !previousGraveIds.has(id))).toEqual([]);
+    expect(result.grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
+  });
+
+  it('preserves a pre-existing valid grave under a surviving Ghoul', () => {
+    const ghoul = makeUnit(UnitType.GHOUL, { x: 4, y: 5 });
+    ghoul.stats.attack = 0;
+    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    enemy.stats.attack = 1;
+    const grave = makeGravestone(ghoul.position);
+    const state = makeState([ghoul, enemy], [grave]);
+    const result = produce(state, (draft) => { resolveAttack(draft, enemy.id, ghoul.id, true); });
+    expect(result.grid[ghoul.position.y][ghoul.position.x].buildingId).toBe(grave.id);
+    expect(result.buildings[grave.id]).toEqual(grave);
+    expect(Object.keys(result.buildings)).toEqual([grave.id]);
   });
 
   it('registers the seven-crystal tech as a child of Raise Skeleton and unlocks the spell', () => {
