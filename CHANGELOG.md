@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.7 - Simultaneous deaths
+
+Units killed by the same simultaneous effect now begin their DYING animations together and finish on one shared maximum-duration beat, while dependent Brandmark, cave, burst and knockback sequences keep their causal presentation order.
+
 ### v0.139.6 - Crystal bond
 
 A Crystal Drake's linked Crystal Cave now collapses into a ruin when the Drake dies first, including in combat, from advancing lava, or as an Explode sacrifice.

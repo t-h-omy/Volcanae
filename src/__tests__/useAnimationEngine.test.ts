@@ -98,6 +98,55 @@ describe('buildCaveSpecialistExclusionSet', () => {
       useCombatAnimationStore.setState(useCombatAnimationStore.getInitialState(), true);
     });
 
+    it('starts adjacent simultaneous deaths together and completes their shared DYING beat once', async () => {
+      const first = {
+        id: 'first-death',
+        type: UnitType.SPEARMAN,
+        faction: Faction.PLAYER,
+        position: firstPosition,
+        tags: [],
+        stats: { currentHp: 0, maxHp: 10 },
+      } as unknown as Unit;
+      const second = {
+        id: 'second-death',
+        type: UnitType.SPEARMAN,
+        faction: Faction.ENEMY,
+        position: secondPosition,
+        tags: [],
+        stats: { currentHp: 0, maxHp: 10 },
+      } as unknown as Unit;
+      const grid = useGameStore.getState().grid.map((row) =>
+        row.map((tile) => ({ ...tile })),
+      );
+      grid[firstPosition.y][firstPosition.x].unitId = first.id;
+      grid[secondPosition.y][secondPosition.x].unitId = second.id;
+      useGameStore.setState({ units: { [first.id]: first, [second.id]: second }, grid });
+
+      const setAnimation = vi.spyOn(useCombatAnimationStore.getState(), 'setUnitAnimation');
+      const times = new Map<string, number>();
+      setAnimation.mockImplementation((unitId, animation) => {
+        if (animation?.type === 'DYING') times.set(unitId, Date.now());
+      });
+      replay([
+        { type: 'UNIT_DEATH', unitId: first.id, position: firstPosition, faction: first.faction },
+        { type: 'UNIT_DEATH', unitId: second.id, position: secondPosition, faction: second.faction },
+      ]);
+
+      await vi.advanceTimersByTimeAsync(arrival);
+      expect(setAnimation).toHaveBeenCalledWith(first.id, { type: 'DYING' });
+      expect(setAnimation).toHaveBeenCalledWith(second.id, { type: 'DYING' });
+      expect(times.get(first.id)).toBe(times.get(second.id));
+
+      await vi.advanceTimersByTimeAsync(
+        ANIMATION.DIE_FLASH_DURATION_MS + ANIMATION.DIE_FADE_DURATION_MS - 1,
+      );
+      expect(setAnimation).not.toHaveBeenCalledWith(first.id, null);
+      expect(setAnimation).not.toHaveBeenCalledWith(second.id, null);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(setAnimation).toHaveBeenCalledWith(first.id, null);
+      expect(setAnimation).toHaveBeenCalledWith(second.id, null);
+    });
+
     const lava: GameEvent = {
       type: 'LAVA_ADVANCE', newLavaRow: 2, destroyedUnitIds: [], destroyedBuildingIds: [],
     };

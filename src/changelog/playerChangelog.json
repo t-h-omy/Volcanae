@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.7",
+    "date": "2026-12-24",
+    "category": "changed",
+    "title": "Simultaneous deaths",
+    "text": "Units killed together now begin and finish their death animations as one group."
+  },
+  {
     "version": "0.139.6",
     "date": "2026-12-24",
     "category": "changed",
