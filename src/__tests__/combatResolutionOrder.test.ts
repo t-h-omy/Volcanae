@@ -339,19 +339,20 @@ describe('combat resolution order', () => {
     expect(state.units[attacker.id].hasAttackedThisTurn).toBe(true);
   });
 
-  it('advances after a primary brandmark death while excluding the destination from demon spawning', () => {
+  it('keeps the attacker in place when a primary brandmark death spawns a demon', () => {
     const attacker = attackerWith();
     attacker.faction = Faction.ENEMY;
     const defender = unit({ x: 4, y: 5 }, Faction.PLAYER, [UnitTag.BRANDMARKED]);
     defender.stats.currentHp = 1;
     const { state, result } = attack(stateWith([attacker, defender]), attacker, defender);
 
-    expect(result).toMatchObject({ defenderDied: true, advancedTo: defender.position });
-    expect(state.units[attacker.id].position).toEqual(defender.position);
-    expect(state.grid[5][4].unitId).toBe(attacker.id);
+    expect(result).toMatchObject({ defenderDied: true, advancedTo: null });
+    expect(state.units[attacker.id].position).toEqual(attacker.position);
+    expect(state.grid[5][3].unitId).toBe(attacker.id);
     const transformed = Object.values(state.units).find((entry) => entry.type === UnitType.EMBER_DEMON);
     expect(transformed?.faction).toBe(Faction.ENEMY);
-    expect(transformed?.position).toEqual({ x: 5, y: 5 });
+    expect(transformed?.position).toEqual(defender.position);
+    expect(state.grid[5][4].unitId).toBe(transformed?.id);
   });
 
   it('reserves the advance destination when a pierce death transforms off its lava tile', () => {

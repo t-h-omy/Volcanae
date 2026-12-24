@@ -1334,6 +1334,7 @@ function resolveAttackInner(
   const attackerWillAdvanceToDefenderTile =
     defenderDead &&
     !attackerDead &&
+    !(attackerFaction === Faction.ENEMY && defenderFaction === Faction.PLAYER && defender.tags.includes(UnitTag.BRANDMARKED)) &&
     !attacker.tags.includes(UnitTag.STONE_SKIN) &&
     !attacker.tags.includes(UnitTag.RANGED) &&
     (state.grid[defender.position.y][defender.position.x].terrainType !== TileType.CANYON ||

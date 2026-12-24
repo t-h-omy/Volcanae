@@ -240,6 +240,58 @@ describe('enemy AI bridge capture exclusions', () => {
 });
 
 describe('enemy AI Taunt execution', () => {
+  it('replays a Brandmarked defender replacement without an enemy advance', () => {
+    const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
+    attacker.stats.attack = 100;
+    const victim = makeUnit(UnitType.GUARD, { x: 5, y: 6 });
+    victim.tags.push(UnitTag.TAUNT, UnitTag.BRANDMARKED);
+    victim.stats.currentHp = 1;
+    const initial = makeState([attacker, victim]);
+    const { events, finalState } = runEnemyTurn(initial);
+    const attackIndex = events.findIndex(
+      event => event.type === 'ENEMY_ATTACK' && event.attackerId === attacker.id && event.defenderId === victim.id,
+    );
+    const deathIndex = events.findIndex(event => event.type === 'UNIT_DEATH' && event.unitId === victim.id);
+    expect(attackIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(attackIndex);
+    expect(events[attackIndex]).toMatchObject({ advancedToPosition: null });
+    expect(events[deathIndex]).toMatchObject({ brandmarkSpawnPosition: victim.position });
+    expect(finalState.units[attacker.id].position).toEqual(attacker.position);
+    expect(finalState.grid[attacker.position.y][attacker.position.x].unitId).toBe(attacker.id);
+    const resolvedDemonId = finalState.grid[victim.position.y][victim.position.x].unitId!;
+    const resolvedDemon = finalState.units[resolvedDemonId];
+    expect(resolvedDemon?.type).toBe(UnitType.EMBER_DEMON);
+    expect(Object.values(finalState.units).filter(unit => unit.type === UnitType.EMBER_DEMON)).toHaveLength(1);
+    expect(finalState.gameStats.unitsLost).toBe(initial.gameStats.unitsLost + 1);
+    expect(finalState.units[attacker.id].xp).toBe(initial.units[attacker.id].xp + XP.KILL_UNIT);
+    expect(events.some(event =>
+      event.type === 'ENEMY_MOVE' && event.unitId === resolvedDemonId)).toBe(false);
+    expect(events.some(event =>
+      event.type === 'ENEMY_ATTACK' && event.attackerId === resolvedDemonId)).toBe(false);
+
+    const storeBefore = useGameStore.getState();
+    try {
+      useGameStore.setState(initial);
+      useGameStore.getState().applyEvent(events[attackIndex], { silent: true });
+      expect(useGameStore.getState().grid[attacker.position.y][attacker.position.x].unitId).toBe(attacker.id);
+      expect(useGameStore.getState().grid[victim.position.y][victim.position.x].unitId).toBe(victim.id);
+      useGameStore.getState().applyEvent(events[deathIndex], { silent: true });
+      const replay = useGameStore.getState();
+      const replayDemonId = replay.grid[victim.position.y][victim.position.x].unitId!;
+      expect(replay.units[replayDemonId]?.type).toBe(UnitType.EMBER_DEMON);
+      expect(replay.units[replayDemonId]?.position).toEqual(resolvedDemon.position);
+      expect(replay.units[attacker.id].position).toEqual(finalState.units[attacker.id].position);
+      expect(replay.grid[attacker.position.y][attacker.position.x].unitId).toBe(attacker.id);
+      expect(replay.units[victim.id]).toBeUndefined();
+      expect(Object.values(replay.units).filter(unit => unit.type === UnitType.EMBER_DEMON)).toHaveLength(1);
+      useGameStore.getState().setGameState(finalState);
+      expect(useGameStore.getState().grid[victim.position.y][victim.position.x].unitId).toBe(resolvedDemonId);
+      expect(useGameStore.getState().units[attacker.id].position).toEqual(attacker.position);
+    } finally {
+      useGameStore.setState(storeBefore);
+    }
+  });
+
   it('replays a lethal enemy attack and its earned level at the same event beats', () => {
     const attacker = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 5 }, Faction.ENEMY);
     attacker.xp = LEVEL_UP_VALUES.XP_TO_LEVEL_2 - XP.KILL_UNIT;
