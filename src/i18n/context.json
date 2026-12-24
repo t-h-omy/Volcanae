@@ -1,4 +1,5 @@
 {
+  "floater.drakeCaveLost": { "note": "Floater explaining that a Crystal Cave collapses when its linked Crystal Drake dies." },
   "options.recordGameplayData": { "note": "Toggle that controls recording AI decisions and gameplay telemetry." },
   "hud.gameOver.saveGameData": { "note": "Button label to download the final save and available gameplay data." },
   "hud.gameOver.savingGameData": { "note": "Button label shown while preparing the final game data archive." },

@@ -657,6 +657,7 @@
   "reason.trap.lava": "Falle kann nicht auf Lava platziert werden",
   "floater.raised": "Erweckt",
   "floater.roostLost": "{building} zerstört",
+  "floater.drakeCaveLost": "Die {building} stürzt mit ihrem Drachen ein",
   "floater.risen": "Auferstanden",
   "floater.bridgeBuilt": "Brücke gebaut",
   "floater.trapSet": "Falle gestellt",

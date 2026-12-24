@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.5 - Drake-bonded caves
+
+When a Crystal Drake dies in combat or is sacrificed with Explode, its linked Crystal Cave now collapses into a ruin.
+
 ### v0.139.4 - Ghoul counter-kill graves
 
 Ghouls no longer leave a Gravestone for an attacker killed by defensive retaliation unless the victim independently qualifies, while retaining the active attack kill effect.
