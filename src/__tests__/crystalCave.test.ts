@@ -424,7 +424,7 @@ describe('cleanupRoostedUnits — life-bound Crystal Drake', () => {
 
   it('collapses the linked cave when a Drake is sacrificed with Explode', () => {
     const cave = makeCave({ x: 4, y: 5 });
-    const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 4, y: 4 });
+    const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 4, y: 4 });
     const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 5, y: 5 });
     drake.roostBuildingId = cave.id;
     const state = makeState({ units: [mage, drake], buildings: [cave] });

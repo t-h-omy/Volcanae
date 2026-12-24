@@ -1423,7 +1423,7 @@ function enqueueCommittedGameplayEvents(
       resolvedState,
       null,
       phase,
-      events,
+      caveLosses.events,
     );
     ledgerCapturedResolutionStates.add(resolvedState);
   }
