@@ -44,7 +44,7 @@ import {
 import type { GameState, Unit, Building, Tile, Position } from '../types';
 import { spellDesc } from '../i18n/entityText';
 import type { GameEvent } from '../gameEvents';
-import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TECH_TREE, SPELL_DEFINITIONS, CRYSTAL_CAVE_CONFIG, MAP, MAGE } from '../gameConfig';
+import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TECH_TREE, SPELL_DEFINITIONS, CRYSTAL_CAVE_CONFIG, MAP, MAGE, ABILITIES } from '../gameConfig';
 import { cleanupRoostedUnits, removeCrystalCaveForDrakeDeath } from '../buildingRemoval';
 import { getReachableTiles, resolveSlide } from '../movementSystem';
 import { getValidSpellTargets, castSpell } from '../spellSystem';
@@ -589,6 +589,43 @@ describe('cleanupRoostedUnits — life-bound Crystal Drake', () => {
     const caveLossIndex = events.findIndex((event) =>
       event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
     expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.units[drake.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('collapses the linked cave when a Riftworm emergence kills a Drake', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 4, y: 8 });
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = ABILITIES.TUNNEL_EMERGE_DAMAGE;
+    const riftworm = makeUnit(UnitType.RIFTWORM, { x: 4, y: 5 }, Faction.ENEMY);
+    riftworm.tunnelState = 'EMERGING';
+    riftworm.tunnelStartPosition = { x: 4, y: 3 };
+    riftworm.tunnelPlannedEmergence = { x: 4, y: 7 };
+    riftworm.tunnelTurnsUnderground = 1;
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [drake, riftworm],
+        buildings: [cave, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    initial.grid[riftworm.position.y][riftworm.position.x].unitId = null;
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const emergenceIndex = events.findIndex((event) => event.type === 'TUNNEL_EMERGE');
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(emergenceIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(emergenceIndex);
     expect(caveLossIndex).toBe(deathIndex + 1);
     expect(useAnimationStore.getState().resolvedState?.units[drake.id]).toBeUndefined();
     expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();

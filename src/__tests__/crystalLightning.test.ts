@@ -270,6 +270,41 @@ describe('Crystal Lightning tech and target validation', () => {
     expect(animation.eventQueue[0]?.type).toBe('CRYSTAL_LIGHTNING_ENEMY_VOLLEY');
     expect(animation.resolvedState?.units[enemy.id].stats.currentHp).toBeLessThan(enemy.stats.currentHp);
   });
+
+  it("collapses only a Drake's linked cave after a Crystal Lightning kill", () => {
+    const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 6, y: 5 });
+    const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 5, y: 5 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 6, y: 4 }, Faction.ENEMY);
+    drake.stats.currentHp = 1;
+    const cave = makeBuilding(BuildingType.CRYSTAL_CAVE, { x: 2, y: 2 }, Faction.ENEMY);
+    drake.roostBuildingId = cave.id;
+    const initial = createStoreScenario(chamber, mage, drake);
+    initial.buildings[cave.id] = cave;
+    initial.grid[cave.position.y][cave.position.x].buildingId = cave.id;
+    const replayStart = structuredClone(initial);
+    useGameStore.setState(initial);
+
+    useGameStore.getState().castSpell(chamber.position);
+
+    const animation = useAnimationStore.getState();
+    const deathIndex = animation.eventQueue.findIndex((event) =>
+      event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = animation.eventQueue.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(animation.eventQueue[0]?.type).toBe('CRYSTAL_LIGHTNING_ENEMY_VOLLEY');
+    expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(animation.resolvedState?.units[drake.id]).toBeUndefined();
+    expect(animation.resolvedState?.buildings[cave.id]).toBeUndefined();
+
+    useGameStore.setState(replayStart);
+    for (const event of animation.eventQueue.slice(0, caveLossIndex + 1)) {
+      useGameStore.getState().applyEvent(event);
+    }
+    expect(useGameStore.getState().units[drake.id]).toBeUndefined();
+    expect(useGameStore.getState().buildings[cave.id]).toBeUndefined();
+    expect(useGameStore.getState().grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+  });
 });
 
 describe('Crystal Lightning volleys and chaining', () => {
