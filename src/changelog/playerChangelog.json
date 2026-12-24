@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.6",
+    "date": "2026-12-24",
+    "category": "changed",
+    "title": "Crystal bond",
+    "text": "A Drake's linked Crystal Cave now collapses when it dies first, including in combat, from lava, or as an Explode sacrifice."
+  },
+  {
     "version": "0.139.5",
     "date": "2026-12-24",
     "category": "fixed",

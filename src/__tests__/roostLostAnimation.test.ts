@@ -198,6 +198,25 @@ describe('lost-roost death presentation', () => {
     expect(useGameStore.getState().grid[position.y][position.x].isRuin).toBe(true);
   });
 
+  it('applies a hidden cave loss silently without camera focus or floater', async () => {
+    const position = { x: 1, y: 3 };
+    const caveLoss: GameEvent = {
+      type: 'CRYSTAL_CAVE_LOST',
+      buildingId: 'cave',
+      drakeId: 'drake',
+      position,
+    };
+    useGameStore.setState(state(false));
+    const { camera, floater } = replay([death(false), caveLoss], false);
+
+    await vi.runAllTimersAsync();
+
+    expect(useGameStore.getState().units.drake).toBeUndefined();
+    expect(useGameStore.getState().buildings.cave).toBeUndefined();
+    expect(camera).not.toHaveBeenCalled();
+    expect(floater).not.toHaveBeenCalled();
+  });
+
   it('does not label or animate an already absent unit', async () => {
     const event = death();
     useGameStore.setState({ units: {} });

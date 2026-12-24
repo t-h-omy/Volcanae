@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.6 - Crystal bond
+
+A Crystal Drake's linked Crystal Cave now collapses into a ruin when the Drake dies first, including in combat, from advancing lava, or as an Explode sacrifice.
+
 ### v0.139.5 - Drake-bonded caves
 
 When a Crystal Drake dies in combat or is sacrificed with Explode, its linked Crystal Cave now collapses into a ruin.

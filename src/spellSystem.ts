@@ -1737,6 +1737,15 @@ function handleExplode(
   tile.unitId = null;
   delete state.units[targetUnitId];
   state.gameStats.unitsLost += 1;
+  if (target.type === UnitType.CRYSTAL_DRAKE) {
+    outEvents?.push({
+      type: 'UNIT_DEATH',
+      unitId: target.id,
+      position: { ...targetPosition },
+      faction: target.faction,
+    });
+  }
+  resolveInfestedDeath(state, target, outEvents);
   const caveLoss = removeCrystalCaveForDrakeDeath(state, target);
   if (caveLoss) {
     outEvents?.push({
@@ -1746,7 +1755,6 @@ function handleExplode(
       position: caveLoss.position,
     });
   }
-  resolveInfestedDeath(state, target);
 
   tryLeaveGravestone(state, target, targetPosition);
 

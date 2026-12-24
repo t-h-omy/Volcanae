@@ -1373,28 +1373,47 @@ function prepareCrystalCaveLossEvents(
   resolvedState: GameState,
   previousState: GameState,
 ): { events: GameEvent[]; resolvedState: GameState } {
-  const caveDeaths = events.filter((event) => {
-    if (event.type !== 'UNIT_DEATH') return false;
-    return previousState.units[event.unitId]?.type === UnitType.CRYSTAL_DRAKE;
+  const hasDrakeDeath = events.some((event) => {
+    const unitIds = event.type === 'UNIT_DEATH'
+      ? [event.unitId]
+      : event.type === 'LAVA_ADVANCE'
+        ? event.destroyedUnitIds
+        : [];
+    return unitIds.some((unitId) =>
+      previousState.units[unitId]?.type === UnitType.CRYSTAL_DRAKE
+      && !resolvedState.units[unitId]);
   });
-  if (caveDeaths.length === 0) return { events, resolvedState };
+  if (!hasDrakeDeath) return { events, resolvedState };
 
   let finalResolvedState = resolvedState;
   const preparedEvents: GameEvent[] = [];
+  const handledDrakeIds = new Set<string>();
   finalResolvedState = produce(resolvedState, (draft) => {
     for (const event of events) {
       preparedEvents.push(event);
-      if (event.type !== 'UNIT_DEATH') continue;
-      const drake = previousState.units[event.unitId];
-      if (!drake || drake.type !== UnitType.CRYSTAL_DRAKE || resolvedState.units[event.unitId]) continue;
-      const caveLoss = removeCrystalCaveForDrakeDeath(draft, drake);
-      if (caveLoss) {
-        preparedEvents.push({
-          type: 'CRYSTAL_CAVE_LOST',
-          buildingId: caveLoss.buildingId,
-          drakeId: caveLoss.drakeId,
-          position: caveLoss.position,
-        });
+      const unitIds = event.type === 'UNIT_DEATH'
+        ? [event.unitId]
+        : event.type === 'LAVA_ADVANCE'
+          ? event.destroyedUnitIds
+          : [];
+      for (const unitId of unitIds) {
+        const drake = previousState.units[unitId];
+        if (
+          !drake ||
+          drake.type !== UnitType.CRYSTAL_DRAKE ||
+          resolvedState.units[unitId] ||
+          handledDrakeIds.has(unitId)
+        ) continue;
+        handledDrakeIds.add(unitId);
+        const caveLoss = removeCrystalCaveForDrakeDeath(draft, drake);
+        if (caveLoss) {
+          preparedEvents.push({
+            type: 'CRYSTAL_CAVE_LOST',
+            buildingId: caveLoss.buildingId,
+            drakeId: caveLoss.drakeId,
+            position: caveLoss.position,
+          });
+        }
       }
     }
   });
