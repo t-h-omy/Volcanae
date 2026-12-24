@@ -73,9 +73,17 @@ function makeState(options: { specialistSwap?: boolean } = {}): GameState {
     for (const tile of row) tile.unitId = null;
   }
   state.grid[MARKET_POSITION.y][MARKET_POSITION.x].unitId = mage.id;
-  state.grid[SPELL_TARGET.y][SPELL_TARGET.x].terrainType = TileType.WATER;
+  Object.assign(state.grid[SPELL_TARGET.y][SPELL_TARGET.x], {
+    terrainType: TileType.WATER,
+    status: null,
+    isLava: false,
+    isRevealed: true,
+    unitId: null,
+    buildingId: null,
+  });
   state.unlockedSpells = [SpellId.FROSTCRAFT];
   state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST * 5;
+  state.resources = { iron: 1000, wood: 1000 };
 
   const market = createMarket(null, MARKET_POSITION);
   market.marketResourceSlots = [{ ...RESOURCE_OFFER }];
@@ -172,8 +180,11 @@ describe('Mage trade cast lock', () => {
     const marketId = Object.values(state.buildings).find((building) =>
       building.position.x === MARKET_POSITION.x && building.position.y === MARKET_POSITION.y,
     )!.id;
+    useGameStore.getState().openMarket(mage.id, marketId);
     useGameStore.getState().buyMarketSpecialist(marketId, 0, state.globalSpecialistStorage[0]);
-    expect(canUnitCast(useGameStore.getState().units[mage.id]!, useGameStore.getState())).toBe(false);
+    const afterSwap = useGameStore.getState();
+    expect(afterSwap.units[mage.id]?.hasTradedThisTurn).toBe(true);
+    expect(canUnitCast(afterSwap.units[mage.id]!, afterSwap)).toBe(false);
   });
 
   it('does not spend casting when the Market is opened or cancelled or a purchase fails', () => {

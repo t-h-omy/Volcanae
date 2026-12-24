@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.9 - Mage trade lock
+
+Mages who complete a Market transaction can no longer cast during the same turn, and spell-target mode now respects that spent action.
+
 ### v0.139.8 - Combat tags and knockback
 
 Diagonal melee knockback now follows the attack vector. Corruption consistently suppresses Kill Heal and provider-owned bonuses, while Bloodriders retain their extra attack when an advance reveals a legal target.

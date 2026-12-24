@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.9",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Mage trade lock",
+    "text": "Mages who complete a Market transaction can no longer cast spells until their next turn."
+  },
+  {
     "version": "0.139.8",
     "date": "2026-12-24",
     "category": "fixed",
