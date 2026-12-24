@@ -56,7 +56,7 @@ import {
   getValidSpellTargets,
   isTransposeTerrainLegal,
 } from './spellSystem';
-import { isUnitOnCorruptedTile, isUnitTagSuppressed } from './tileStatusSystem';
+import { isUnitTagSuppressed } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
 import { getActiveEffectParams, isSpecialistEffectActive } from './specialistSystem';
 import type { TextRef } from './i18n/i18n';
