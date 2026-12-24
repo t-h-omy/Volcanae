@@ -1959,6 +1959,9 @@ export function resolveExplosion(
       }
       delete state.units[targetId];
       state.gameStats.unitsLost += 1;
+      if (!target.tags.includes(UnitTag.BRANDMARKED)) {
+        tryLeaveGravestone(state, target, deathPos);
+      }
       // Collect death event — will be pushed AFTER the EXPLOSION event so
       // the explosion VFX plays before dying animations.
       deathEvents.push({

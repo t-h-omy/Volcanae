@@ -21,6 +21,7 @@ import { isUnitOnCorruptedTile } from '../tileStatusSystem';
 import { canUnitHeal, getHealTargets, isHealSuppressedByCorruption } from '../unitActions';
 import { CORRUPTED_SUPPRESSED_TAGS, UNIT_DEFINITIONS, MAP } from '../gameConfig';
 import { useCombatAnimationStore } from '../combatAnimationStore';
+import { useAnimationStore } from '../animationStore';
 import { useFloaterStore } from '../floaterStore';
 import { useGameStore } from '../gameStore';
 import {
@@ -454,6 +455,91 @@ describe('2B – Explosive unit does not detonate with no adjacent player', () =
     const playerAfter = nextState.units[player.id];
     const playerHp = playerAfter?.stats.currentHp ?? 0;
     expect(playerHp).toBeLessThan(player.stats.currentHp);
+  });
+
+  it('creates eligible victim graves at their death positions during replay', () => {
+    const damage = UNIT_DEFINITIONS.EMBERLING.explosionDamage!;
+    const emberling = makeUnit(UnitType.EMBERLING, Faction.ENEMY, 4, 4);
+    const eligible = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 3, 3, { tags: [UnitTag.LEAVES_GRAVESTONE] });
+    const second = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 3, { tags: [UnitTag.LEAVES_GRAVESTONE] });
+    const unmarked = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 5, 3, { tags: [] });
+    const survivor = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 3, 4, { tags: [UnitTag.LEAVES_GRAVESTONE] });
+    const invalid = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 5, 4, { tags: [UnitTag.LEAVES_GRAVESTONE] });
+    const brandmarked = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 3, 5, { tags: [UnitTag.LEAVES_GRAVESTONE, UnitTag.BRANDMARKED] });
+    const summoned = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 4, 5, { tags: [UnitTag.LEAVES_GRAVESTONE, UnitTag.SUMMONED] });
+    const marked = makeUnit(UnitType.SPEARMAN, Faction.PLAYER, 5, 5, { tags: [UnitTag.GRAVE_MARKED] });
+    const victims = [eligible, second, unmarked, survivor, invalid, brandmarked, summoned, marked];
+    for (const victim of victims) {
+      victim.stats.currentHp = victim === survivor ? damage + 1 : damage;
+      victim.stats.maxHp = victim.stats.currentHp;
+    }
+    const initial = makeSmallState([emberling, ...victims], [
+      { x: invalid.position.x, y: invalid.position.y, overrides: { terrainType: TileType.FOREST } },
+    ]);
+    const events: GameEvent[] = [];
+    const resolved = produce(initial, (draft) => resolveExplosion(draft, emberling.id, events));
+    const expectedGraves = [eligible, second, marked];
+    const graveIds = expectedGraves.map(({ position }) => resolved.grid[position.y][position.x].buildingId);
+
+    expect(new Set(graveIds).size).toBe(expectedGraves.length);
+    for (const [index, victim] of expectedGraves.entries()) {
+      const id = graveIds[index];
+      expect(id).toBeTruthy();
+      expect(resolved.buildings[id!]).toMatchObject({
+        id, type: BuildingType.GRAVESTONE, position: victim.position, gravesUnitType: victim.type,
+      });
+    }
+    expect(Object.keys(resolved.buildings)).toHaveLength(expectedGraves.length);
+    for (const victim of [unmarked, survivor, invalid, brandmarked, summoned]) {
+      expect(resolved.grid[victim.position.y][victim.position.x].buildingId).toBeNull();
+    }
+    expect(resolved.gameStats.unitsLost).toBe(victims.length - 1);
+    expect(resolved.units[survivor.id]?.stats.currentHp).toBe(1);
+    expect(resolved.units[emberling.id]).toBeUndefined();
+    expect(events[0]?.type).toBe('EXPLOSION');
+    expect(events.filter((event) => event.type === 'UNIT_DEATH')).toHaveLength(victims.length);
+
+    const storeBefore = useGameStore.getState();
+    const animationBefore = useAnimationStore.getState();
+    vi.useFakeTimers();
+    try {
+      useGameStore.setState(initial);
+      useAnimationStore.setState({ resolvedState: resolved });
+      useGameStore.getState().applyEvent(events[0]);
+      for (const event of events.slice(1)) {
+        const index = event.type === 'UNIT_DEATH'
+          ? expectedGraves.findIndex((victim) => victim.id === event.unitId)
+          : -1;
+        const victim = expectedGraves[index];
+        if (victim) {
+          expect(useGameStore.getState().grid[victim.position.y][victim.position.x].buildingId).toBeNull();
+        }
+        useGameStore.getState().applyEvent(event);
+        if (victim) {
+          const replay = useGameStore.getState();
+          expect(replay.grid[victim.position.y][victim.position.x].buildingId).toBe(graveIds[index]);
+          expect(replay.buildings[graveIds[index]!]).toEqual(resolved.buildings[graveIds[index]!]);
+          expect(useCombatAnimationStore.getState().buildingAnimations.get(graveIds[index]!)).toBe('GRAVESTONE_RISE');
+        }
+      }
+      const replay = useGameStore.getState();
+      expect(Object.keys(replay.units)).toEqual(Object.keys(resolved.units));
+      expect(replay.units[survivor.id].stats.currentHp).toBe(resolved.units[survivor.id].stats.currentHp);
+      expect(replay.buildings).toEqual(resolved.buildings);
+      for (const unit of [emberling, ...victims]) {
+        const { x, y } = unit.position;
+        expect(replay.grid[y][x].unitId).toBe(resolved.grid[y][x].unitId);
+        expect(replay.grid[y][x].buildingId).toBe(resolved.grid[y][x].buildingId);
+      }
+      useGameStore.getState().setGameState(resolved);
+      expect(useGameStore.getState().buildings).toEqual(resolved.buildings);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      useGameStore.setState(storeBefore);
+      useAnimationStore.setState(animationBefore);
+      useCombatAnimationStore.setState({ buildingAnimations: new Map() });
+    }
   });
 });
 
