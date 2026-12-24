@@ -10,7 +10,7 @@ import { BuildingType, Faction, UnitTag, UnitType, TileType, TileStatus, Destroy
 import { isHoldGroundActive } from './techAbilityRules';
 import { useFloaterStore } from './floaterStore';
 import type { GameEvent } from './gameEvents';
-import { isTileWithinEdgeCircleRange } from './rangeUtils';
+import { getTilesWithinEdgeCircleRange, isTileWithinEdgeCircleRange } from './rangeUtils';
 import { UNIT_DEFINITIONS, XP, ABILITIES, MAP, BUILDING_DEFINITIONS, MAGE } from './gameConfig';
 import { grantXp } from './levelSystem';
 import {
@@ -25,7 +25,7 @@ import { cleanupRoostedUnits } from './buildingRemoval';
 import { getBridgeAt } from './bridgeSystem';
 import { resolveSlide } from './movementSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
-import { anyAttackableEnemyTargetInRange, applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn, isAttackableEnemyBuilding } from './unitActions';
+import { applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn, isAttackableEnemyBuilding } from './unitActions';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
@@ -421,8 +421,6 @@ function applyReloadPenalty(unit: Unit, effectiveDefense: number, turn: number):
  * and sums ABILITIES.PHALANX_DEFENSE_BONUS_PER_CARRIER for each.
  */
 export function getPhalanxDefenseBonus(state: GameState | Draft<GameState>, unit: Unit): number {
-  // CORRUPTED tile: this unit receives no PHALANX defense bonus from any ally.
-  if (isUnitOnCorruptedTile(state, unit.id)) return 0;
   let bonus = 0;
   const { x, y } = unit.position;
   for (let dy = -1; dy <= 1; dy++) {
@@ -436,9 +434,9 @@ export function getPhalanxDefenseBonus(state: GameState | Draft<GameState>, unit
       const other = state.units[tile.unitId];
       if (!other) continue;
       if (other.faction !== unit.faction) continue;
-      // CORRUPTED: an ally on a corrupted tile contributes no PHALANX defense bonus.
       if (isUnitOnCorruptedTile(state, other.id)) continue;
-      if (other.tags.includes(UnitTag.PHALANX)) {
+      if (other.tags.includes(UnitTag.PHALANX)
+        && !isUnitTagSuppressed(state, other, UnitTag.PHALANX)) {
         bonus += ABILITIES.PHALANX_DEFENSE_BONUS_PER_CARRIER;
       }
     }
@@ -453,10 +451,8 @@ export function getPhalanxDefenseBonus(state: GameState | Draft<GameState>, unit
  * Returns 0 if the unit does not have PHALANX.
  */
 export function getPhalanxAttackBonus(state: GameState | Draft<GameState>, unit: Unit): number {
-  const hasPhalanx = unit.tags.includes(UnitTag.PHALANX);
-  if (!hasPhalanx) return 0;
-  // CORRUPTED tile: this unit receives no PHALANX attack bonus.
-  if (isUnitOnCorruptedTile(state, unit.id)) return 0;
+  if (!unit.tags.includes(UnitTag.PHALANX)
+    || isUnitTagSuppressed(state, unit, UnitTag.PHALANX)) return 0;
   let count = 0;
   const { x, y } = unit.position;
   for (let dy = -1; dy <= 1; dy++) {
@@ -470,7 +466,6 @@ export function getPhalanxAttackBonus(state: GameState | Draft<GameState>, unit:
       const other = state.units[tile.unitId];
       if (!other) continue;
       if (other.faction !== unit.faction) continue;
-      // CORRUPTED: an ally on a corrupted tile contributes no PHALANX attack bonus.
       if (isUnitOnCorruptedTile(state, other.id)) continue;
       count++;
     }
@@ -485,8 +480,8 @@ export function getPhalanxAttackBonus(state: GameState | Draft<GameState>, unit:
  * is suppressed while the attacker stands on a CORRUPTED tile.
  */
 export function getBatteryAttackBonus(state: GameState | Draft<GameState>, unit: Unit): number {
-  if (!unit.tags.includes(UnitTag.BATTERY)) return 0;
-  if (isUnitOnCorruptedTile(state, unit.id)) return 0;
+  if (!unit.tags.includes(UnitTag.BATTERY)
+    || isUnitTagSuppressed(state, unit, UnitTag.BATTERY)) return 0;
 
   let adjacentFriendlyCount = 0;
   const { x, y } = unit.position;
@@ -851,21 +846,36 @@ export function calculateCrystalLightningDamage(
  * because they cannot be targeted directly.
  */
 function anyBloodlustTargetExists(
-  state: Pick<GameState, 'units' | 'buildings' | 'grid'>,
-  fromX: number,
-  fromY: number,
+  state: GameState | Draft<GameState>,
+  attacker: Unit,
+  discoveryPosition: Position,
   range: number,
-  attackerFaction: Faction,
 ): boolean {
-  return anyAttackableEnemyTargetInRange(
+  const newlyDiscoverable = new Set(
+    getTilesWithinEdgeCircleRange(
+      discoveryPosition.x,
+      discoveryPosition.y,
+      attacker.stats.discoverRadius,
+      MAP.GRID_WIDTH,
+      MAP.GRID_HEIGHT,
+    ).map(({ x, y }) => `${x},${y}`),
+  );
+  const projectedGrid = state.grid.map((row, y) => row.map((tile, x) =>
+    !tile.isRevealed && newlyDiscoverable.has(`${x},${y}`)
+      ? { ...tile, isRevealed: true }
+      : tile));
+  const projectedAttacker = {
+    ...attacker,
+    position: { ...discoveryPosition },
+  };
+  return getAttackTargets(
+    projectedAttacker,
     state.units,
     state.buildings,
-    state.grid,
-    fromX,
-    fromY,
+    projectedGrid,
+    state,
     range,
-    attackerFaction,
-  );
+  ).size > 0;
 }
 
 /**
@@ -909,8 +919,7 @@ function resolveKnockback(
 
   const rawDx = defender.position.x - attackerPos.x;
   const rawDy = defender.position.y - attackerPos.y;
-  // Skip diagonal or same-tile (should never occur for adjacent melee attacks)
-  if (rawDx !== 0 && rawDy !== 0) return;
+  // Same-tile attacks have no direction and are not valid displacement inputs.
   if (rawDx === 0 && rawDy === 0) return;
 
   const dx = Math.sign(rawDx);
@@ -1667,9 +1676,7 @@ function resolveAttackInner(
       ? ABILITIES.HIT_AND_RUN_POST_ATTACK_MOVE_RANGE
       : 0;
     const effectiveRange = survivingAttacker.stats.attackRange + hitAndRunBonus;
-    if (!anyBloodlustTargetExists(
-      state, survivingAttacker.position.x, survivingAttacker.position.y, effectiveRange, attackerFaction,
-    )) {
+    if (!anyBloodlustTargetExists(state, survivingAttacker, survivingAttacker.position, effectiveRange)) {
       survivingAttacker.bloodlustAttackAvailable = false;
       survivingAttacker.hasAttackedThisTurn = true;
       survivingAttacker.hasCapturedThisTurn = false;
@@ -2609,7 +2616,12 @@ function resolveAttackOnBuildingInner(
           ? ABILITIES.HIT_AND_RUN_POST_ATTACK_MOVE_RANGE
           : 0;
         const effectiveRange = attackerUnit.stats.attackRange + hitAndRunBonus;
-        if (!anyBloodlustTargetExists(state, postAdvanceX, postAdvanceY, effectiveRange, attackerFaction)) {
+        if (!anyBloodlustTargetExists(
+          state,
+          attackerUnit,
+          { x: postAdvanceX, y: postAdvanceY },
+          effectiveRange,
+        )) {
           attackerUnit.bloodlustAttackAvailable = false;
           attackerUnit.hasAttackedThisTurn = true;
           attackerUnit.hasCapturedThisTurn = false;

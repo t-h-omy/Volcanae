@@ -56,7 +56,7 @@ import {
   getValidSpellTargets,
   isTransposeTerrainLegal,
 } from './spellSystem';
-import { isUnitOnCorruptedTile } from './tileStatusSystem';
+import { isUnitOnCorruptedTile, isUnitTagSuppressed } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
 import { getActiveEffectParams, isSpecialistEffectActive } from './specialistSystem';
 import type { TextRef } from './i18n/i18n';
@@ -472,9 +472,10 @@ export function getAttackableUnitTargets(
   units: Record<string, Unit>,
   grid: Tile[][],
   state?: GameState | Draft<GameState>,
+  attackRangeOverride?: number,
 ): Unit[] {
   if (!canUnitAttack(unit, state)) return [];
-  const attackRange = getUnitAttackRange(unit, state);
+  const attackRange = attackRangeOverride ?? getUnitAttackRange(unit, state);
   return Object.values(units).filter((other) =>
     isAttackableEnemyUnit(other, unit.faction, grid)
     && isTileWithinEdgeCircleRange(
@@ -579,12 +580,13 @@ export function getAttackTargets(
   buildings: Record<string, Building>,
   grid: Tile[][],
   state?: GameState | Draft<GameState>,
+  attackRangeOverride?: number,
 ): Set<string> {
   const keys = new Set<string>();
   if (!canUnitAttack(unit, state)) return keys;
-  const attackRange = getUnitAttackRange(unit, state);
+  const attackRange = attackRangeOverride ?? getUnitAttackRange(unit, state);
 
-  const legalUnitTargets = getAttackableUnitTargets(unit, units, grid, state);
+  const legalUnitTargets = getAttackableUnitTargets(unit, units, grid, state, attackRange);
   const allLegalUnitTargetKeys = new Set(legalUnitTargets.map((other) => `${other.position.x},${other.position.y}`));
   for (const other of getTauntRestrictedAttackTargets(legalUnitTargets)) {
     keys.add(`${other.position.x},${other.position.y}`);
@@ -819,7 +821,7 @@ export function isHealSuppressedByCorruption(
 ): boolean {
   const unit = state.units[unitId];
   if (!unit || !canUnitHeal(unit)) return false;
-  return isUnitOnCorruptedTile(state, unitId) && unit.tags.includes(UnitTag.PATCHUP);
+  return isUnitTagSuppressed(state, unit, UnitTag.PATCHUP);
 }
 
 const ABILITY_TARGET_REASONS: Record<string, TextRef> = {
