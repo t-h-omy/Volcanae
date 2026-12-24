@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.3",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Brandmark spawn",
+    "text": "Enemies no longer advance into a fallen Brandmarked unit's tile before its demon appears."
+  },
+  {
     "version": "0.139.2",
     "date": "2026-12-24",
     "category": "fixed",

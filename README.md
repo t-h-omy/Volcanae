@@ -124,7 +124,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 📡 Amplification | Bind an own unit to relay the Mage's spell range |
 | 🔥 Emberbind | Destroy a nearby Ember Nest, summoning a leashed Ember Demon |
 | 🐗 Corrupted Qork | Summon a ready ranged, leashed creature on an empty corrupted tile; it loses HP off corruption and explodes on death |
-| 🩸 Brandmark | Fully heal a friendly unit; the healed unit gains the BRANDMARKED tag, cannot be healed by Patch Up, and loses HP each turn, spawning a hostile Ember Demon on death |
+| 🩸 Brandmark | Fully heal a friendly unit; the healed unit gains the BRANDMARKED tag, cannot be healed by Patch Up, and loses HP each turn, spawning a hostile Ember Demon on death. Enemy melee attackers stay in place when they kill a Brandmarked unit, leaving its tile available for the demon. |
 | 💢 Blood Frenzy | Permanently halve an allied non-Mage unit's maximum HP and grant it permanent Berserk |
 | 🫀 Blood Rush | Sacrifice an allied unit with unused actions to restore those actions to its allied neighbors. Brandmarked units cannot be sacrificed. |
 | 💀 Raise Skeleton | Animate a Gravestone as a Skeleton that acts at once and takes no counter-damage when attacking. |

@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.3 - Brandmark spawn
+
+Enemy melee attackers no longer advance into a fallen Brandmarked defender's tile, allowing its replacement demon to appear there when valid.
+
 ### v0.139.2 - Explosion graves
 
 Eligible units killed by Emberling explosions now leave Gravestones on valid death tiles, including during death playback.
