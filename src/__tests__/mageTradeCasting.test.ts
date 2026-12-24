@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
-import { MAGE, MAP, SPECIALIST_DEFINITIONS, UNIT_DEFINITIONS } from '../gameConfig';
+import { MAGE, SPECIALIST_DEFINITIONS, UNIT_DEFINITIONS } from '../gameConfig';
 import { generateInitialGameState } from '../mapGenerator';
 import { createMarket, setMarketRandomSource } from '../marketSystem';
 import { useAnimationStore } from '../animationStore';
