@@ -85,11 +85,20 @@ function makeState(options: { specialistSwap?: boolean } = {}): GameState {
   state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST * 5;
   state.resources = { iron: 1000, wood: 1000 };
 
+  for (const [buildingId, building] of Object.entries(state.buildings)) {
+    if (
+      (building.position.x === MARKET_POSITION.x && building.position.y === MARKET_POSITION.y)
+      || (building.position.x === SPELL_TARGET.x && building.position.y === SPELL_TARGET.y)
+    ) delete state.buildings[buildingId];
+  }
+  state.grid[MARKET_POSITION.y][MARKET_POSITION.x].buildingId = null;
+  state.grid[SPELL_TARGET.y][SPELL_TARGET.x].buildingId = null;
   const market = createMarket(null, MARKET_POSITION);
   market.marketResourceSlots = [{ ...RESOURCE_OFFER }];
   const specialistIds = Object.keys(SPECIALIST_DEFINITIONS);
   market.marketSpecialistSlots = [specialistIds[1] ?? specialistIds[0] ?? null];
   market.marketOffersInitialized = true;
+  market.lastFreeRestockTurn = undefined;
   state.buildings[market.id] = market;
   state.grid[MARKET_POSITION.y][MARKET_POSITION.x].buildingId = market.id;
   if (options.specialistSwap) {
