@@ -496,6 +496,7 @@ export function getBatteryAttackBonus(state: GameState | Draft<GameState>, unit:
       const other = state.units[tile.unitId];
       if (!other) continue;
       if (other.faction !== unit.faction) continue;
+      if (isUnitOnCorruptedTile(state, other.id)) continue;
       adjacentFriendlyCount++;
     }
   }

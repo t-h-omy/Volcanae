@@ -286,121 +286,60 @@ describe('1A (19) – BLOODLUST no-target dangle', () => {
       resolveAttack(draft, rider.id, enemy.id, true);
     });
 
-    it('keeps the charge when melee advance discovers a legal target, then allows the second attack', () => {
-      const rider = makePlayerUnit(UnitType.RIDER, 3, 5, [UnitTag.BLOODLUST]);
-      const firstEnemy = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 1, maxHp: 100 });
-      const newlyDiscovered = makeEnemyUnit(UnitType.LAVA_GRUNT, 5, 5);
-      const initial = makeState([rider, firstEnemy, newlyDiscovered]);
-      initial.grid = Array.from({ length: MAP.GRID_HEIGHT }, (_, y) =>
-        Array.from({ length: MAP.GRID_WIDTH }, (_, x) => makeTile(x, y)));
-      for (const unit of Object.values(initial.units)) {
-        initial.grid[unit.position.y][unit.position.x].unitId = unit.id;
-      }
-      initial.grid[5][5].isRevealed = false;
-
-      expect(getAttackTargets(
-        rider, initial.units, initial.buildings, initial.grid, initial,
-      ).has('5,5')).toBe(false);
-
-      const afterFirst = produce(initial, (draft) => {
-        resolveAttack(draft, rider.id, firstEnemy.id, true);
-        updateDiscovery(draft);
-      });
-      const riderAfterFirst = afterFirst.units[rider.id];
-      expect(afterFirst.grid[5][5].isRevealed).toBe(true);
-      expect(riderAfterFirst.bloodlustAttackAvailable).toBe(true);
-      expect(getAttackTargets(
-        riderAfterFirst, afterFirst.units, afterFirst.buildings, afterFirst.grid, afterFirst,
-      ).has('5,5')).toBe(true);
-
-      const enemyHpBeforeSecond = afterFirst.units[newlyDiscovered.id].stats.currentHp;
-      const afterSecond = produce(afterFirst, (draft) => {
-        resolveAttack(draft, rider.id, newlyDiscovered.id, true);
-      });
-      expect(afterSecond.units[newlyDiscovered.id].stats.currentHp).toBeLessThan(enemyHpBeforeSecond);
-      expect(afterSecond.units[rider.id].bloodlustAttackAvailable).toBe(false);
-    });
-
-    it('does not keep a charge for an underground target that is not otherwise revealed', () => {
-      const rider = makePlayerUnit(UnitType.RIDER, 3, 5, [UnitTag.BLOODLUST]);
-      const firstEnemy = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 1, maxHp: 100 });
-      const underground = makeEnemyUnit(UnitType.LAVA_GRUNT, 5, 5);
-      underground.tunnelState = 'UNDERGROUND';
-      const initial = makeState([rider, firstEnemy, underground]);
-      initial.grid[5][5].isRevealed = false;
-
-      const nextState = produce(initial, (draft) => {
-        resolveAttack(draft, rider.id, firstEnemy.id, true);
-      });
-
-      expect(nextState.units[rider.id].bloodlustAttackAvailable).toBe(false);
-      expect(nextState.units[rider.id].hasAttackedThisTurn).toBe(true);
-    });
-
     const attacker = nextState.units[rider.id]!;
     expect(attacker.bloodlustAttackAvailable).toBe(true);
     expect(attacker.hasAttackedThisTurn).toBe(false);
   });
 
-  describe('KILL_HEAL corruption suppression', () => {
-    function ghoulWithKillHeal() {
-      return makePlayerUnit(UnitType.GHOUL, 3, 5, [UnitTag.KILL_HEAL], {
-        currentHp: 1,
-        attack: 1000,
-      });
+  it('keeps the charge when melee advance discovers a legal target, then allows the second attack', () => {
+    const rider = makePlayerUnit(UnitType.RIDER, 3, 5, [UnitTag.BLOODLUST]);
+    const firstEnemy = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 1, maxHp: 100 });
+    const newlyDiscovered = makeEnemyUnit(UnitType.LAVA_GRUNT, 5, 5);
+    const initial = makeState([rider, firstEnemy, newlyDiscovered]);
+    initial.grid = Array.from({ length: MAP.GRID_HEIGHT }, (_, y) =>
+      Array.from({ length: MAP.GRID_WIDTH }, (_, x) => makeTile(x, y)));
+    for (const unit of Object.values(initial.units)) {
+      initial.grid[unit.position.y][unit.position.x].unitId = unit.id;
     }
+    initial.grid[5][5].isRevealed = false;
 
-    function victim() {
-      return makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 50, maxHp: 100 });
-    }
+    expect(getAttackTargets(
+      rider, initial.units, initial.buildings, initial.grid, initial,
+    ).has('5,5')).toBe(false);
 
-    it('uses the clean post-advance tile for a Ghoul kill heal', () => {
-      const ghoul = ghoulWithKillHeal();
-      const enemy = victim();
-      const initial = makeState([ghoul, enemy]);
-      initial.grid[ghoul.position.y][ghoul.position.x].status = TileStatus.CORRUPTED;
-      const events: GameEvent[] = [];
+    const afterFirst = produce(initial, (draft) => {
+      resolveAttack(draft, rider.id, firstEnemy.id, true);
+      updateDiscovery(draft);
+    });
+    const riderAfterFirst = afterFirst.units[rider.id];
+    expect(afterFirst.grid[5][5].isRevealed).toBe(true);
+    expect(riderAfterFirst.bloodlustAttackAvailable).toBe(true);
+    expect(getAttackTargets(
+      riderAfterFirst, afterFirst.units, afterFirst.buildings, afterFirst.grid, afterFirst,
+    ).has('5,5')).toBe(true);
 
-      const next = produce(initial, (draft) => {
-        resolveAttack(draft, ghoul.id, enemy.id, true, events);
-      });
+    const enemyHpBeforeSecond = afterFirst.units[newlyDiscovered.id].stats.currentHp;
+    const afterSecond = produce(afterFirst, (draft) => {
+      resolveAttack(draft, rider.id, newlyDiscovered.id, true);
+    });
+    expect(afterSecond.units[newlyDiscovered.id].stats.currentHp).toBeLessThan(enemyHpBeforeSecond);
+    expect(afterSecond.units[rider.id].bloodlustAttackAvailable).toBe(false);
+  });
 
-      expect(next.units[ghoul.id].position).toEqual(enemy.position);
-      expect(next.units[ghoul.id].stats.currentHp).toBe(
-        1 + Math.floor(enemy.stats.currentHp * GHOUL.KILL_HEAL_PERCENT / 100),
-      );
-      expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(true);
+  it('does not keep a charge for an underground target that is not otherwise revealed', () => {
+    const rider = makePlayerUnit(UnitType.RIDER, 3, 5, [UnitTag.BLOODLUST]);
+    const firstEnemy = makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 1, maxHp: 100 });
+    const underground = makeEnemyUnit(UnitType.LAVA_GRUNT, 5, 5);
+    underground.tunnelState = 'UNDERGROUND';
+    const initial = makeState([rider, firstEnemy, underground]);
+    initial.grid[5][5].isRevealed = false;
+
+    const nextState = produce(initial, (draft) => {
+      resolveAttack(draft, rider.id, firstEnemy.id, true);
     });
 
-    it('suppresses healing when the post-advance tile is corrupted', () => {
-      const ghoul = ghoulWithKillHeal();
-      const enemy = victim();
-      const initial = makeState([ghoul, enemy]);
-      initial.grid[enemy.position.y][enemy.position.x].status = TileStatus.CORRUPTED;
-      const events: GameEvent[] = [];
-
-      const next = produce(initial, (draft) => {
-        resolveAttack(draft, ghoul.id, enemy.id, true, events);
-      });
-
-      expect(next.units[ghoul.id].stats.currentHp).toBe(1);
-      expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(false);
-    });
-
-    it('does not suppress an enemy Ghoul on a corrupted tile', () => {
-      const ghoul = makeEnemyUnit(UnitType.GHOUL, 3, 5, { currentHp: 1, attack: 1000 }, [UnitTag.KILL_HEAL]);
-      const enemy = makePlayerUnit(UnitType.SWORDSMAN, 4, 5, [], { currentHp: 50 });
-      const initial = makeState([ghoul, enemy]);
-      initial.grid[ghoul.position.y][ghoul.position.x].status = TileStatus.CORRUPTED;
-      const events: GameEvent[] = [];
-
-      const next = produce(initial, (draft) => {
-        resolveAttack(draft, ghoul.id, enemy.id, true, events);
-      });
-
-      expect(next.units[ghoul.id].stats.currentHp).toBeGreaterThan(1);
-      expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(true);
-    });
+    expect(nextState.units[rider.id].bloodlustAttackAvailable).toBe(false);
+    expect(nextState.units[rider.id].hasAttackedThisTurn).toBe(true);
   });
 
   it.each([
@@ -421,6 +360,67 @@ describe('1A (19) – BLOODLUST no-target dangle', () => {
     const attacker = nextState.units[rider.id]!;
     expect(attacker.bloodlustAttackAvailable).toBe(false);
     expect(attacker.hasAttackedThisTurn).toBe(true);
+  });
+});
+
+describe('KILL_HEAL corruption suppression', () => {
+  function ghoulWithKillHeal() {
+    return makePlayerUnit(UnitType.GHOUL, 3, 5, [UnitTag.KILL_HEAL], {
+      currentHp: 1,
+      attack: 1000,
+    });
+  }
+
+  function victim() {
+    return makeEnemyUnit(UnitType.LAVA_GRUNT, 4, 5, { currentHp: 50, maxHp: 100 });
+  }
+
+  it('uses the clean post-advance tile for a Ghoul kill heal', () => {
+    const ghoul = ghoulWithKillHeal();
+    const enemy = victim();
+    const initial = makeState([ghoul, enemy]);
+    initial.grid[ghoul.position.y][ghoul.position.x].status = TileStatus.CORRUPTED;
+    const events: GameEvent[] = [];
+
+    const next = produce(initial, (draft) => {
+      resolveAttack(draft, ghoul.id, enemy.id, true, events);
+    });
+
+    expect(next.units[ghoul.id].position).toEqual(enemy.position);
+    expect(next.units[ghoul.id].stats.currentHp).toBe(
+      1 + Math.floor(enemy.stats.currentHp * GHOUL.KILL_HEAL_PERCENT / 100),
+    );
+    expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(true);
+  });
+
+  it('suppresses healing when the post-advance tile is corrupted', () => {
+    const ghoul = ghoulWithKillHeal();
+    const enemy = victim();
+    const initial = makeState([ghoul, enemy]);
+    initial.grid[enemy.position.y][enemy.position.x].status = TileStatus.CORRUPTED;
+    const events: GameEvent[] = [];
+
+    const next = produce(initial, (draft) => {
+      resolveAttack(draft, ghoul.id, enemy.id, true, events);
+    });
+
+    expect(next.units[ghoul.id].stats.currentHp).toBe(1);
+    expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(false);
+  });
+
+  it('does not suppress an enemy Ghoul on a corrupted tile', () => {
+    const ghoul = makeEnemyUnit(UnitType.GHOUL, 3, 5, { currentHp: 1, attack: 1000 }, [UnitTag.KILL_HEAL]);
+    const enemy = makePlayerUnit(UnitType.SWORDSMAN, 4, 5, [], { currentHp: 50 });
+    const initial = makeState([ghoul, enemy]);
+    initial.grid[ghoul.position.y][ghoul.position.x].status = TileStatus.CORRUPTED;
+    const events: GameEvent[] = [];
+
+    const next = produce(initial, (draft) => {
+      resolveAttack(draft, ghoul.id, enemy.id, true, events);
+    });
+
+    expect(next.units[ghoul.id].stats.currentHp).toBeGreaterThan(1);
+    expect(events.some((event) => event.type === 'UNIT_HEAL' && event.unitId === ghoul.id)).toBe(true);
   });
 });
 
