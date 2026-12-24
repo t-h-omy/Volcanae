@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.2",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Explosion graves",
+    "text": "Eligible units killed by Emberling explosions now leave Gravestones on valid tiles."
+  },
+  {
     "version": "0.139.1",
     "date": "2026-12-21",
     "category": "changed",

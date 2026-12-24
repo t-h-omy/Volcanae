@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.2 - Explosion graves
+
+Eligible units killed by Emberling explosions now leave Gravestones on valid death tiles, including during death playback.
+
 ### v0.139.1 - B04 economy balance
 
 Construction, recruitment, research, and Market values now use the B04 balance pass across all difficulties, with stronger recovery, infrastructure, and advanced research costs.

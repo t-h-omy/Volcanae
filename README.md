@@ -142,7 +142,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
 | 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
 
-New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect. Enemies standing on player Gravestones lose DEF, and units raised from them rise from the ground.
+Eligible units killed by Emberling explosions leave Gravestones on valid tiles. New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect. Enemies standing on player Gravestones lose DEF, and units raised from them rise from the ground.
 
 Ember Rot and Grave Blessing cover their Gravestone and nearby tiles until the Gravestone is used up or destroyed. Summoned and Mech units cannot be healed by Grave Blessing. Where rot and blessing overlap, the most recently cast effect applies.
 | 🎯 Taunt | Mark a friendly unit so hostile units must attack it whenever it is a legal target in range |
