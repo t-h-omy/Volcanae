@@ -78,12 +78,12 @@ function death(annotated = true): Extract<GameEvent, { type: 'UNIT_DEATH' }> {
   };
 }
 
-function replay(events: GameEvent[]) {
+function replay(events: GameEvent[], followCamera = true) {
   const camera = vi.spyOn(useAnimationStore.getState(), 'setCameraTarget');
   const animation = vi.spyOn(useCombatAnimationStore.getState(), 'setUnitAnimation');
   const floater = vi.spyOn(useFloaterStore.getState(), 'addFloater');
   renderToStaticMarkup(createElement(Harness));
-  useAnimationStore.getState().enqueue(events, useGameStore.getState());
+  useAnimationStore.getState().enqueue(events, useGameStore.getState(), { followCamera });
   useAnimationStore.setState({ resolvedState: null });
   return { camera, animation, floater };
 }
@@ -167,6 +167,54 @@ describe('lost-roost death presentation', () => {
     expect(animation).not.toHaveBeenCalled();
     expect(camera).not.toHaveBeenCalled();
     expect(useAnimationStore.getState().isAnimating).toBe(false);
+  });
+
+  it('forces focus on the revealed lost cave after Drake death even for a non-panning action', async () => {
+    const position = { x: 1, y: 3 };
+    const initial = state();
+    initial.buildings.cave.destroyBehavior = DestroyBehavior.RUIN;
+    useGameStore.setState(initial);
+    const caveLoss: GameEvent = {
+      type: 'CRYSTAL_CAVE_LOST',
+      buildingId: 'cave',
+      drakeId: 'drake',
+      position,
+    };
+    const { camera, floater } = replay([death(false), caveLoss], false);
+
+    await vi.runAllTimersAsync();
+
+    expect(camera).toHaveBeenCalledWith(position, ANIMATION.CAMERA_MOVE_DURATION_MS);
+    expect(floater).toHaveBeenCalledExactlyOnceWith({
+      value: 0,
+      label: `🏔️ ${t('floater.drakeCaveLost', { building: buildingName(BuildingType.CRYSTAL_CAVE) })}`,
+      x: position.x,
+      y: position.y,
+      isEnemy: false,
+      floaterType: 'damage',
+    });
+    expect(useGameStore.getState().units.drake).toBeUndefined();
+    expect(useGameStore.getState().buildings.cave).toBeUndefined();
+    expect(useGameStore.getState().grid[position.y][position.x].isRuin).toBe(true);
+  });
+
+  it('applies a hidden cave loss silently without camera focus or floater', async () => {
+    const position = { x: 1, y: 3 };
+    const caveLoss: GameEvent = {
+      type: 'CRYSTAL_CAVE_LOST',
+      buildingId: 'cave',
+      drakeId: 'drake',
+      position,
+    };
+    useGameStore.setState(state(false));
+    const { camera, floater } = replay([death(false), caveLoss], false);
+
+    await vi.runAllTimersAsync();
+
+    expect(useGameStore.getState().units.drake).toBeUndefined();
+    expect(useGameStore.getState().buildings.cave).toBeUndefined();
+    expect(camera).not.toHaveBeenCalled();
+    expect(floater).not.toHaveBeenCalled();
   });
 
   it('does not label or animate an already absent unit', async () => {

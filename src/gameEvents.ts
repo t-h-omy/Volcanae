@@ -96,6 +96,13 @@ export type GameEvent =
       brandmarkSpawnPosition?: Position | null;
     }
   | {
+      /** A Drake's death caused its specifically linked Crystal Cave to collapse. */
+      type: 'CRYSTAL_CAVE_LOST';
+      buildingId: string;
+      drakeId: string;
+      position: Position;
+    }
+  | {
       /** Authoritative result of one enemy unit level-up at a simulation boundary. */
       type: 'UNIT_LEVEL_UP';
       unitId: string;

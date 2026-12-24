@@ -28,7 +28,7 @@
  *         Crystal Cave spell, and unlocks the Crystal Drake unit.
  */
 
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
 import {
   UnitType,
   BuildingType,
@@ -38,12 +38,14 @@ import {
   TileStatus,
   DestroyBehavior,
   SpellId,
+  GamePhase,
+  Difficulty,
 } from '../types';
 import type { GameState, Unit, Building, Tile, Position } from '../types';
 import { spellDesc } from '../i18n/entityText';
 import type { GameEvent } from '../gameEvents';
-import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TECH_TREE, SPELL_DEFINITIONS, CRYSTAL_CAVE_CONFIG, MAP } from '../gameConfig';
-import { cleanupRoostedUnits } from '../buildingRemoval';
+import { UNIT_DEFINITIONS, BUILDING_DEFINITIONS, TECH_TREE, SPELL_DEFINITIONS, CRYSTAL_CAVE_CONFIG, MAP, MAGE, ABILITIES } from '../gameConfig';
+import { cleanupRoostedUnits, removeCrystalCaveForDrakeDeath } from '../buildingRemoval';
 import { getReachableTiles, resolveSlide } from '../movementSystem';
 import { getValidSpellTargets, castSpell } from '../spellSystem';
 import {
@@ -53,6 +55,12 @@ import {
 } from '../resourceSystem';
 import { runEnemyTurn } from '../enemySystem';
 import { produce } from 'immer';
+import { useGameStore } from '../gameStore';
+import { useAnimationStore } from '../animationStore';
+
+beforeEach(() => {
+  useAnimationStore.getState().clear();
+});
 
 // ── Tiny helpers ────────────────────────────────────────────────────────────
 
@@ -149,6 +157,17 @@ function makeCave(pos: Position, resonance = 0): Building {
     resonanceTurnsRemaining: resonance,
     spawnCooldownRemaining: 0,
     lastRecruitmentTurn: 0,
+  };
+}
+
+function makeStronghold(pos: Position, faction: Faction = Faction.PLAYER): Building {
+  const stronghold = makeCave(pos);
+  return {
+    ...stronghold,
+    id: nextId('stronghold'),
+    type: BuildingType.STRONGHOLD,
+    faction,
+    destroyBehavior: DestroyBehavior.STRONGHOLD_RUIN,
   };
 }
 
@@ -348,6 +367,387 @@ describe('cleanupRoostedUnits — life-bound Crystal Drake', () => {
     const state = makeState({ buildings: [cave] });
     expect(() => cleanupRoostedUnits(state, cave.id)).not.toThrow();
     expect(state.gameStats.unitsLost).toBe(0);
+  });
+
+  it('removes only the cave linked to a Drake death and is idempotent', () => {
+    const caveA = makeCave({ x: 3, y: 3 });
+    const caveB = makeCave({ x: 7, y: 7 });
+    const drakeA = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 3, y: 4 });
+    drakeA.roostBuildingId = caveA.id;
+    const drakeB = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 7, y: 8 });
+    drakeB.roostBuildingId = caveB.id;
+    const state = makeState({ units: [drakeA, drakeB], buildings: [caveA, caveB] });
+
+    delete state.units[drakeA.id];
+    state.grid[drakeA.position.y][drakeA.position.x].unitId = null;
+    state.gameStats.unitsLost += 1;
+
+    expect(removeCrystalCaveForDrakeDeath(state, drakeA)).toEqual({
+      buildingId: caveA.id,
+      drakeId: drakeA.id,
+      position: caveA.position,
+    });
+    expect(state.buildings[caveA.id]).toBeUndefined();
+    expect(state.buildings[caveB.id]).toBeDefined();
+    expect(state.grid[caveA.position.y][caveA.position.x].buildingId).toBeNull();
+    expect(state.grid[caveA.position.y][caveA.position.x].isRuin).toBe(true);
+    expect(state.gameStats.unitsLost).toBe(1);
+    expect(removeCrystalCaveForDrakeDeath(state, drakeA)).toBeNull();
+  });
+
+  it('keeps combat playback ordered and convergent when the bound Drake dies', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 4, y: 4 }, Faction.ENEMY);
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = 1;
+    drake.stats.defense = 0;
+    const attacker = makeUnit(UnitType.SPEARMAN, { x: 4, y: 3 });
+    attacker.stats.attack = 1000;
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({ units: [attacker, drake], buildings: [cave] }),
+      phase: GamePhase.PLAYER_TURN,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().attackUnit(attacker.id, drake.id);
+
+    const animation = useAnimationStore.getState();
+    const deathIndex = animation.eventQueue.findIndex(
+      (event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id,
+    );
+    const caveLossIndex = animation.eventQueue.findIndex(
+      (event) => event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id,
+    );
+    expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(animation.queueFollowsCamera).toBe(false);
+    expect(animation.resolvedState?.buildings[cave.id]).toBeUndefined();
+    expect(animation.resolvedState?.grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+
+    useGameStore.getState().applyEvent(animation.eventQueue[deathIndex]);
+    expect(useGameStore.getState().buildings[cave.id]).toBeDefined();
+    useGameStore.getState().applyEvent(animation.eventQueue[caveLossIndex]);
+    expect(useGameStore.getState().buildings[cave.id]).toBeUndefined();
+    expect(useGameStore.getState().grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+    expect(useGameStore.getState().units[drake.id]).toBeUndefined();
+    expect(useGameStore.getState().gameStats.unitsLost).toBe(animation.resolvedState?.gameStats.unitsLost);
+  });
+
+  it('collapses only the linked cave after a ranged kill', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const unrelatedCave = makeCave({ x: 8, y: 8 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 4, y: 4 }, Faction.ENEMY);
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = 1;
+    drake.stats.defense = 0;
+    const archer = makeUnit(UnitType.ARCHER, { x: 4, y: 2 });
+    archer.stats.attack = 1000;
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({ units: [archer, drake], buildings: [cave, unrelatedCave] }),
+      phase: GamePhase.PLAYER_TURN,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().attackUnit(archer.id, drake.id);
+
+    const events = useAnimationStore.getState().eventQueue;
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.buildings[unrelatedCave.id]).toBeDefined();
+  });
+
+  it('collapses the linked cave after knockback kills a Drake in lava', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 5, y: 4 }, Faction.ENEMY);
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = 1000;
+    drake.stats.defense = 0;
+    const attacker = makeUnit(UnitType.SPEARMAN, { x: 4, y: 4 });
+    attacker.tags.push(UnitTag.KNOCKBACK);
+    attacker.stats.attack = 1;
+    const initialState = makeState({ units: [attacker, drake], buildings: [cave] });
+    initialState.grid[4][6].isLava = true;
+    useGameStore.setState({
+      ...useGameStore.getInitialState(),
+      ...initialState,
+      phase: GamePhase.PLAYER_TURN,
+    });
+
+    useGameStore.getState().attackUnit(attacker.id, drake.id);
+
+    const events = useAnimationStore.getState().eventQueue;
+    const knockbackIndex = events.findIndex((event) =>
+      event.type === 'UNIT_KNOCKBACK' && event.unitId === drake.id);
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(knockbackIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBe(knockbackIndex + 1);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.units[drake.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('collapses the linked cave after an enemy building kills a Drake', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 5, y: 12 });
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = 1;
+    const tower = {
+      ...makeStronghold({ x: 4, y: 12 }, Faction.ENEMY),
+      id: 'enemy-tower',
+      type: BuildingType.WATCHTOWER,
+      combatStats: { attack: 1000, defense: 0, attackRange: 1, maxAttacksPerTurn: 1 },
+    };
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [drake],
+        buildings: [cave, tower, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const buildingAttackIndex = events.findIndex((event) =>
+      event.type === 'BUILDING_ATTACK' && event.defenderId === drake.id);
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(buildingAttackIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(buildingAttackIndex);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('collapses the linked cave after an Emberling explosion kills a Drake', () => {
+    const cave = makeCave({ x: 8, y: 8 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 4, y: 9 });
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = 1;
+    const emberling = makeUnit(UnitType.EMBERLING, { x: 4, y: 8 }, Faction.ENEMY);
+    const blockers = [
+      [3, 7], [4, 7], [5, 7], [3, 8], [5, 8], [3, 9], [5, 9],
+    ].map(([x, y]) => makeUnit(UnitType.LAVA_GRUNT, { x: x!, y: y! }, Faction.ENEMY));
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [emberling, ...blockers, drake],
+        buildings: [cave, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const explosionIndex = events.findIndex((event) => event.type === 'EXPLOSION' && event.unitId === emberling.id);
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(explosionIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(explosionIndex);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('collapses the linked cave when Infested end-turn damage kills a Drake', () => {
+    const cave = makeCave({ x: 4, y: 5 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 5, y: 5 }, Faction.PLAYER, [UnitTag.INFESTED]);
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = MAGE.INFESTED_HP_LOSS_PER_TURN;
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [drake],
+        buildings: [cave, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.units[drake.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('collapses the linked cave when a Riftworm emergence kills a Drake', () => {
+    const cave = makeCave({ x: 2, y: 2 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 4, y: 8 });
+    drake.roostBuildingId = cave.id;
+    drake.stats.currentHp = ABILITIES.TUNNEL_EMERGE_DAMAGE;
+    const riftworm = makeUnit(UnitType.RIFTWORM, { x: 4, y: 5 }, Faction.ENEMY);
+    riftworm.tunnelState = 'EMERGING';
+    riftworm.tunnelStartPosition = { x: 4, y: 3 };
+    riftworm.tunnelPlannedEmergence = { x: 4, y: 7 };
+    riftworm.tunnelTurnsUnderground = 1;
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [drake, riftworm],
+        buildings: [cave, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    initial.grid[riftworm.position.y][riftworm.position.x].unitId = null;
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const emergenceIndex = events.findIndex((event) => event.type === 'TUNNEL_EMERGE');
+    const deathIndex = events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(emergenceIndex).toBeGreaterThanOrEqual(0);
+    expect(deathIndex).toBeGreaterThan(emergenceIndex);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(useAnimationStore.getState().resolvedState?.units[drake.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+  });
+
+  it('keeps cave-first destruction on the existing path without a duplicate Drake-result event', () => {
+    const cave = makeCave({ x: 5, y: 4 });
+    cave.combatStats = { attack: 0, defense: 0, attackRange: 1 };
+    cave.hp = 1;
+    cave.maxHp = 1;
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 6, y: 4 });
+    drake.roostBuildingId = cave.id;
+    const grunt = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 4 }, Faction.ENEMY);
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({
+        units: [grunt, drake],
+        buildings: [cave, makeStronghold({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 })],
+      }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      turnsUntilLavaAdvance: 10,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const events = useAnimationStore.getState().eventQueue;
+    const death = events.find((event) => event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    expect(death?.type).toBe('UNIT_DEATH');
+    if (death?.type === 'UNIT_DEATH') {
+      expect(death.lostRoostBuildingType).toBe(BuildingType.CRYSTAL_CAVE);
+    }
+    expect(events.some((event) => event.type === 'CRYSTAL_CAVE_LOST')).toBe(false);
+    expect(useAnimationStore.getState().resolvedState?.buildings[cave.id]).toBeUndefined();
+    expect(useAnimationStore.getState().resolvedState?.grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+  });
+
+  it('collapses the linked cave after a standalone lava death during playback', () => {
+    const cave = makeCave({ x: 4, y: 5 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 6, y: 12 });
+    drake.roostBuildingId = cave.id;
+    const stronghold = {
+      ...makeCave({ x: 3, y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 }),
+      id: 'player-stronghold',
+      type: BuildingType.STRONGHOLD,
+    };
+    const initial = {
+      ...useGameStore.getInitialState(),
+      ...makeState({ units: [drake], buildings: [cave, stronghold] }),
+      phase: GamePhase.PLAYER_TURN,
+      difficulty: Difficulty.STANDARD,
+      lavaFrontRow: drake.position.y + 1,
+      turnsUntilLavaAdvance: 1,
+    };
+    useGameStore.setState(initial);
+
+    useGameStore.getState().endPlayerTurn();
+
+    const animation = useAnimationStore.getState();
+    const lavaIndex = animation.eventQueue.findIndex((event) =>
+      event.type === 'LAVA_ADVANCE' && event.destroyedUnitIds.includes(drake.id));
+    const caveLossIndex = animation.eventQueue.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(lavaIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(lavaIndex + 1);
+    expect(animation.resolvedState?.units[drake.id]).toBeUndefined();
+    expect(animation.resolvedState?.buildings[cave.id]).toBeUndefined();
+    expect(animation.resolvedState?.gameStats.unitsLost).toBe(1);
+
+    useGameStore.getState().applyEvent(animation.eventQueue[lavaIndex]);
+    expect(useGameStore.getState().units[drake.id]).toBeUndefined();
+    expect(useGameStore.getState().buildings[cave.id]).toBeDefined();
+    useGameStore.getState().applyEvent(animation.eventQueue[caveLossIndex]);
+    expect(useGameStore.getState().buildings[cave.id]).toBeUndefined();
+    expect(useGameStore.getState().grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+    expect(useGameStore.getState().gameStats.unitsLost).toBe(animation.resolvedState?.gameStats.unitsLost);
+  });
+
+  it('collapses the linked cave when a Drake is sacrificed with Explode', () => {
+    const cave = makeCave({ x: 4, y: 5 });
+    const mage = makeUnit(UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 5, y: 5 });
+    drake.roostBuildingId = cave.id;
+    const state = makeState({ units: [mage, drake], buildings: [cave] });
+    state.unlockedSpells.push(SpellId.EXPLODE);
+    const events: GameEvent[] = [];
+    let cast = false;
+
+    const resolved = produce(state, (draft) => {
+      cast = castSpell(draft, mage.id, SpellId.EXPLODE, drake.position, events);
+    });
+
+    expect(cast).toBe(true);
+    expect(resolved.units[drake.id]).toBeUndefined();
+    expect(resolved.buildings[cave.id]).toBeUndefined();
+    expect(resolved.grid[cave.position.y][cave.position.x].isRuin).toBe(true);
+    expect(resolved.gameStats.unitsLost).toBe(1);
+    const deathIndex = events.findIndex((event) =>
+      event.type === 'UNIT_DEATH' && event.unitId === drake.id);
+    const caveLossIndex = events.findIndex((event) =>
+      event.type === 'CRYSTAL_CAVE_LOST' && event.buildingId === cave.id);
+    expect(deathIndex).toBeGreaterThanOrEqual(0);
+    expect(caveLossIndex).toBe(deathIndex + 1);
+    expect(events[caveLossIndex]).toEqual({
+      type: 'CRYSTAL_CAVE_LOST',
+      buildingId: cave.id,
+      drakeId: drake.id,
+      position: cave.position,
+    });
+
+    useGameStore.setState({
+      ...useGameStore.getInitialState(),
+      ...state,
+      buildings: state.buildings,
+      units: state.units,
+    });
+    useGameStore.getState().applyEvent(events[deathIndex]);
+    expect(useGameStore.getState().buildings[cave.id]).toBeDefined();
+    useGameStore.getState().applyEvent(events[caveLossIndex]);
+    expect(useGameStore.getState().buildings[cave.id]).toBeUndefined();
+    expect(useGameStore.getState().grid[cave.position.y][cave.position.x].isRuin).toBe(true);
   });
 });
 

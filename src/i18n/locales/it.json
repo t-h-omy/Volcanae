@@ -657,6 +657,7 @@
   "reason.trap.lava": "Impossibile piazzare una trappola sulla lava",
   "floater.raised": "Rialzato",
   "floater.roostLost": "{building} distrutto",
+  "floater.drakeCaveLost": "La {building} crolla insieme al suo drago",
   "floater.risen": "Risorto",
   "floater.bridgeBuilt": "Ponte costruito",
   "floater.trapSet": "Trappola piazzata",

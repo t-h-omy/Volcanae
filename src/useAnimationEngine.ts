@@ -177,6 +177,8 @@ function eventPosition(event: GameEvent): Position {
       return event.buildingPosition;
     case 'UNIT_DEATH':
       return event.position;
+    case 'CRYSTAL_CAVE_LOST':
+      return event.position;
     case 'UNIT_LEVEL_UP':
       return resolveUnitPresentationPosition(useGameStore.getState().units, event.unitId, event.position);
     case 'BUILDING_CAPTURE':
@@ -324,6 +326,8 @@ function isEventVisible(event: GameEvent): boolean {
       return isTileRevealed(event.attackerPosition) || isTileRevealed(event.buildingPosition);
     case 'UNIT_DEATH':
       return !isUnitUnderground(useGameStore.getState().units[event.unitId]) && isTileRevealed(event.position);
+    case 'CRYSTAL_CAVE_LOST':
+      return isTileRevealed(event.position);
     case 'UNIT_LEVEL_UP': {
       const unit = useGameStore.getState().units[event.unitId];
       return unit?.faction === Faction.ENEMY && unit.stats.currentHp > 0
@@ -1118,17 +1122,17 @@ export function useAnimationEngine(): void {
         await new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
         ensureAlive();
       };
-      const holdView = (ms: number) => {
-        if (followsCamera) holdUntil = Math.max(holdUntil, Date.now() + ms);
+      const holdView = (ms: number, force = false) => {
+        if (followsCamera || force) holdUntil = Math.max(holdUntil, Date.now() + ms);
       };
       const releaseView = async () => {
         const remaining = holdUntil - Date.now();
         if (remaining > 0) await wait(remaining);
         ensureAlive();
       };
-      const moveView = async (position: Position, durationMs?: number) => {
+      const moveView = async (position: Position, durationMs?: number, force = false) => {
         ensureAlive();
-        if (!followsCamera) return;
+        if (!followsCamera && !force) return;
         const current = useAnimationStore.getState().cameraTarget;
         if ((current.x !== position.x || current.y !== position.y) && holdUntil > Date.now()) {
           await releaseView();
@@ -1300,6 +1304,55 @@ export function useAnimationEngine(): void {
         }
 
         const visible = isEventVisible(event);
+        if (event.type === 'CRYSTAL_CAVE_LOST') {
+          if (!visible) {
+            useGameStore.getState().applyEvent(event, { silent: true });
+            continue;
+          }
+
+          const holdMs = Math.max(
+            ANIMATION.ROOST_LOST_FLOATER_HOLD_MS,
+            ANIMATION.ZONE_CLEARED_SANCTUM_SHATTER_MS,
+          );
+          const reducedMotion = isReducedMotion();
+          const cameraMoveDuration = reducedMotion ? 0 : ANIMATION.CAMERA_MOVE_DURATION_MS;
+          await moveView(event.position, cameraMoveDuration, true);
+          if (cameraMoveDuration > 0) await wait(cameraMoveDuration);
+          holdView(holdMs, true);
+          useGameStore.getState().applyEvent(event);
+
+          const tileSize = getTileSize();
+          const key = `${event.position.x},${event.position.y}`;
+          useCombatAnimationStore.getState().addTileFlash(
+            event.position.x,
+            event.position.y,
+            ANIMATION.ZONE_CLEARED_SANCTUM_SHATTER_MS,
+            'crystal',
+          );
+          setTimeout(
+            () => useCombatAnimationStore.getState().removeTileFlash(key),
+            ANIMATION.ZONE_CLEARED_SANCTUM_SHATTER_MS,
+          );
+          if (!reducedMotion) {
+            useShockwaveStore.getState().addShockwave({
+              id: crypto.randomUUID(),
+              cx: event.position.x * tileSize + tileSize / 2,
+              cy: event.position.y * tileSize + tileSize / 2,
+              durationMs: ANIMATION.ZONE_CLEARED_SHOCKWAVE_MS,
+              variant: 'crystal',
+            });
+          }
+          useFloaterStore.getState().addFloater({
+            value: 0,
+            label: `🏔️ ${t('floater.drakeCaveLost', { building: buildingName(BuildingType.CRYSTAL_CAVE) })}`,
+            x: event.position.x,
+            y: event.position.y,
+            isEnemy: false,
+            floaterType: 'damage',
+          });
+          await wait(holdMs);
+          continue;
+        }
         if (event.type === 'UNIT_HEAL') {
           const unit = useGameStore.getState().units[event.unitId];
           if (unit && ((unit.stats?.currentHp !== undefined && unit.stats.currentHp <= 0)

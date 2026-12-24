@@ -64,7 +64,7 @@ import { cannotReceiveHealing, getMagePath, isMageUnit } from './unitTraits';
 import { isTileWithinEdgeCircleRange, getTilesWithinEdgeCircleRange } from './rangeUtils';
 import { getShockwaveFinalScale, useShockwaveStore } from './shockwaveStore';
 import { processPendingPortalTeleports } from './portalSystem';
-import { cleanupRoostedUnits, removeGravestone } from './buildingRemoval';
+import { cleanupRoostedUnits, removeCrystalCave, removeCrystalCaveForDrakeDeath, removeGravestone } from './buildingRemoval';
 import { rollNextWaveTheme, applyThemeToFoggedUnits } from './waveThemeSystem';
 import { useMarketPanelStore } from './marketPanelStore';
 import { canUnitTrade } from './unitActions';
@@ -1368,6 +1368,58 @@ export function prepareBrandmarkDeathEvents(
   });
 }
 
+function prepareCrystalCaveLossEvents(
+  events: GameEvent[],
+  resolvedState: GameState,
+  previousState: GameState,
+): { events: GameEvent[]; resolvedState: GameState } {
+  const hasDrakeDeath = events.some((event) => {
+    const unitIds = event.type === 'UNIT_DEATH'
+      ? [event.unitId]
+      : event.type === 'LAVA_ADVANCE'
+        ? event.destroyedUnitIds
+        : [];
+    return unitIds.some((unitId) =>
+      previousState.units[unitId]?.type === UnitType.CRYSTAL_DRAKE
+      && !resolvedState.units[unitId]);
+  });
+  if (!hasDrakeDeath) return { events, resolvedState };
+
+  let finalResolvedState = resolvedState;
+  const preparedEvents: GameEvent[] = [];
+  const handledDrakeIds = new Set<string>();
+  finalResolvedState = produce(resolvedState, (draft) => {
+    for (const event of events) {
+      preparedEvents.push(event);
+      const unitIds = event.type === 'UNIT_DEATH'
+        ? [event.unitId]
+        : event.type === 'LAVA_ADVANCE'
+          ? event.destroyedUnitIds
+          : [];
+      for (const unitId of unitIds) {
+        const drake = previousState.units[unitId];
+        if (
+          !drake ||
+          drake.type !== UnitType.CRYSTAL_DRAKE ||
+          resolvedState.units[unitId] ||
+          handledDrakeIds.has(unitId)
+        ) continue;
+        handledDrakeIds.add(unitId);
+        const caveLoss = removeCrystalCaveForDrakeDeath(draft, drake);
+        if (caveLoss) {
+          preparedEvents.push({
+            type: 'CRYSTAL_CAVE_LOST',
+            buildingId: caveLoss.buildingId,
+            drakeId: caveLoss.drakeId,
+            position: caveLoss.position,
+          });
+        }
+      }
+    }
+  });
+  return { events: preparedEvents, resolvedState: finalResolvedState };
+}
+
 function enqueueCommittedGameplayEvents(
   events: GameEvent[],
   resolvedState: GameState,
@@ -1375,8 +1427,14 @@ function enqueueCommittedGameplayEvents(
   phase: 'PLAYER' | 'ENEMY' | 'TRANSITION' = 'PLAYER',
 ): void {
   const previousState = useGameStore.getState() as GameState;
-  const animationEvents = stripGameplayResourceCaptureEvents(
+  const caveLosses = prepareCrystalCaveLossEvents(
     prepareBrandmarkDeathEvents(events, resolvedState, previousState),
+    resolvedState,
+    previousState,
+  );
+  resolvedState = caveLosses.resolvedState;
+  const animationEvents = stripGameplayResourceCaptureEvents(
+    caveLosses.events,
   );
   if (!ledgerCapturedResolutionStates.has(resolvedState)) {
     recordCommittedGameplayLedger(
@@ -1384,7 +1442,7 @@ function enqueueCommittedGameplayEvents(
       resolvedState,
       null,
       phase,
-      events,
+      caveLosses.events,
     );
     ledgerCapturedResolutionStates.add(resolvedState);
   }
@@ -4765,6 +4823,10 @@ export const useGameStore = create<GameStore>()(
             }
             break;
           }
+
+          case 'CRYSTAL_CAVE_LOST':
+            removeCrystalCave(state, event.buildingId);
+            break;
 
           case 'UNIT_LEVEL_UP': {
             const unit = state.units[event.unitId];

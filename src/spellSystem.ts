@@ -27,7 +27,7 @@ import {
   calculateCrystalLightningDamage,
 } from './combatSystem';
 import { applyTagStatEffects } from './techSystem';
-import { cleanupRoostedUnits, removeGravestone } from './buildingRemoval';
+import { cleanupRoostedUnits, removeCrystalCaveForDrakeDeath, removeGravestone } from './buildingRemoval';
 import { syncOvercapacityTags } from './resourceSystem';
 import { getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitOccupyTerrain } from './movementSystem';
@@ -1685,6 +1685,7 @@ function handleExplode(
   state: Draft<GameState>,
   mage: Unit,
   targetPosition: Position,
+  outEvents?: GameEvent[],
 ): boolean {
   const tile = state.grid[targetPosition.y]?.[targetPosition.x];
   if (!tile) return false;
@@ -1736,7 +1737,24 @@ function handleExplode(
   tile.unitId = null;
   delete state.units[targetUnitId];
   state.gameStats.unitsLost += 1;
-  resolveInfestedDeath(state, target);
+  if (target.type === UnitType.CRYSTAL_DRAKE) {
+    outEvents?.push({
+      type: 'UNIT_DEATH',
+      unitId: target.id,
+      position: { ...targetPosition },
+      faction: target.faction,
+    });
+  }
+  resolveInfestedDeath(state, target, outEvents);
+  const caveLoss = removeCrystalCaveForDrakeDeath(state, target);
+  if (caveLoss) {
+    outEvents?.push({
+      type: 'CRYSTAL_CAVE_LOST',
+      buildingId: caveLoss.buildingId,
+      drakeId: caveLoss.drakeId,
+      position: caveLoss.position,
+    });
+  }
 
   tryLeaveGravestone(state, target, targetPosition);
 
@@ -2163,7 +2181,7 @@ export function castSpell(
     case 'CRYSTALLIZE':
       success = handleCrystallize(state, targetPosition); break;
     case 'EXPLODE':
-      success = handleExplode(state, mage, targetPosition); break;
+      success = handleExplode(state, mage, targetPosition, outEvents); break;
     case 'BLOOD_RUSH':
       success = handleBloodRush(state, mage.id, targetPosition, outBloodRushRecipients); break;
     case 'RUPTURE':

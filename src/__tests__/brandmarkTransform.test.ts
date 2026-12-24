@@ -167,25 +167,32 @@ describe('Brandmark transform placement', () => {
     });
   });
 
-  it('spawns the replacement demon on a free adjacent tile in resolved combat state', () => {
+  it('replaces a killed defender on its tile without advancing the enemy', () => {
     const [attacker, defender] = makeScenarioUnits();
     const outEvents: GameEvent[] = [];
+    let result: ReturnType<typeof resolveAttack>;
 
     const nextState = produce(makeState([attacker, defender]), (draft) => {
-      resolveAttack(draft, attacker.id, defender.id, true, outEvents);
+      result = resolveAttack(draft, attacker.id, defender.id, true, outEvents);
     });
 
-    const demon = Object.values(nextState.units).find((unit) => unit.type === UnitType.EMBER_DEMON);
+    const demons = Object.values(nextState.units).filter((unit) => unit.type === UnitType.EMBER_DEMON);
+    const demon = demons[0];
+    expect(demons).toHaveLength(1);
+    expect(result!.advancedTo).toBeNull();
     expect(demon).toBeDefined();
     expect(demon?.faction).toBe(Faction.ENEMY);
-    expect(demon?.position).toEqual({ x: 5, y: 5 });
-    expect(nextState.grid[5][5].unitId).toBe(demon?.id);
-    expect(nextState.grid[5][4].unitId).toBe(attacker.id);
-    expect(nextState.units[attacker.id]?.position).toEqual({ x: 4, y: 5 });
+    expect(demon?.position).toEqual(defender.position);
+    expect(nextState.grid[5][4].unitId).toBe(demon?.id);
+    expect(nextState.grid[5][3].unitId).toBe(attacker.id);
+    expect(nextState.units[attacker.id]?.position).toEqual(attacker.position);
+    expect(demon?.hasAttackedThisTurn).toBe(true);
+    expect(demon?.hasMovedThisTurn).toBe(true);
+    expect(nextState.gameStats.unitsLost).toBe(1);
     expect(nextState.units[defender.id]).toBeUndefined();
   });
 
-  it('spawns the replacement demon immediately in live event application', () => {
+  it('spawns the replacement demon on the victim tile in live event application', () => {
     useGameStore.getState().applyEvent({
       type: 'ENEMY_ATTACK',
       attackerId,
@@ -194,24 +201,82 @@ describe('Brandmark transform placement', () => {
       defenderPosition: { x: 4, y: 5 },
       attackerHpLost: 0,
       defenderHpLost: 1,
-      advancedToPosition: { x: 4, y: 5 },
+      advancedToPosition: null,
     });
     useGameStore.getState().applyEvent({
       type: 'UNIT_DEATH',
       unitId: defenderId,
       position: { x: 4, y: 5 },
       faction: Faction.PLAYER,
-      brandmarkSpawnPosition: { x: 5, y: 5 },
+      brandmarkSpawnPosition: { x: 4, y: 5 },
     });
 
     const state = useGameStore.getState();
     const demon = Object.values(state.units).find((unit) => unit.type === UnitType.EMBER_DEMON);
     expect(demon).toBeDefined();
-    expect(demon?.position).toEqual({ x: 5, y: 5 });
-    expect(state.grid[5][5].unitId).toBe(demon?.id);
-    expect(state.grid[5][4].unitId).toBe(attackerId);
-    expect(state.units[attackerId]?.position).toEqual({ x: 4, y: 5 });
+    expect(demon?.position).toEqual({ x: 4, y: 5 });
+    expect(state.grid[5][4].unitId).toBe(demon?.id);
+    expect(state.grid[5][3].unitId).toBe(attackerId);
+    expect(state.units[attackerId]?.position).toEqual({ x: 3, y: 5 });
     expect(state.units[defenderId]).toBeUndefined();
+  });
+
+  it('retains the normal advance for an unmarked defender', () => {
+    const [attacker, defender] = makeScenarioUnits();
+    defender.tags = defender.tags.filter((tag) => tag !== UnitTag.BRANDMARKED);
+    let result: ReturnType<typeof resolveAttack>;
+    const next = produce(makeState([attacker, defender]), (draft) => {
+      result = resolveAttack(draft, attacker.id, defender.id, true);
+    });
+    expect(result!.advancedTo).toEqual(defender.position);
+    expect(next.units[attacker.id].position).toEqual(defender.position);
+    expect(next.grid[defender.position.y][defender.position.x].unitId).toBe(attacker.id);
+  });
+
+  it('keeps ranged Brandmark kills on the defender tile', () => {
+    const [attacker, defender] = makeScenarioUnits();
+    attacker.tags.push(UnitTag.RANGED);
+    attacker.stats.attackRange = 2;
+    let result: ReturnType<typeof resolveAttack>;
+    const next = produce(makeState([attacker, defender]), (draft) => {
+      result = resolveAttack(draft, attacker.id, defender.id, true);
+    });
+    expect(result!.advancedTo).toBeNull();
+    expect(next.units[attacker.id].position).toEqual(attacker.position);
+    const demonId = next.grid[defender.position.y][defender.position.x].unitId!;
+    expect(next.units[demonId]?.type).toBe(UnitType.EMBER_DEMON);
+  });
+
+  it('uses the existing fallback and never advances when the death tile is lava', () => {
+    const [attacker, defender] = makeScenarioUnits();
+    const state = makeState([attacker, defender]);
+    state.grid[defender.position.y][defender.position.x].isLava = true;
+    let result: ReturnType<typeof resolveAttack>;
+    const next = produce(state, (draft) => {
+      result = resolveAttack(draft, attacker.id, defender.id, true);
+    });
+    expect(result!.advancedTo).toBeNull();
+    expect(next.units[attacker.id].position).toEqual(attacker.position);
+    expect(next.grid[5][4].unitId).toBeNull();
+    const demonId = next.grid[5][5].unitId!;
+    expect(next.units[demonId]?.type).toBe(UnitType.EMBER_DEMON);
+  });
+
+  it('does not advance or spawn if every replacement tile is blocked', () => {
+    const [attacker, defender] = makeScenarioUnits();
+    const state = makeState([attacker, defender]);
+    for (const pos of [defender.position, { x: 5, y: 5 }, { x: 4, y: 4 }, { x: 4, y: 6 }]) {
+      state.grid[pos.y][pos.x].isLava = true;
+    }
+    let result: ReturnType<typeof resolveAttack>;
+    const next = produce(state, (draft) => {
+      result = resolveAttack(draft, attacker.id, defender.id, true);
+    });
+    expect(result!.advancedTo).toBeNull();
+    expect(next.units[attacker.id].position).toEqual(attacker.position);
+    expect(next.grid[5][4].unitId).toBeNull();
+    expect(Object.values(next.units).some((unit) => unit.type === UnitType.EMBER_DEMON)).toBe(false);
+    expect(next.gameStats.unitsLost).toBe(1);
   });
 
   it('adds a death presentation event for deferred end-turn transforms and predicts alternate spawns', () => {

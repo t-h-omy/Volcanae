@@ -657,6 +657,7 @@
   "reason.trap.lava": "Impossible de poser un piège sur la lave",
   "floater.raised": "Relevé",
   "floater.roostLost": "{building} détruit",
+  "floater.drakeCaveLost": "La {building} s'effondre avec son drake",
   "floater.risen": "Ressuscité",
   "floater.bridgeBuilt": "Pont construit",
   "floater.trapSet": "Piège posé",

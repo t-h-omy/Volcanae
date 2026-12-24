@@ -1,5 +1,25 @@
 # Changelog
 
+### v0.139.6 - Crystal bond
+
+A Crystal Drake's linked Crystal Cave now collapses into a ruin when the Drake dies first, including in combat, from advancing lava, or as an Explode sacrifice.
+
+### v0.139.5 - Drake-bonded caves
+
+When a Crystal Drake dies in combat or is sacrificed with Explode, its linked Crystal Cave now collapses into a ruin.
+
+### v0.139.4 - Ghoul counter-kill graves
+
+Ghouls no longer leave a Gravestone for an attacker killed by defensive retaliation unless the victim independently qualifies, while retaining the active attack kill effect.
+
+### v0.139.3 - Brandmark spawn
+
+Enemy melee attackers no longer advance into a fallen Brandmarked defender's tile, allowing its replacement demon to appear there when valid.
+
+### v0.139.2 - Explosion graves
+
+Eligible units killed by Emberling explosions now leave Gravestones on valid death tiles, including during death playback.
+
 ### v0.139.1 - B04 economy balance
 
 Construction, recruitment, research, and Market values now use the B04 balance pass across all difficulties, with stronger recovery, infrastructure, and advanced research costs.

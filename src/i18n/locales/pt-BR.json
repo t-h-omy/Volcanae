@@ -657,6 +657,7 @@
   "reason.trap.lava": "Não é possível colocar uma armadilha na lava",
   "floater.raised": "Erguido",
   "floater.roostLost": "{building} destruído",
+  "floater.drakeCaveLost": "A {building} desaba junto com seu draco",
   "floater.risen": "Ressurgido",
   "floater.bridgeBuilt": "Ponte construída",
   "floater.trapSet": "Armadilha preparada",

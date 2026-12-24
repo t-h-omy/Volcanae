@@ -22,9 +22,9 @@
  * different callers handle tile bookkeeping differently.)
  */
 
-import type { GameState } from './types';
+import type { GameState, Unit } from './types';
 import type { Draft } from 'immer';
-import { Faction } from './types';
+import { BuildingType, DestroyBehavior, Faction, UnitType } from './types';
 import { resolveInfestedDeath } from './infestedSystem';
 
 /** Remove a Gravestone and clear its tile reference, including roost cleanup. */
@@ -46,6 +46,53 @@ export interface RoostedUnitDeath {
   unitId: string;
   position: { x: number; y: number };
   faction: typeof Faction[keyof typeof Faction];
+}
+
+export interface CrystalCaveLoss {
+  buildingId: string;
+  drakeId: string;
+  position: { x: number; y: number };
+}
+
+export function removeCrystalCave(
+  state: GameState | Draft<GameState>,
+  buildingId: string,
+): boolean {
+  const building = state.buildings[buildingId];
+  if (!building || building.type !== BuildingType.CRYSTAL_CAVE) return false;
+
+  const position = { ...building.position };
+  cleanupRoostedUnits(state as Draft<GameState>, building.id);
+  delete state.buildings[building.id];
+
+  const tile = state.grid[position.y]?.[position.x];
+  if (tile?.buildingId === building.id) {
+    tile.buildingId = null;
+    if (building.destroyBehavior === DestroyBehavior.STRONGHOLD_RUIN) {
+      tile.isStrongholdRuin = true;
+    } else if (building.destroyBehavior === DestroyBehavior.RUIN) {
+      tile.isRuin = true;
+    }
+  }
+  return true;
+}
+
+/**
+ * Remove a Crystal Cave after its bound Drake has already died.
+ * The linked ID is authoritative, and a missing or previously removed cave is a no-op.
+ */
+export function removeCrystalCaveForDrakeDeath(
+  state: GameState | Draft<GameState>,
+  drake: Pick<Unit, 'id' | 'type' | 'roostBuildingId'>,
+): CrystalCaveLoss | null {
+  if (drake.type !== UnitType.CRYSTAL_DRAKE || !drake.roostBuildingId) return null;
+  const building = state.buildings[drake.roostBuildingId];
+  if (!building || building.type !== BuildingType.CRYSTAL_CAVE) return null;
+
+  const position = { ...building.position };
+  if (!removeCrystalCave(state, building.id)) return null;
+
+  return { buildingId: building.id, drakeId: drake.id, position };
 }
 
 /**
