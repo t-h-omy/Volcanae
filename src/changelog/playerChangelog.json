@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.4",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Ghoul graves",
+    "text": "Defeated attackers no longer leave a Gravestone when a Ghoul kills them while defending, unless they qualify independently."
+  },
+  {
     "version": "0.139.3",
     "date": "2026-12-24",
     "category": "fixed",

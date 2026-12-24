@@ -208,6 +208,9 @@ describe('Summon Ghoul', () => {
     enemy.stats.currentHp = 1;
     const state = makeState([attacker, enemy]);
     state.grid[enemy.position.y][enemy.position.x].terrainType = terrain;
+    state.grid[enemy.position.y][enemy.position.x].isRuin = false;
+    state.grid[enemy.position.y][enemy.position.x].isStrongholdRuin = false;
+    state.grid[enemy.position.y][enemy.position.x].isLava = false;
     const previousGraveIds = new Set(Object.keys(state.buildings));
     const result = produce(state, (draft) => { resolveAttack(draft, attacker.id, enemy.id, true); });
     const newGraveIds = Object.keys(result.buildings).filter((id) => !previousGraveIds.has(id));
@@ -254,8 +257,31 @@ describe('Summon Ghoul', () => {
     const rangedAttacker = makeUnit(UnitType.LAVA_GRUNT, { x: 8, y: 7 }, Faction.ENEMY);
     rangedAttacker.tags.push(UnitTag.RANGED);
     rangedAttacker.stats = { ...rangedAttacker.stats, attackRange: 2, attack: 100, defense: 0 };
-    const initial = makeState([ghoul, counterAttacker, target, rangedAttacker]);
-    const { events, finalState } = runEnemyTurn(initial);
+    const initial = makeState([ghoul, counterAttacker]);
+    const firstTurn = runEnemyTurn(initial);
+    const secondInitial = produce(firstTurn.finalState, (draft) => {
+      draft.units[target.id] = target;
+      draft.units[rangedAttacker.id] = rangedAttacker;
+      draft.grid[target.position.y][target.position.x].unitId = target.id;
+      draft.grid[rangedAttacker.position.y][rangedAttacker.position.x].unitId = rangedAttacker.id;
+      Object.assign(draft.grid[target.position.y][target.position.x], {
+        terrainType: TileType.PLAINS,
+        isRuin: false,
+        isStrongholdRuin: false,
+        isLava: false,
+        isLavaPreview: false,
+        status: null,
+      });
+      draft.turn += 1;
+    });
+    const secondTurn = runEnemyTurn(secondInitial);
+    const events = [...firstTurn.events, ...secondTurn.events];
+    const finalState = secondTurn.finalState;
+    const existingGraveIds = new Set(
+      Object.values(secondInitial.buildings)
+        .filter((building) => building.type === BuildingType.GRAVESTONE)
+        .map((building) => building.id),
+    );
     const counterAttackIndex = events.findIndex(
       (event) => event.type === 'ENEMY_ATTACK' && event.attackerId === counterAttacker.id,
     );
@@ -289,6 +315,9 @@ describe('Summon Ghoul', () => {
       useGameStore.setState(initial);
       useAnimationStore.setState({ resolvedState: finalState });
       for (let index = 0; index < events.length; index += 1) {
+        if (index === firstTurn.events.length) {
+          useGameStore.getState().setGameState(secondInitial);
+        }
         useGameStore.getState().applyEvent(events[index], { silent: true });
         const replay = useGameStore.getState();
         expect(replay.grid[ghoul.position.y][ghoul.position.x].buildingId).toBeNull();
@@ -297,7 +326,9 @@ describe('Summon Ghoul', () => {
         }
         if (index === counterDeathIndex) {
           expect(replay.units[ghoul.id]).toBeDefined();
-          expect(replay.grid[counterAttacker.position.y][counterAttacker.position.x].buildingId).toBeNull();
+          expect(Object.values(replay.buildings)
+            .filter((building) => building.type === BuildingType.GRAVESTONE)
+            .map((building) => building.id)).toEqual([...existingGraveIds]);
         }
         if (index === targetDeathIndex) {
           expect(replay.grid[target.position.y][target.position.x].buildingId).toBe(finalGraveId);

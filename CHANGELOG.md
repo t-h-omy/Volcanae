@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.4 - Ghoul counter-kill graves
+
+Ghouls no longer leave a Gravestone for an attacker killed by defensive retaliation unless the victim independently qualifies, while retaining the active attack kill effect.
+
 ### v0.139.3 - Brandmark spawn
 
 Enemy melee attackers no longer advance into a fallen Brandmarked defender's tile, allowing its replacement demon to appear there when valid.
