@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.8 - Combat tags and knockback
+
+Diagonal melee knockback now follows the attack vector. Corruption consistently suppresses Kill Heal and provider-owned bonuses, while Bloodriders retain their extra attack when an advance reveals a legal target.
+
 ### v0.139.7 - Simultaneous deaths
 
 Units killed by the same simultaneous effect now begin their DYING animations together and finish on one shared maximum-duration beat, while dependent Brandmark, cave, burst and knockback sequences keep their causal presentation order.

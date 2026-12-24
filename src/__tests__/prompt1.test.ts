@@ -309,6 +309,7 @@ describe('1A (19) – BLOODLUST no-target dangle', () => {
 
     const afterFirst = produce(initial, (draft) => {
       resolveAttack(draft, rider.id, firstEnemy.id, true);
+      expect(draft.grid[5][5].isRevealed).toBe(false);
       updateDiscovery(draft);
     });
     const riderAfterFirst = afterFirst.units[rider.id];
