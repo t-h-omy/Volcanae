@@ -3337,7 +3337,7 @@ export const useGameStore = create<GameStore>()(
     startSpellCast: (mageId: string, spellId: SpellId) => {
       set((state) => {
         const mage = state.units[mageId];
-        if (!mage || !canUnitCastSpell(state, mage, spellId)) return;
+        if (!mage || !canUnitCast(mage, state) || !canUnitCastSpell(state, mage, spellId)) return;
         state.pendingHealerId = null; // mutually exclusive with heal mode
         state.pendingBridgeBuilderId = null;
         state.pendingTrapSetterId = null;

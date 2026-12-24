@@ -132,8 +132,8 @@ export function registerSpellCast(unit: Unit): void {
  *
  * Blocking rules:
  *   - spent spell budget / hasAttackedThisTurn / hasCapturedThisTurn /
- *     hasConstructedThisTurn / hasDestroyedThisTurn: unit is spent on
- *     non-move actions
+ *     hasTradedThisTurn / hasConstructedThisTurn / hasDestroyedThisTurn:
+ *     unit is spent on non-move actions
  *   - hasMovedThisTurn AND PREP tag: cannot cast after moving, except for a
  *     cast action restored by Blood Rush during the current turn
  *
@@ -154,6 +154,7 @@ export function canUnitCast(
   if ((unit.spellsCastThisTurn ?? 0) >= getMageCastBudget(state, unit)) return false;
   if (unit.hasAttackedThisTurn) return false;
   if (unit.hasCapturedThisTurn) return false;
+  if (unit.hasTradedThisTurn) return false;
   if (unit.hasConstructedThisTurn) return false;
   if (unit.hasDestroyedThisTurn) return false;
   if (unit.hasConsumedGravestoneThisTurn) return false;
