@@ -10,7 +10,7 @@
 import type { GameState } from './types';
 import { UnitType, UnitTag, BuildingType, TileStatus, TechFlag } from './types';
 import { grantArcaneShieldToAllMages } from './arcaneShieldSystem';
-import { TECH_TREE, POPULATION, SPECIALIST_DEFINITIONS, SAVE, CRYSTAL_KHYRON, ABILITIES } from './gameConfig';
+import { TECH_TREE, POPULATION, SPECIALIST_DEFINITIONS, SAVE, CRYSTAL_KHYRON, ABILITIES, BUILDING_DEFINITIONS } from './gameConfig';
 import { t } from './i18n/i18n';
 import type { Difficulty } from './types';
 import { getGrantedTags, revokeTagStatEffects } from './techSystem';
@@ -187,6 +187,9 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
           const count = typeof b.populationCount === 'number' ? b.populationCount : 0;
           b.populationCount = Math.min(count, POPULATION.STRONGHOLD_FARMER_CAP);
           b.strongholdNobles = Math.max(0, count - POPULATION.STRONGHOLD_FARMER_CAP);
+        }
+        if (b && b.type === BuildingType.STRONGHOLD) {
+          b.discoverRadius = BUILDING_DEFINITIONS[BuildingType.STRONGHOLD].discoverRadius;
         }
       }
     }

@@ -1807,6 +1807,7 @@ export const useGameStore = create<GameStore>()(
       set((state) => {
         Object.assign(state, loaded);
         applySpecialistEffects(state);
+        updateDiscovery(state);
       });
       suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(loaded);
