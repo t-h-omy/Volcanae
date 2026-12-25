@@ -5,10 +5,19 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { generateInitialGameState } from '../mapGenerator';
-import { saveSlot, saveSlotStrict, loadSlot, listSlots, saveSeenHintsForSlot } from '../saveSystem';
-import { BuildingType, DestroyBehavior } from '../types';
-import { MARKET, SAVE } from '../gameConfig';
+import {
+  SAVE_VERSION,
+  migrateState,
+  saveSlot,
+  saveSlotStrict,
+  loadSlot,
+  listSlots,
+  saveSeenHintsForSlot,
+} from '../saveSystem';
+import { BuildingType, DestroyBehavior, UnitType } from '../types';
+import { MARKET, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import type { GameState } from '../types';
+import { getRemainingActions } from '../unitActions';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -62,6 +71,70 @@ describe('saveSlot round-trip', () => {
     const state: GameState = { ...generateInitialGameState(), spawnAccumulator: 2.75 };
     await saveSlot({ id: 'slot_accumulator', name: 'Accumulator Test', state });
     expect((await loadSlot('slot_accumulator'))?.spawnAccumulator).toBe(2.75);
+  });
+
+  it('round-trips active recruitment locks and discards stale or invalid locks without guessing legacy flags', async () => {
+    const state = generateInitialGameState();
+    const unit = Object.values(state.units).find((candidate) => candidate.faction === 'PLAYER');
+    expect(unit).toBeDefined();
+    unit!.type = UnitType.SWORDSMAN;
+    unit!.tags = [...UNIT_DEFINITIONS[UnitType.SWORDSMAN].tags];
+    unit!.recruitmentActionGrants = { turn: state.turn, actions: ['move', 'attack'] };
+    unit!.hasMovedThisTurn = true;
+    await saveSlotStrict({ id: 'slot_recruitment_lock', name: 'Recruitment lock', state });
+
+    const loadedGrantedUnit = (await loadSlot('slot_recruitment_lock'))?.units[unit!.id];
+    expect(loadedGrantedUnit).toBeDefined();
+    expect(loadedGrantedUnit?.recruitmentActionGrants)
+      .toEqual({ turn: state.turn, actions: ['move', 'attack'] });
+    expect(loadedGrantedUnit?.hasMovedThisTurn).toBe(true);
+    const loadedState = {
+      ...state,
+      units: { ...state.units, [unit!.id]: loadedGrantedUnit! },
+    };
+    expect(getRemainingActions(loadedState, loadedGrantedUnit!)).toEqual({
+      move: false,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const spent = structuredClone(state);
+    spent.units[unit!.id].hasAttackedThisTurn = true;
+    await saveSlotStrict({ id: 'slot_recruitment_lock', name: 'Recruitment lock', state: spent });
+    const loadedSpentState = await loadSlot('slot_recruitment_lock');
+    expect(loadedSpentState?.units[unit!.id].recruitmentActionGrants)
+      .toEqual({ turn: state.turn, actions: ['move', 'attack'] });
+    expect(getRemainingActions(loadedSpentState!, loadedSpentState!.units[unit!.id]!)).toEqual({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const stale = structuredClone(state);
+    stale.units[unit!.id].recruitmentActionGrants = { turn: state.turn - 1, actions: [] };
+    const loadedStale = migrateState({ version: SAVE_VERSION, state: stale });
+    expect(loadedStale?.units[unit!.id].recruitmentActionGrants).toBeUndefined();
+
+    const malformed = structuredClone(state);
+    malformed.units[unit!.id].recruitmentActionGrants = {
+      turn: state.turn,
+      actions: ['heal'] as never[],
+    };
+    const loadedMalformed = migrateState({ version: SAVE_VERSION, state: malformed });
+    expect(loadedMalformed?.units[unit!.id].recruitmentActionGrants).toBeUndefined();
+
+    const legacy = structuredClone(state);
+    delete legacy.units[unit!.id].recruitmentActionGrants;
+    legacy.units[unit!.id].hasMovedThisTurn = true;
+    const loadedLegacy = migrateState({ version: SAVE_VERSION, state: legacy });
+    expect(loadedLegacy?.units[unit!.id].recruitmentActionGrants).toBeUndefined();
+    expect(loadedLegacy?.units[unit!.id].hasMovedThisTurn).toBe(true);
   });
 
   it('loads current saves with the obsolete marketRefillCountdown field intact', async () => {

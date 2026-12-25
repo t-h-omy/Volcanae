@@ -56,10 +56,11 @@ import {
   getValidSpellTargets,
   isTransposeTerrainLegal,
 } from './spellSystem';
-import { isUnitOnCorruptedTile } from './tileStatusSystem';
+import { isUnitTagSuppressed } from './tileStatusSystem';
 import { getBridgeAt } from './bridgeSystem';
 import { getActiveEffectParams, isSpecialistEffectActive } from './specialistSystem';
 import type { TextRef } from './i18n/i18n';
+import { hasRecruitmentActionLock, isRecruitmentActionAllowed } from './recruitmentActionLock';
 export { canUnitCast, getMageCastBudget } from './spellSystem';
 
 function canAffordConstruction(state: GameState | Draft<GameState>, cost: { iron: number; wood: number }): boolean {
@@ -255,6 +256,7 @@ export function hasPerformedAttackThisTurn(unit: Unit, turn: number): boolean {
 }
 
 export function tookNoActionThisTurn(unit: Unit): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   return (
     !unit.hasMovedThisTurn &&
     !unit.hasAttackedThisTurn &&
@@ -279,18 +281,36 @@ export function hasOpenPostAttackMove(
 export function getRemainingActions(
   state: GameState | Draft<GameState>,
   unit: Unit,
-): { move: boolean; attack: boolean; capture: boolean; construct: boolean; cast: boolean } {
+): { move: boolean; attack: boolean; capture: boolean; construct: boolean; cast: boolean; trade: boolean } {
   const castBudget = getMageCastBudget(state, unit);
-  return {
+  const remaining = {
     move: !unit.hasMovedThisTurn,
     attack: !unit.hasAttackedThisTurn && canUnitAttack(unit, state),
     capture: hasBuildAndCapture(unit) && !unit.hasCapturedThisTurn,
     construct: hasBuildAndCapture(unit) && !unit.hasConstructedThisTurn,
     cast: isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) < castBudget,
+    trade: canUnitTrade(unit, state.turn),
+  };
+  const grants = unit.recruitmentActionGrants;
+  if (unit.faction !== Faction.PLAYER || !grants) return remaining;
+
+  const allowed = new Set(grants.actions);
+  return {
+    move: remaining.move && allowed.has('move'),
+    attack: remaining.attack && allowed.has('attack'),
+    capture: remaining.capture && allowed.has('capture'),
+    construct: remaining.construct && allowed.has('construct'),
+    cast: remaining.cast && allowed.has('cast'),
+    trade: remaining.trade && allowed.has('trade'),
   };
 }
 
 export function isUnitDisplayExhausted(unit: Unit, state: GameState): boolean {
+  if (
+    hasRecruitmentActionLock(unit)
+    && unit.recruitmentActionGrants?.turn === state.turn
+  ) return !canUnitPerformRemainingAction(state, unit);
+
   const isRecruitedThisTurn = (unit.recruitedOnTurn ?? 0) === state.turn && state.turn > 0;
   if (isRecruitedThisTurn && !unit.tags.includes(UnitTag.READY)) return true;
   if (canUnitConsumeGravestone(unit, state)) return false;
@@ -336,6 +356,7 @@ export function canUnitConsumeGravestone(
   unit: Unit,
   state: GameState | Draft<GameState>,
 ): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (state.phase !== GamePhase.PLAYER_TURN) return false;
   if (unit.faction !== Faction.PLAYER) return false;
   const canProgress = unit.tags.includes(UnitTag.GRAVE_CONSUME) && unit.level < GHOUL.MAX_LEVEL;
@@ -367,6 +388,7 @@ export function canUnitMove(
   unit: Unit,
   _state?: GameState | Draft<GameState>,
 ): boolean {
+  if (!isRecruitmentActionAllowed(unit, 'move')) return false;
   if (unit.tags.includes(UnitTag.STONE_SKIN)) return false;
   if (unit.pinnedUntilTurn > 0) return false;
   if (unit.hasCapturedThisTurn) return false;
@@ -424,6 +446,7 @@ export function canUnitAttack(
   unit: Unit,
   state?: GameState | Draft<GameState>,
 ): boolean {
+  if (!isRecruitmentActionAllowed(unit, 'attack')) return false;
   if (unit.pinnedUntilTurn > 0) return false;
   // A pending bloodlust second-attack bypasses the "spent" flags that were
   // intentionally set by the bloodlust logic to block all non-attack actions
@@ -472,9 +495,10 @@ export function getAttackableUnitTargets(
   units: Record<string, Unit>,
   grid: Tile[][],
   state?: GameState | Draft<GameState>,
+  attackRangeOverride?: number,
 ): Unit[] {
   if (!canUnitAttack(unit, state)) return [];
-  const attackRange = getUnitAttackRange(unit, state);
+  const attackRange = attackRangeOverride ?? getUnitAttackRange(unit, state);
   return Object.values(units).filter((other) =>
     isAttackableEnemyUnit(other, unit.faction, grid)
     && isTileWithinEdgeCircleRange(
@@ -579,12 +603,13 @@ export function getAttackTargets(
   buildings: Record<string, Building>,
   grid: Tile[][],
   state?: GameState | Draft<GameState>,
+  attackRangeOverride?: number,
 ): Set<string> {
   const keys = new Set<string>();
   if (!canUnitAttack(unit, state)) return keys;
-  const attackRange = getUnitAttackRange(unit, state);
+  const attackRange = attackRangeOverride ?? getUnitAttackRange(unit, state);
 
-  const legalUnitTargets = getAttackableUnitTargets(unit, units, grid, state);
+  const legalUnitTargets = getAttackableUnitTargets(unit, units, grid, state, attackRange);
   const allLegalUnitTargetKeys = new Set(legalUnitTargets.map((other) => `${other.position.x},${other.position.y}`));
   for (const other of getTauntRestrictedAttackTargets(legalUnitTargets)) {
     keys.add(`${other.position.x},${other.position.y}`);
@@ -628,6 +653,7 @@ export function getAttackTargets(
  * To add a tag that restricts capture, add it here and only here.
  */
 export function canUnitCapture(unit: Unit, turn: number): boolean {
+  if (!isRecruitmentActionAllowed(unit, 'capture')) return false;
   if (unit.pinnedUntilTurn > 0) return false;
   if (unit.hasCapturedThisTurn) return false;
   if (unit.hasMovedThisTurn) return false;
@@ -675,6 +701,7 @@ export function getCaptureTarget(
  * Use getTradeMarket for that.
  */
 export function canUnitTrade(unit: Unit, turn: number): boolean {
+  if (!isRecruitmentActionAllowed(unit, 'trade')) return false;
   if (unit.faction !== Faction.PLAYER) return false;
   if (cannotTrade(unit)) return false;
   if (unit.hasMovedThisTurn) return false;
@@ -717,6 +744,7 @@ export function getTradeMarket(
  * To add a tag that restricts construction, add it here and only here.
  */
 export function canUnitConstruct(unit: Unit): boolean {
+  if (!isRecruitmentActionAllowed(unit, 'construct')) return false;
   if (unit.hasConstructedThisTurn) return false;
   if (unit.hasMovedThisTurn) return false;
   if (unit.hasAttackedThisTurn) return false;
@@ -801,6 +829,7 @@ export function getConstructionTargets(
  *   PATCHUP — only units with this tag can heal.
  */
 export function canUnitHeal(unit: Unit): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (cannotBeHealed(unit)) return false;
   if (!unit.tags.includes(UnitTag.PATCHUP)) return false;
   if (unit.hasMovedThisTurn) return false;
@@ -819,7 +848,7 @@ export function isHealSuppressedByCorruption(
 ): boolean {
   const unit = state.units[unitId];
   if (!unit || !canUnitHeal(unit)) return false;
-  return isUnitOnCorruptedTile(state, unitId) && unit.tags.includes(UnitTag.PATCHUP);
+  return isUnitTagSuppressed(state, unit, UnitTag.PATCHUP);
 }
 
 const ABILITY_TARGET_REASONS: Record<string, TextRef> = {
@@ -911,6 +940,7 @@ export function explainInvalidHealTarget(
  *   FIELDWORK — only units with this tag can fieldwork.
  */
 export function canUnitFieldwork(unit: Unit): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (!unit.tags.includes(UnitTag.FIELDWORK)) return false;
   if (unit.hasMovedThisTurn) return false;
   if (unit.hasAttackedThisTurn) return false;
@@ -945,6 +975,7 @@ export function canUnitBuildBridge(
   unit: Unit,
   state: GameState | Draft<GameState>,
 ): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (unit.faction !== Faction.PLAYER) return false;
   if (!unit.tags.includes(UnitTag.BRIDGE_BUILDER)) return false;
   if (!state.unlockedBuildings.includes(BuildingType.BRIDGE)) return false;
@@ -1068,6 +1099,7 @@ export function canUnitSetTrap(
   unit: Unit,
   state: GameState | Draft<GameState>,
 ): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (unit.faction !== Faction.PLAYER) return false;
   if (unit.type !== UnitType.SCOUT) return false;
   if (!isSpecialistEffectActive(state, 'SCOUT_SET_TRAP')) return false;
@@ -1096,6 +1128,7 @@ export function canUnitExtinguish(
   unit: Unit,
   state: GameState | Draft<GameState>,
 ): boolean {
+  if (hasRecruitmentActionLock(unit)) return false;
   if (unit.faction !== Faction.PLAYER) return false;
   if (unit.type !== UnitType.SCOUT) return false;
   if (!isSpecialistEffectActive(state, 'SCOUT_EXTINGUISH')) return false;

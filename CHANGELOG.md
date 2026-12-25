@@ -1,5 +1,29 @@
 # Changelog
 
+### v0.139.12 - Blood Rush recruits
+
+Blood Rush now grants newly recruited units only the donor's transferable actions, without unlocking their other actions or changing ordinary recipients.
+
+### v0.139.11 - Recruitment action lock
+
+Non-READY recruits now use a turn-scoped action whitelist instead of spent flags, with save validation and reset handling that preserve older saves.
+
+### v0.139.10 - Blood Rush trade
+
+Blood Rush can now restore an ally's spent trade action, allowing an eligible unit to trade again without restoring any other spent actions.
+
+### v0.139.9 - Mage trade lock
+
+Mages who complete a Market transaction can no longer cast during the same turn, and spell-target mode now respects that spent action.
+
+### v0.139.8 - Combat tags and knockback
+
+Diagonal melee knockback now follows the attack vector. Corruption consistently suppresses Kill Heal and provider-owned bonuses, while Bloodriders retain their extra attack when an advance reveals a legal target.
+
+### v0.139.7 - Simultaneous deaths
+
+Units killed by the same simultaneous effect now begin their DYING animations together and finish on one shared maximum-duration beat, while dependent Brandmark, cave, burst and knockback sequences keep their causal presentation order.
+
 ### v0.139.6 - Crystal bond
 
 A Crystal Drake's linked Crystal Cave now collapses into a ruin when the Drake dies first, including in combat, from advancing lava, or as an Explode sacrifice.

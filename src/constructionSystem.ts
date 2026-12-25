@@ -25,6 +25,7 @@ import type { TechId } from './types';
 import { isPortalEndpoint } from './portalSystem';
 import { hasBuildAndCapture } from './unitTraits';
 import type { GameplayResourceTransaction } from './aiTrace';
+import { isRecruitmentActionAllowed } from './recruitmentActionLock';
 
 // ============================================================================
 // TYPE DEFINITIONS
@@ -333,6 +334,7 @@ export function canUnitConvertBuilding(
   const unit = state.units[unitId];
   if (!unit) return false;
   if (unit.faction !== Faction.PLAYER) return false;
+  if (!isRecruitmentActionAllowed(unit, 'construct')) return false;
   // Action-flag checks — must stay in sync with canUnitConstruct (unitActions.ts)
   if (unit.hasConstructedThisTurn) return false;
   if (unit.hasMovedThisTurn) return false;
@@ -437,6 +439,7 @@ export function canConstructAt(
 ): boolean {
   const unit = state.units[unitId];
   if (!unit) return false;
+  if (!isRecruitmentActionAllowed(unit, 'construct')) return false;
 
   // Must have BUILDANDCAPTURE tag
   if (!hasBuildAndCapture(unit)) return false;

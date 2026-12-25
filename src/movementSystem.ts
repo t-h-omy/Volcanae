@@ -19,6 +19,7 @@ import { applyUnitDamage } from './unitDamage';
 import { resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, getMagePortalAtPosition, isMagePortalExitAvailable, resolvePortalEntry } from './portalSystem';
 import { isUnitTagSuppressed } from './tileStatusSystem';
+import { isRecruitmentActionAllowed } from './recruitmentActionLock';
 
 // ============================================================================
 // MOVEMENT CALCULATIONS
@@ -587,6 +588,7 @@ export function moveUnit(
   if (!unit) {
     return;
   }
+  if (!isRecruitmentActionAllowed(unit, 'move')) return;
 
   // Check if the target position is reachable
   const reachableTiles = getReachableTiles(state, unitId);

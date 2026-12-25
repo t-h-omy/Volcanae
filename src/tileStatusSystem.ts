@@ -151,8 +151,9 @@ export function isUnitOnCorruptedTile(
 export function getSuppressedTagsForUnit(
   state: GameState | Draft<GameState>,
   unit: Unit | Draft<Unit>,
+  position: Position = unit.position,
 ): ReadonlySet<UnitTag> | null {
-  const tile = state.grid[unit.position.y]?.[unit.position.x];
+  const tile = state.grid[position.y]?.[position.x];
   if (unit.faction === Faction.PLAYER && tile?.status === TileStatus.CORRUPTED) {
     return CORRUPTED_SUPPRESSED_TAGS;
   }
@@ -167,8 +168,9 @@ export function isUnitTagSuppressed(
   state: GameState | Draft<GameState>,
   unit: Unit | Draft<Unit>,
   tag: UnitTag,
+  position?: Position,
 ): boolean {
-  return getSuppressedTagsForUnit(state, unit)?.has(tag) ?? false;
+  return getSuppressedTagsForUnit(state, unit, position)?.has(tag) ?? false;
 }
 
 // ============================================================================

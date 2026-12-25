@@ -15,6 +15,7 @@ import { cleanupRoostedUnits } from './buildingRemoval';
 import { resolveInfestedDeath } from './infestedSystem';
 import { hasArrivedThisTurn, hasBuildAndCapture } from './unitTraits';
 import { isSpecialistEffectActive, revealStrongholdZone } from './specialistSystem';
+import { isRecruitmentActionAllowed } from './recruitmentActionLock';
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -127,6 +128,7 @@ export function canCapture(
   if (!unit) {
     return false;
   }
+  if (!isRecruitmentActionAllowed(unit, 'capture')) return false;
 
   // Building doesn't exist
   if (!building) {

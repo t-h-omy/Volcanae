@@ -182,6 +182,25 @@ function makeDyingDefender(x: number, y: number): Unit {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('KNOCKBACK — basic displacement', () => {
+  it.each([
+    ['southeast', { attacker: { x: 3, y: 3 }, defender: { x: 4, y: 4 }, destination: { x: 5, y: 5 } }],
+    ['southwest', { attacker: { x: 5, y: 3 }, defender: { x: 4, y: 4 }, destination: { x: 3, y: 5 } }],
+    ['northeast', { attacker: { x: 3, y: 5 }, defender: { x: 4, y: 4 }, destination: { x: 5, y: 3 } }],
+    ['northwest', { attacker: { x: 5, y: 5 }, defender: { x: 4, y: 4 }, destination: { x: 3, y: 3 } }],
+  ])('pushes exactly one tile diagonally toward the %s', (_direction, positions) => {
+    const rider = makeKnockbackRider(positions.attacker.x, positions.attacker.y);
+    const defender = makeSurvivingDefender(positions.defender.x, positions.defender.y);
+    const state = makeState([rider, defender]);
+
+    const next = produce(state, (draft) => {
+      resolveAttack(draft, rider.id, defender.id, true);
+    });
+
+    expect(next.units[defender.id]?.position).toEqual(positions.destination);
+    expect(next.grid[positions.defender.y][positions.defender.x].unitId).toBeNull();
+    expect(next.grid[positions.destination.y][positions.destination.x].unitId).toBe(defender.id);
+  });
+
   it('pushes the defender 1 tile along the attack axis when it survives', () => {
     // RIDER at (3,5), enemy at (4,5). Enemy pushed to (5,5).
     const rider = makeKnockbackRider(3, 5);
@@ -266,6 +285,17 @@ describe('KNOCKBACK — basic displacement', () => {
 });
 
 describe('KNOCKBACK — blocking conditions', () => {
+  it('blocks a diagonal push when the destination is occupied', () => {
+    const rider = makeKnockbackRider(3, 3);
+    const defender = makeSurvivingDefender(4, 4);
+    const blocker = makeUnit(UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 5);
+    const next = produce(makeState([rider, defender, blocker]), (draft) => {
+      resolveAttack(draft, rider.id, defender.id, true);
+    });
+
+    expect(next.units[defender.id]?.position).toEqual({ x: 4, y: 4 });
+  });
+
   it('is blocked (no move) when the destination is occupied by another unit', () => {
     const rider = makeKnockbackRider(3, 5);
     const defender = makeSurvivingDefender(4, 5);
@@ -323,6 +353,60 @@ describe('KNOCKBACK — blocking conditions', () => {
 });
 
 describe('KNOCKBACK — lethal destinations', () => {
+  it('kills a non-flying Reaper pushed diagonally into a canyon', () => {
+    const rider = makeKnockbackRider(3, 3);
+    const reaper = makeUnit(UnitType.REAPER, Faction.ENEMY, 4, 4, [], { currentHp: 1000, maxHp: 1000 });
+    const events: GameEvent[] = [];
+    const next = produce(makeState([rider, reaper], (grid) => {
+      grid[5][5].terrainType = TileType.CANYON;
+    }), (draft) => {
+      resolveAttack(draft, rider.id, reaper.id, true, events);
+    });
+
+    expect(next.units[reaper.id]).toBeUndefined();
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'UNIT_DEATH',
+      unitId: reaper.id,
+      position: { x: 5, y: 5 },
+    }));
+  });
+
+  it('lets a flying defender survive a diagonal push into a canyon', () => {
+    const rider = makeKnockbackRider(3, 3);
+    const flyer = makeSurvivingDefender(4, 4);
+    flyer.tags.push(UnitTag.FLYING);
+    const next = produce(makeState([rider, flyer], (grid) => {
+      grid[5][5].terrainType = TileType.CANYON;
+    }), (draft) => {
+      resolveAttack(draft, rider.id, flyer.id, true);
+    });
+
+    expect(next.units[flyer.id]?.position).toEqual({ x: 5, y: 5 });
+  });
+
+  it('lands a diagonal push on a bridge crossing a canyon', () => {
+    const rider = makeKnockbackRider(3, 3);
+    const defender = makeSurvivingDefender(4, 4);
+    const bridge: Building = {
+      id: 'diagonal_bridge',
+      type: BuildingType.BRIDGE,
+      faction: null,
+      position: { x: 5, y: 5 },
+      hp: 1,
+      maxHp: 1,
+      combatStats: null,
+      bridgeOrientation: 'EW',
+    } as unknown as Building;
+    const next = produce(makeState([rider, defender], (grid) => {
+      grid[5][5].terrainType = TileType.CANYON;
+      grid[5][5].buildingId = bridge.id;
+    }, [bridge]), (draft) => {
+      resolveAttack(draft, rider.id, defender.id, true);
+    });
+
+    expect(next.units[defender.id]?.position).toEqual({ x: 5, y: 5 });
+  });
+
   it('kills the defender when pushed into a LAVA tile', () => {
     const rider = makeKnockbackRider(3, 5);
     const defender = makeSurvivingDefender(4, 5);

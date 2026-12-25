@@ -48,6 +48,7 @@ export const CORRUPTED_SUPPRESSED_TAGS = new Set<UnitTag>([
   UnitTag.PUNCTURE,
   UnitTag.PIERCE,
   UnitTag.BLOODLUST,
+  UnitTag.KILL_HEAL,
   UnitTag.DISTRACTION,
   UnitTag.PIN_DOWN,
   UnitTag.CLEAVE,

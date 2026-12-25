@@ -1200,19 +1200,10 @@ export function useAnimationEngine(): void {
         }
         for (const death of presented) {
           const unit = useGameStore.getState().units[death.unitId];
-          if (unit.tags.includes(UnitTag.BRANDMARKED)) {
-            brandmarkDeaths.add(death.unitId);
-            if (visible && followsCamera) {
-              const cameraMoves = !samePosition(
-                useAnimationStore.getState().cameraTarget,
-                death.position,
-              );
-              await moveView(death.position);
-              if (cameraMoves) {
-                await wait(ANIMATION.CAMERA_MOVE_DURATION_MS + ANIMATION.PRE_ACTION_IDLE_MS);
-              }
-            }
-          }
+          if (unit.tags.includes(UnitTag.BRANDMARKED)) brandmarkDeaths.add(death.unitId);
+        }
+        for (const death of presented) {
+          const unit = useGameStore.getState().units[death.unitId];
           if (visible) {
             useCombatAnimationStore.getState().setUnitAnimation(death.unitId, { type: 'DYING' });
             if (death.lostRoostBuildingType !== undefined) {
@@ -1242,17 +1233,26 @@ export function useAnimationEngine(): void {
             useCombatAnimationStore.getState().removeSlideKillGhost(death.unitId);
           }
         }
+        const reducedMotion = isReducedMotion();
+        if (visible && brandmarkDeaths.size > 0 && !reducedMotion) {
+          for (const death of presented) {
+            if (!brandmarkDeaths.has(death.unitId)) continue;
+            useCombatAnimationStore.getState().setUnitAnimation(death.unitId, {
+              type: 'TRANSFORM_TO_DEMON',
+              durationMs: ANIMATION.BRANDMARK_TRANSFORM_MS,
+            });
+          }
+          await wait(ANIMATION.BRANDMARK_TRANSFORM_MS);
+          for (const death of presented) {
+            if (brandmarkDeaths.has(death.unitId)) {
+              useCombatAnimationStore.getState().setUnitAnimation(death.unitId, null);
+            }
+          }
+        }
+        const brandmarkSpawnPositions: Position[] = [];
         for (const death of events) {
           if (!hasQueuedQorkBurst(death.unitId) && !appliedAtStart.has(death.unitId)) {
             const wasBrandmarked = brandmarkDeaths.has(death.unitId);
-            const reducedMotion = isReducedMotion();
-            if (visible && wasBrandmarked && !reducedMotion) {
-              useCombatAnimationStore.getState().setUnitAnimation(death.unitId, {
-                type: 'TRANSFORM_TO_DEMON',
-                durationMs: ANIMATION.BRANDMARK_TRANSFORM_MS,
-              });
-              await wait(ANIMATION.BRANDMARK_TRANSFORM_MS);
-            }
             useGameStore.getState().applyEvent(death, { silent: !visible });
             if (wasBrandmarked) {
               const pending = useGameStore.getState().pendingBrandmarkTransforms
@@ -1264,14 +1264,17 @@ export function useAnimationEngine(): void {
               }
               const spawnPosition = death.brandmarkSpawnPosition;
               if (visible && spawnPosition) {
+                brandmarkSpawnPositions.push(spawnPosition);
+                if (followsCamera && !samePosition(
+                  useAnimationStore.getState().cameraTarget,
+                  spawnPosition,
+                )) {
+                  useAnimationStore.getState().setCameraTarget(spawnPosition);
+                }
                 const spawnedId = useGameStore.getState().grid[spawnPosition.y]?.[spawnPosition.x]?.unitId;
                 const spawned = spawnedId ? useGameStore.getState().units[spawnedId] : undefined;
                 const spawnVisible = isTileRevealed(spawnPosition);
                 if (spawned?.type === UnitType.EMBER_DEMON && spawnVisible) {
-                  if (followsCamera && !samePosition(death.position, spawnPosition)) {
-                    await moveView(spawnPosition);
-                    await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
-                  }
                   if (!reducedMotion) {
                     useCombatAnimationStore.getState().setUnitAnimation(spawned.id, { type: 'RISE' });
                     useCombatAnimationStore.getState().addTileVfx({
@@ -1282,14 +1285,36 @@ export function useAnimationEngine(): void {
                       durationMs: ANIMATION.SPAWN_VFX_MS,
                     });
                     holdView(ANIMATION.SPAWN_VFX_MS + ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
-                    await wait(ANIMATION.SPAWN_VFX_MS);
-                    useCombatAnimationStore.getState().setUnitAnimation(spawned.id, null);
                   }
                 }
               }
-              if (visible) await wait(ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
             }
           }
+        }
+        if (visible && brandmarkSpawnPositions.length > 0) {
+          if (followsCamera) {
+            const focus = getRevealedCentroid(
+              brandmarkSpawnPositions,
+              isTileRevealed,
+              useAnimationStore.getState().cameraTarget,
+            );
+            if (!samePosition(useAnimationStore.getState().cameraTarget, focus)) {
+              await moveView(focus);
+              await wait(ANIMATION.CAMERA_MOVE_DURATION_MS);
+            }
+          }
+          if (!reducedMotion) {
+            await wait(ANIMATION.SPAWN_VFX_MS);
+            for (const death of presented) {
+              if (!brandmarkDeaths.has(death.unitId)) continue;
+              useCombatAnimationStore.getState().setUnitAnimation(death.unitId, null);
+            }
+            for (const position of brandmarkSpawnPositions) {
+              const spawnedId = useGameStore.getState().grid[position.y]?.[position.x]?.unitId;
+              if (spawnedId) useCombatAnimationStore.getState().setUnitAnimation(spawnedId, null);
+            }
+          }
+          await wait(ANIMATION.TRANSFORMATION_READABLE_PAUSE_MS);
         }
       };
 
@@ -2049,6 +2074,7 @@ export function useAnimationEngine(): void {
                 useCombatAnimationStore.getState().setUnitAnimation(se.unitId, null);
               }
               // Consume any following UNIT_DEATH for each splash-killed target
+              const splashDeaths: DeathEvent[] = [];
               for (const se of splashEvents) {
                 const { eventQueue: eq } = useAnimationStore.getState();
                 if (
@@ -2058,15 +2084,17 @@ export function useAnimationEngine(): void {
                 ) {
                   const deathEvt = eq[0] as Extract<GameEvent, { type: 'UNIT_DEATH' }>;
                   useAnimationStore.getState().shiftEvent();
-                  await resolveDeaths([deathEvt], visible);
+                  splashDeaths.push(deathEvt);
                   dyingIds.add(deathEvt.unitId);
                 }
               }
+              await resolveDeaths(splashDeaths, visible);
             } else if (splashEvents.length > 0) {
               // Not visible — apply silently and consume splash-kill UNIT_DEATH events
               for (const se of splashEvents) {
                 useGameStore.getState().applyEvent(se, { silent: true });
               }
+              const splashDeaths: DeathEvent[] = [];
               for (const se of splashEvents) {
                 const { eventQueue: eq } = useAnimationStore.getState();
                 if (
@@ -2076,10 +2104,11 @@ export function useAnimationEngine(): void {
                 ) {
                   const deathEvt = eq[0] as Extract<GameEvent, { type: 'UNIT_DEATH' }>;
                   useAnimationStore.getState().shiftEvent();
-                  applyDeath(deathEvt, visible);
+                  splashDeaths.push(deathEvt);
                   dyingIds.add(deathEvt.unitId);
                 }
               }
+              if (splashDeaths.length > 0) await resolveDeaths(splashDeaths, false);
             }
           }
 
@@ -2319,23 +2348,35 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for SPLASH_DAMAGE ──
         if (event.type === 'SPLASH_DAMAGE') {
-          useGameStore.getState().applyEvent(event, { silent: !visible });
-          if (visible) {
-            useCombatAnimationStore.getState().setUnitAnimation(event.unitId, { type: 'HIT' });
-            await wait(ANIMATION.HIT_SHAKE_DURATION_MS);
-            useCombatAnimationStore.getState().setUnitAnimation(event.unitId, null);
+          const splashEvents: Extract<GameEvent, { type: 'SPLASH_DAMAGE' }>[] = [event];
+          while (useAnimationStore.getState().eventQueue[0]?.type === 'SPLASH_DAMAGE') {
+            splashEvents.push(
+              useAnimationStore.getState().shiftEvent() as Extract<GameEvent, { type: 'SPLASH_DAMAGE' }>,
+            );
           }
-          // Consume any following UNIT_DEATH for this target
-          {
+          for (const splash of splashEvents) {
+            useGameStore.getState().applyEvent(splash, { silent: !visible });
+          }
+          if (visible) {
+            for (const splash of splashEvents) {
+              useCombatAnimationStore.getState().setUnitAnimation(splash.unitId, { type: 'HIT' });
+            }
+            await wait(ANIMATION.HIT_SHAKE_DURATION_MS);
+            for (const splash of splashEvents) {
+              useCombatAnimationStore.getState().setUnitAnimation(splash.unitId, null);
+            }
+          }
+          const splashDeaths: DeathEvent[] = [];
+          for (const splash of splashEvents) {
             const { eventQueue } = useAnimationStore.getState();
             if (eventQueue.length > 0) {
               const next = eventQueue[0];
-              if (next.type === 'UNIT_DEATH' && next.unitId === event.unitId) {
-                useAnimationStore.getState().shiftEvent();
-                await resolveDeaths([next], visible);
+              if (next.type === 'UNIT_DEATH' && next.unitId === splash.unitId) {
+                splashDeaths.push(useAnimationStore.getState().shiftEvent() as DeathEvent);
               }
             }
           }
+          if (splashDeaths.length > 0) await resolveDeaths(splashDeaths, visible);
           if (visible) await wait(ANIMATION.POST_ACTION_IDLE_MS);
           continue;
         }
@@ -2855,10 +2896,27 @@ export function useAnimationEngine(): void {
 
         // ── Special handling for standalone UNIT_DEATH (e.g. from lava) ──
         if (event.type === 'UNIT_DEATH') {
-          const lava = useGameStore.getState().grid[event.position.y]?.[event.position.x]?.isLava;
           const unit = useGameStore.getState().units[event.unitId];
           const brandmarked = unit?.tags.includes(UnitTag.BRANDMARKED) ?? false;
-          await resolveDeaths([event], visible && (!lava || brandmarked));
+          // A standalone batch is bounded by live adjacent UNIT_DEATH entries.
+          // Independent attack events remain separate queue beats.
+          const batch = [event];
+          while (true) {
+            const next = useAnimationStore.getState().eventQueue[0];
+            if (
+              next?.type !== 'UNIT_DEATH'
+              || hasQueuedQorkBurst(next.unitId)
+              || !useGameStore.getState().units[next.unitId]
+            ) break;
+            batch.push(useAnimationStore.getState().shiftEvent() as DeathEvent);
+          }
+          const batchIsLavaOnly = batch.every((death) => {
+            const isLava = useGameStore.getState().grid[death.position.y]?.[death.position.x]?.isLava;
+            const isBrandmarked = useGameStore.getState().units[death.unitId]
+              ?.tags.includes(UnitTag.BRANDMARKED) ?? false;
+            return isLava && !isBrandmarked;
+          });
+          await resolveDeaths(batch, visible && (!batchIsLavaOnly));
           ensureAlive();
           if (visible && !brandmarked) holdView(ANIMATION.CAMERA_RESULT_HOLD_MS);
           if (visible && !brandmarked && !resolvingScoutTrap) await wait(postActionDuration(event));

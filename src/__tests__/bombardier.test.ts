@@ -9,6 +9,8 @@ import {
 import {
   calculateCombatFromStats,
   getBatteryAttackBonus,
+  getPhalanxAttackBonus,
+  getPhalanxDefenseBonus,
   resolveAttack,
   resolveAttackOnBuilding,
   unitToCombatant,
@@ -25,6 +27,7 @@ import {
   UnitType,
 } from '../types';
 import type { Building, GameState, GameStats, Tile, Unit } from '../types';
+import { getHealTargets, isHealSuppressedByCorruption } from '../unitActions';
 
 function makeTile(x: number, y: number, overrides: Partial<Tile> = {}): Tile {
   return {
@@ -256,6 +259,64 @@ describe('SP-17s Bombardier (spec_17) — BATTERY', () => {
     state.grid[attacker.position.y][attacker.position.x].status = TileStatus.CORRUPTED;
 
     expect(getBatteryAttackBonus(state, attacker)).toBe(0);
+  });
+
+  it('uses Phalanx only when its owner is active and lets clean providers aid corrupted recipients', () => {
+    const guard = makeUnit('guard', UnitType.GUARD, Faction.PLAYER, 4, 4, [UnitTag.PHALANX]);
+    const ally = makeUnit('ally', UnitType.SWORDSMAN, Faction.PLAYER, 5, 4);
+    const recipient = makeUnit('recipient', UnitType.SWORDSMAN, Faction.PLAYER, 4, 5);
+    const state = makeState([guard, ally, recipient]);
+
+    expect(getPhalanxAttackBonus(state, guard)).toBe(
+      2 * ABILITIES.PHALANX_ATTACK_BONUS_PER_ALLY,
+    );
+    expect(getPhalanxDefenseBonus(state, recipient)).toBe(
+      ABILITIES.PHALANX_DEFENSE_BONUS_PER_CARRIER,
+    );
+
+    state.grid[recipient.position.y][recipient.position.x].status = TileStatus.CORRUPTED;
+    expect(getPhalanxDefenseBonus(state, recipient)).toBe(
+      ABILITIES.PHALANX_DEFENSE_BONUS_PER_CARRIER,
+    );
+
+    state.grid[guard.position.y][guard.position.x].status = TileStatus.CORRUPTED;
+    expect(getPhalanxAttackBonus(state, guard)).toBe(0);
+    expect(getPhalanxDefenseBonus(state, recipient)).toBe(0);
+
+    state.grid[guard.position.y][guard.position.x].status = null;
+    state.grid[ally.position.y][ally.position.x].status = TileStatus.CORRUPTED;
+    state.grid[recipient.position.y][recipient.position.x].status = null;
+    expect(getPhalanxAttackBonus(state, guard)).toBe(
+      ABILITIES.PHALANX_ATTACK_BONUS_PER_ALLY,
+    );
+    expect(getPhalanxAttackBonus(state, ally)).toBe(0);
+  });
+
+  it('counts only clean adjacent allies for Battery and keeps owner suppression separate', () => {
+    const attacker = makeUnit('battery', UnitType.SIEGE, Faction.PLAYER, 4, 4, [UnitTag.BATTERY]);
+    const cleanAlly = makeUnit('clean', UnitType.SWORDSMAN, Faction.PLAYER, 5, 4);
+    const corruptedAlly = makeUnit('corrupted', UnitType.GUARD, Faction.PLAYER, 4, 5);
+    const state = makeState([attacker, cleanAlly, corruptedAlly]);
+    state.grid[corruptedAlly.position.y][corruptedAlly.position.x].status = TileStatus.CORRUPTED;
+
+    expect(getBatteryAttackBonus(state, attacker))
+      .toBe(ABILITIES.SIEGE_BATTERY_ATK_PER_ADJACENT);
+    state.grid[attacker.position.y][attacker.position.x].status = TileStatus.CORRUPTED;
+    expect(getBatteryAttackBonus(state, attacker)).toBe(0);
+    expect(getBatteryAttackBonus(state, cleanAlly)).toBe(0);
+  });
+
+  it('keeps Patch Up suppression on the provider, not a corrupted recipient', () => {
+    const healer = makeUnit('healer', UnitType.SCOUT, Faction.PLAYER, 4, 4, [UnitTag.PATCHUP]);
+    const recipient = makeUnit('recipient', UnitType.SWORDSMAN, Faction.PLAYER, 5, 4);
+    recipient.stats.currentHp -= 1;
+    const state = makeState([healer, recipient]);
+    state.grid[recipient.position.y][recipient.position.x].status = TileStatus.CORRUPTED;
+
+    expect(isHealSuppressedByCorruption(state, healer.id)).toBe(false);
+    expect(getHealTargets(state, healer.id)).toContain(recipient.id);
+    state.grid[healer.position.y][healer.position.x].status = TileStatus.CORRUPTED;
+    expect(isHealSuppressedByCorruption(state, healer.id)).toBe(true);
   });
 
   it('applies the derived BATTERY bonus during unit attacks without storing it in attack stats', () => {

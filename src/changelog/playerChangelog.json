@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.139.12",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Blood Rush aids new recruits",
+    "text": "Newly recruited units can now use only the actions Blood Rush restores to them."
+  },
+  {
+    "version": "0.139.10",
+    "date": "2026-12-25",
+    "category": "fixed",
+    "title": "Blood Rush and trade",
+    "text": "Blood Rush can restore an ally's spent trade action, letting eligible units trade again without restoring other spent actions."
+  },
+  {
+    "version": "0.139.9",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Mage trade lock",
+    "text": "Mages who complete a Market transaction can no longer cast spells until their next turn."
+  },
+  {
+    "version": "0.139.8",
+    "date": "2026-12-24",
+    "category": "fixed",
+    "title": "Combat abilities",
+    "text": "Knockback works diagonally, corruption suppresses the right abilities, and Riders can strike foes revealed by their advance."
+  },
+  {
+    "version": "0.139.7",
+    "date": "2026-12-24",
+    "category": "changed",
+    "title": "Simultaneous deaths",
+    "text": "Units killed together now begin and finish their death animations as one group."
+  },
+  {
     "version": "0.139.6",
     "date": "2026-12-24",
     "category": "changed",
