@@ -83,6 +83,7 @@ import { appendChunk, deleteTurnsAfter, getTraceCheckpoint, getTraceIndexSeed, r
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { processInfestedFactionTurn, resolveInfestedDeath } from './infestedSystem';
 import { processCorruptedQorkDrain } from './corruptedQorkSystem';
+import { hasRecruitmentActionLock, isRecruitmentActionAllowed } from './recruitmentActionLock';
 import type { GameplayResourceTransaction } from './aiTrace';
 import {
   recordCapturedGameplayResourceTransactions,
@@ -2107,6 +2108,11 @@ export const useGameStore = create<GameStore>()(
         const attacker = state.units[attackerId];
         const defender = state.units[targetId];
         if (!attacker || !defender) return;
+        if (
+          state.phase === GamePhase.PLAYER_TURN
+          && attacker.faction === Faction.PLAYER
+          && !isRecruitmentActionAllowed(attacker, 'attack')
+        ) return;
 
         const attackerPosition = { x: attacker.position.x, y: attacker.position.y };
         const defenderPosition = { x: defender.position.x, y: defender.position.y };
@@ -2285,6 +2291,11 @@ export const useGameStore = create<GameStore>()(
         const attacker = state.units[attackerId];
         const building = state.buildings[buildingId];
         if (!attacker || !building) return;
+        if (
+          state.phase === GamePhase.PLAYER_TURN
+          && attacker.faction === Faction.PLAYER
+          && hasRecruitmentActionLock(attacker)
+        ) return;
 
         const attackerPosition = { x: attacker.position.x, y: attacker.position.y };
         const buildingPosition = { x: building.position.x, y: building.position.y };
@@ -2616,6 +2627,8 @@ export const useGameStore = create<GameStore>()(
     constructBuilding: (unitId: string, tilePos: Position, buildingType: BuildingType) => {
       const resourceTransactions: Array<Omit<GameplayResourceTransaction, 'id' | 'phase' | 'actionId'>> = [];
       set((state) => {
+        const unit = state.units[unitId];
+        if (unit && !isRecruitmentActionAllowed(unit, 'construct')) return;
         constructBuildingLogic(state, unitId, tilePos, buildingType, resourceTransactions);
         updateDiscovery(state);
         checkGameConditions(state);
@@ -2633,6 +2646,8 @@ export const useGameStore = create<GameStore>()(
 
     convertBuilding: (unitId: string, newBuildingType: BuildingType) => {
       set((state) => {
+        const unit = state.units[unitId];
+        if (unit && !isRecruitmentActionAllowed(unit, 'construct')) return;
         convertBuildingLogic(state, unitId, newBuildingType);
         updateDiscovery(state);
         checkGameConditions(state);
@@ -4307,6 +4322,7 @@ export const useGameStore = create<GameStore>()(
           }
           for (const unit of Object.values(draft.units)) {
             if (unit.faction === Faction.PLAYER) {
+              delete unit.recruitmentActionGrants;
               unit.hasMovedThisTurn = false;
               unit.hasAttackedThisTurn = false;
               unit.spellsCastThisTurn = 0;

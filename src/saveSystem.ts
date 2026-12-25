@@ -16,6 +16,7 @@ import type { Difficulty } from './types';
 import { getGrantedTags, revokeTagStatEffects } from './techSystem';
 import { getTagsFromActiveSpecialists } from './specialistSystem';
 import { clearStaleTileUnitRefs } from './saveRepair';
+import { isRecruitmentAction } from './recruitmentActionLock';
 import type { TraceCheckpoint } from './aiTrace';
 
 // ============================================================================
@@ -185,6 +186,17 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
       for (const unit of Object.values(s.units) as Array<unknown>) {
         const u = unit as Record<string, unknown>;
         if (u && typeof u.id === 'string') {
+          if ('recruitmentActionGrants' in u) {
+            const grants = u.recruitmentActionGrants;
+            const validGrants = grants !== null
+              && typeof grants === 'object'
+              && !Array.isArray(grants)
+              && Number.isInteger((grants as Record<string, unknown>).turn)
+              && (grants as Record<string, unknown>).turn === s.turn
+              && Array.isArray((grants as Record<string, unknown>).actions)
+              && ((grants as Record<string, unknown>).actions as unknown[]).every(isRecruitmentAction);
+            if (!validGrants) delete u.recruitmentActionGrants;
+          }
           if (typeof u.distractionDefPenalty !== 'number') u.distractionDefPenalty = 0;
           if (typeof u.lastMovedTurn !== 'number') u.lastMovedTurn = 0;
           if (typeof u.recruitedOnTurn !== 'number') u.recruitedOnTurn = 0;

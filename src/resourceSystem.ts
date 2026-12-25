@@ -1745,7 +1745,7 @@ export function recruitUnit(
     }, resourceTransactions);
   }
 
-  // Spawn the unit immediately, but flag it as having used all actions this turn
+  // Spawn the unit immediately, but keep non-READY recruits action-locked this turn.
   const unitId = generateUnitId();
   const baseTags: UnitTag[] = [...(UNIT_DEFINITIONS[unitType]?.tags ?? [])];
   // Add any tags granted by unlocked techs
@@ -1797,13 +1797,13 @@ export function recruitUnit(
       attackRange: UNIT_DEFINITIONS[unitType].attackRange,
     },
     tags: spawnTags,
-    hasMovedThisTurn: !isReady,
-    hasAttackedThisTurn: !isReady,
-    hasCapturedThisTurn: !isReady,
+    hasMovedThisTurn: false,
+    hasAttackedThisTurn: false,
+    hasCapturedThisTurn: false,
     hasTradedThisTurn: false,
-    hasConstructedThisTurn: !isReady,
-    hasDestroyedThisTurn: !isReady,
-    hasConsumedGravestoneThisTurn: !isReady,
+    hasConstructedThisTurn: false,
+    hasDestroyedThisTurn: false,
+    hasConsumedGravestoneThisTurn: false,
     spellsCastThisTurn: 0,
     hasUsedPostAttackMoveThisTurn: false,
     bloodlustAttackAvailable: false,
@@ -1813,6 +1813,7 @@ export function recruitUnit(
     pinnedUntilTurn: 0,
     distractionDefPenalty: 0,
     recruitedOnTurn: state.turn,
+    ...(!isReady ? { recruitmentActionGrants: { turn: state.turn, actions: [] } } : {}),
     // Crystal Drake is life-bound to the Crystal Cave that summoned it.
     // The shared `cleanupRoostedUnits` hook removes the drake whenever the
     // cave is removed from state.buildings (lava/capture/conversion/etc.).

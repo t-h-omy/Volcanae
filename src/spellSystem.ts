@@ -45,6 +45,7 @@ import { cannotBeHealed, cannotTrade, isMageUnit, isMech } from './unitTraits';
 import { getRemainingActions } from './unitActions';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 import { applyGraveZone } from './graveZoneSystem';
+import { isRecruitmentActionAllowed } from './recruitmentActionLock';
 
 const BLOOD_RUSH_ADJACENT_OFFSETS: readonly [number, number][] = [
   [-1, -1], [0, -1], [1, -1],
@@ -151,6 +152,7 @@ export function canUnitCast(
   state: GameState | Draft<GameState>,
 ): boolean {
   if (!isMageUnit(unit)) return false;
+  if (!isRecruitmentActionAllowed(unit, 'cast')) return false;
   if ((unit.spellsCastThisTurn ?? 0) >= getMageCastBudget(state, unit)) return false;
   if (unit.hasAttackedThisTurn) return false;
   if (unit.hasCapturedThisTurn) return false;

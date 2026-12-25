@@ -549,6 +549,8 @@ export interface UnitStats {
 }
 
 /** A unit in the game */
+export type RecruitmentAction = 'move' | 'attack' | 'capture' | 'construct' | 'cast' | 'trade';
+
 export interface Unit {
   id: string;
   type: UnitType;
@@ -623,6 +625,7 @@ export interface Unit {
    * Used to apply the exhausted visual filter to freshly recruited units.
    */
   recruitedOnTurn?: number;
+  recruitmentActionGrants?: { turn: number; actions: RecruitmentAction[] };
   /** Crystal Khyron: true while its RESONANCE tag is active (set by a resonance trigger). */
   resonanceActive?: boolean;
   /** Remaining temporary HP granted by Stone Skin. */

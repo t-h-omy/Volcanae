@@ -6,7 +6,7 @@
 
 import type { Unit, Building, GameState, Tile, Position } from './types';
 import type { Draft } from 'immer';
-import { BuildingType, Faction, UnitTag, UnitType, TileType, TileStatus, DestroyBehavior } from './types';
+import { BuildingType, Faction, GamePhase, UnitTag, UnitType, TileType, TileStatus, DestroyBehavior } from './types';
 import { isHoldGroundActive } from './techAbilityRules';
 import { useFloaterStore } from './floaterStore';
 import type { GameEvent } from './gameEvents';
@@ -26,6 +26,7 @@ import { getBridgeAt } from './bridgeSystem';
 import { resolveSlide } from './movementSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
 import { applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn, isAttackableEnemyBuilding } from './unitActions';
+import { hasRecruitmentActionLock, isRecruitmentActionAllowed } from './recruitmentActionLock';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
@@ -1166,6 +1167,12 @@ export function resolveAttack(
   suppressFloaters?: boolean,
   outEvents?: GameEvent[],
 ): UnitAttackResult | undefined {
+  const attacker = state.units[attackerId];
+  if (
+    state.phase === GamePhase.PLAYER_TURN
+    && attacker?.faction === Faction.PLAYER
+    && !isRecruitmentActionAllowed(attacker, 'attack')
+  ) return undefined;
   const sourceFaction = state.units[attackerId]?.faction;
   const preexistingDeadIds = new Set(
     Object.values(state.units).filter((unit) => unit.stats.currentHp <= 0).map((unit) => unit.id),
@@ -2346,6 +2353,12 @@ export function resolveAttackOnBuilding(
   suppressFloaters?: boolean,
   outEvents?: GameEvent[],
 ): UnitBuildingAttackDamage | undefined {
+  const attacker = state.units[attackerId];
+  if (
+    state.phase === GamePhase.PLAYER_TURN
+    && attacker?.faction === Faction.PLAYER
+    && hasRecruitmentActionLock(attacker)
+  ) return undefined;
   const damage = resolveAttackOnBuildingInner(state, attackerId, buildingId, suppressFloaters, outEvents);
   applyPendingAssimilations(state);
   return damage;
