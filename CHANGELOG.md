@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.10 - Blood Rush trade
+
+Blood Rush can now restore an ally's spent trade action, allowing an eligible unit to trade again without restoring any other spent actions.
+
 ### v0.139.9 - Mage trade lock
 
 Mages who complete a Market transaction can no longer cast during the same turn, and spell-target mode now respects that spent action.

@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.10",
+    "date": "2026-12-25",
+    "category": "fixed",
+    "title": "Blood Rush and trade",
+    "text": "Blood Rush can restore an ally's spent trade action, letting eligible units trade again without restoring other spent actions."
+  },
+  {
     "version": "0.139.9",
     "date": "2026-12-24",
     "category": "fixed",

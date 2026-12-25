@@ -9,7 +9,6 @@ import { createMarket } from '../marketSystem';
 import { useGameStore } from '../gameStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useShockwaveStore } from '../shockwaveStore';
-import { useMarketPanelStore } from '../marketPanelStore';
 import { BuildingType, Faction, GamePhase, SpellId, TileStatus, TileType, UnitTag, UnitType } from '../types';
 import type { GameState, Position, Unit } from '../types';
 
