@@ -5167,6 +5167,15 @@ export const useGameStore = create<GameStore>()(
               }
               // DestroyBehavior.NONE / RESOURCE: no ruin — terrain is restored naturally
             }
+            const capturingUnit = event.capturingUnitId
+              ? state.units[event.capturingUnitId]
+              : undefined;
+            if (
+              capturingUnit?.faction === Faction.ENEMY
+              && Number.isFinite(event.capturingUnitXp)
+            ) {
+              capturingUnit.xp = Math.max(capturingUnit.xp, event.capturingUnitXp!);
+            }
             // XP floater for the capturing unit.
             if (event.xpGained) {
               useFloaterStore.getState().addFloater({

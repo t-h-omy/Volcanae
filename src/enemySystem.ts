@@ -3382,6 +3382,8 @@ function executeAction(
               newFaction: currentUnit.faction,
               buildingType: capturedType,
               xpGained: XP.CAPTURE_BUILDING,
+              capturingUnitId: currentUnit.id,
+              capturingUnitXp: state.units[currentUnit.id]?.xp,
             });
             // Emit drake deaths after the cave's own event so narrative order is correct.
             for (const death of roosted) {

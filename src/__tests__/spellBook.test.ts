@@ -17,7 +17,7 @@ describe('Mage Spell Book UI contract', () => {
   it('starts closed and resets on unit selection or turn changes', () => {
     expect(bottomBar).toContain('const [isSpellBookOpen, setIsSpellBookOpen] = useState(false)');
     expect(bottomBar).toContain('useLayoutEffect(() => {');
-    expect(bottomBar).toMatch(/setIsSpellBookOpen\(false\);\s*\}, \[selectedUnitId, turn\]\)/);
+    expect(bottomBar).toMatch(/setIsSpellBookOpen\(false\);\s*\}, \[selectedUnitId, turn, phase\]\)/);
     expect(selectedPanel).toContain('spellBookOpen: boolean');
     expect(selectedPanel).toContain('aria-expanded={spellBookOpen}');
     expect(selectedPanel).toContain('{spellBookOpen && (');
@@ -50,7 +50,8 @@ describe('Mage Spell Book UI contract', () => {
     expect(mobileStyles).toContain('.hud-spell-book-options {');
     const listRule = mobileStyles.match(/\.hud-spell-book-options \{([^}]*)\}/)?.[1] ?? '';
     expect(listRule).toContain('max-height: 215px');
-    const fullListRule = HUD_CSS.match(/\.hud-spell-book-options \{([^}]*)\}/)?.[1] ?? '';
+    const fullListRuleStart = HUD_CSS.lastIndexOf('.hud-spell-book-options {');
+    const fullListRule = HUD_CSS.slice(fullListRuleStart, HUD_CSS.indexOf('}', fullListRuleStart));
     expect(fullListRule).toContain('overflow-y: auto');
     expect(fullListRule).toContain('overscroll-behavior: contain');
     expect(fullListRule).toContain('touch-action: pan-y');

@@ -3950,13 +3950,14 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
   const constructionFocusActive =
     isConstructionExpanded && !!selectedUnit && showConstruction && !cavePopupActive && !isHintBlocking;
   const spellBookFocusActive =
-    isSpellBookOpen && !!selectedUnit && isMageUnit(selectedUnit) && !cavePopupActive && !isHintBlocking;
+    isSpellBookOpen && phase === GamePhase.PLAYER_TURN && !!selectedUnit
+    && isMageUnit(selectedUnit) && !cavePopupActive && !isHintBlocking;
 
   useBackDismiss(() => setIsSpellBookOpen(false), BACK_PRIORITY.SPELL_BOOK, spellBookFocusActive);
 
   useLayoutEffect(() => {
     setIsSpellBookOpen(false);
-  }, [selectedUnitId, turn]);
+  }, [selectedUnitId, turn, phase]);
 
   // Auto-open cave screams popup at start of player's turn if a previously
   // selected unit is still standing on an unresolved cave mountain tile.

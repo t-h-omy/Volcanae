@@ -14,8 +14,9 @@
 import { describe, it, expect } from 'vitest';
 import { produce } from 'immer';
 import { UnitType, Faction, GamePhase, UnitTag, TileType } from '../types';
-import type { GameState, Unit, Tile, GameStats } from '../types';
-import { UNIT_DEFINITIONS, XP, LEVEL_UP_VALUES, POPULATION, TRAINING, MAGE } from '../gameConfig';
+import { BuildingType } from '../types';
+import type { Building, GameState, Unit, Tile, GameStats } from '../types';
+import { BUILDING_DEFINITIONS, UNIT_DEFINITIONS, XP, LEVEL_UP_VALUES, POPULATION, TRAINING, MAGE } from '../gameConfig';
 import {
   computeLevelFromXp,
   canGrantXp,
@@ -27,6 +28,7 @@ import {
 import { applyTagStatEffects, revokeTagStatEffects } from '../techSystem';
 import { applyUnitDamage } from '../unitDamage';
 import { useGameStore } from '../gameStore';
+import { initiateCapture } from '../captureSystem';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -354,6 +356,58 @@ describe('enemy XP progression simulation boundaries', () => {
     });
 
     expect(resolved.units[unit.id].level).toBe(2);
+  });
+
+  it('replays enemy capture XP before its resulting level-up without applying the floater delta twice', () => {
+    const position = { x: 2, y: 2 };
+    const xpToLevelTwo = UNIT_DEFINITIONS[UnitType.LAVA_GRUNT].levelUp[0].xpRequired;
+    const enemy = makeEnemyUnit(
+      UnitType.LAVA_GRUNT,
+      position.x,
+      position.y,
+      xpToLevelTwo - XP.CAPTURE_BUILDING,
+    );
+    const building = {
+      id: 'captured-barracks',
+      type: BuildingType.BARRACKS,
+      faction: Faction.PLAYER,
+      position,
+      destroyBehavior: BUILDING_DEFINITIONS.BARRACKS.destroyBehavior,
+    } as Building;
+    const state = makeState([enemy]);
+    state.buildings[building.id] = building;
+    state.grid[position.y][position.x].buildingId = building.id;
+    const levelEvents: import('../gameEvents').GameEvent[] = [];
+    const resolved = produce(state, (draft) => {
+      initiateCapture(draft, enemy.id, building.id, true);
+      processEnemyLevelUpsAtActionBoundary(draft, [enemy.id], levelEvents);
+    });
+    const levelEvent = levelEvents[0];
+    expect(levelEvent?.type).toBe('UNIT_LEVEL_UP');
+    if (!levelEvent || levelEvent.type !== 'UNIT_LEVEL_UP') return;
+
+    useGameStore.setState({
+      units: { [enemy.id]: { ...enemy, stats: { ...enemy.stats } } },
+      buildings: { [building.id]: building },
+      grid: state.grid,
+    });
+    useGameStore.getState().applyEvent({
+      type: 'BUILDING_CAPTURE',
+      buildingId: building.id,
+      position,
+      newFaction: Faction.ENEMY,
+      buildingType: building.type,
+      xpGained: XP.CAPTURE_BUILDING,
+      capturingUnitId: enemy.id,
+      capturingUnitXp: resolved.units[enemy.id].xp,
+    });
+    expect(useGameStore.getState().units[enemy.id].xp).toBe(resolved.units[enemy.id].xp);
+
+    useGameStore.getState().applyEvent(levelEvent);
+    const replayed = useGameStore.getState().units[enemy.id];
+    expect(replayed.xp).toBe(resolved.units[enemy.id].xp);
+    expect(replayed.level).toBe(resolved.units[enemy.id].level);
+    expect(replayed.stats).toEqual(resolved.units[enemy.id].stats);
   });
 
   it('does not resurrect a dead or removed unit when replaying a level-up event', () => {

@@ -143,6 +143,8 @@ export type GameEvent =
       newFaction: Faction;
       buildingType: BuildingType;
       xpGained?: number | null;
+      capturingUnitId?: string;
+      capturingUnitXp?: number;
     }
   | {
       type: 'EXPLOSION';
