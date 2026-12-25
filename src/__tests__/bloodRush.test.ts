@@ -2,13 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
-import { canUnitCast, castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
-import { canUnitCapture, getRemainingActions } from '../unitActions';
+import { canUnitCast, castSpell, explainInvalidSpellTarget, getValidSpellTargets, registerSpellCast } from '../spellSystem';
+import { canUnitCapture, canUnitTrade, getRemainingActions } from '../unitActions';
 import { generateInitialGameState } from '../mapGenerator';
+import { createMarket } from '../marketSystem';
 import { useGameStore } from '../gameStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useShockwaveStore } from '../shockwaveStore';
-import { BuildingType, Faction, GamePhase, SpellId, TileType, UnitTag, UnitType } from '../types';
+import { useMarketPanelStore } from '../marketPanelStore';
+import { BuildingType, Faction, GamePhase, SpellId, TileStatus, TileType, UnitTag, UnitType } from '../types';
 import type { GameState, Position, Unit } from '../types';
 
 function makeUnit(
@@ -55,6 +57,7 @@ function makeUnit(
 
 function makeState(units: Unit[]): GameState {
   const state = generateInitialGameState();
+  state.turn = 1;
   state.phase = GamePhase.PLAYER_TURN;
   state.units = Object.fromEntries(units.map((unit) => [unit.id, unit]));
   state.grid = state.grid.map((row) => row.map((tile) => ({
@@ -69,12 +72,14 @@ function makeState(units: Unit[]): GameState {
   })));
   for (const unit of units) state.grid[unit.position.y][unit.position.x].unitId = unit.id;
   state.unlockedSpells = [SpellId.BLOOD_RUSH];
-  state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST;
+  state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST * 3;
   return state;
 }
 
 function cast(state: GameState, target: Unit, recipients?: Position[]) {
   const mage = Object.values(state.units).find((unit) => unit.type === UnitType.EMBER_CULTIST)!;
+  expect(canUnitCast(mage, state)).toBe(true);
+  expect(getValidSpellTargets(state, mage.id, SpellId.BLOOD_RUSH)).toContainEqual(target.position);
   return produce(state, (draft) => {
     expect(castSpell(draft, mage.id, SpellId.BLOOD_RUSH, target.position, undefined, recipients)).toBe(true);
   });
@@ -150,6 +155,7 @@ describe('getRemainingActions', () => {
       capture: true,
       construct: true,
       cast: false,
+      trade: true,
     });
 
     built.hasMovedThisTurn = true;
@@ -181,9 +187,58 @@ describe('getRemainingActions', () => {
     mage.spellsCastThisTurn = MAGE.SPELLS_PER_TURN;
     expect(getRemainingActions(state, mage).cast).toBe(false);
   });
+
+  it('reports trade only when the unit can still trade, without requiring a Market', () => {
+    const trader = makeUnit('trader', UnitType.GUARD, { x: 3, y: 3 });
+    const state = makeState([trader]);
+    expect(getRemainingActions(state, trader).trade).toBe(true);
+    expect(canUnitTrade(trader, state.turn)).toBe(true);
+
+    trader.hasTradedThisTurn = true;
+    expect(getRemainingActions(state, trader).trade).toBe(false);
+    trader.hasTradedThisTurn = false;
+    trader.hasMovedThisTurn = true;
+    expect(getRemainingActions(state, trader).trade).toBe(false);
+    trader.hasMovedThisTurn = false;
+    trader.lastMovedTurn = state.turn;
+    expect(getRemainingActions(state, trader).trade).toBe(false);
+
+    const summoned = makeUnit('summoned-trader', UnitType.GUARD, { x: 4, y: 3 }, [UnitTag.SUMMONED]);
+    const mech = makeUnit('mech-trader', UnitType.GUARD, { x: 5, y: 3 }, [UnitTag.MECH]);
+    expect(getRemainingActions(makeState([summoned]), summoned).trade).toBe(false);
+    expect(getRemainingActions(makeState([mech]), mech).trade).toBe(false);
+  });
 });
 
 describe('Blood Rush', () => {
+  function addMarketForUnit(state: GameState, unit: Unit) {
+    const position = { ...unit.position };
+    for (const [id, building] of Object.entries(state.buildings)) {
+      if (building.position.x === position.x && building.position.y === position.y) {
+        delete state.buildings[id];
+      }
+    }
+    const market = createMarket(null, position);
+    market.marketResourceSlots = [{
+      give: { currency: 'WOOD', amount: 1 },
+      gain: { currency: 'IRON', amount: 1 },
+    }];
+    market.marketOffersInitialized = true;
+    state.buildings[market.id] = market;
+    state.grid[position.y][position.x].buildingId = market.id;
+    state.resources = { iron: 100, wood: 100 };
+    return market;
+  }
+
+  function makeTradeOnlyDonor() {
+    const donor = makeUnit('trade-donor', UnitType.GUARD, { x: 5, y: 5 });
+    donor.hasAttackedThisTurn = true;
+    donor.hasCapturedThisTurn = true;
+    donor.hasConstructedThisTurn = true;
+    donor.hasDestroyedThisTurn = true;
+    return donor;
+  }
+
   it('restores only the sacrifice move that remains and affects all own neighboring units', () => {
     const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
     const sacrifice = makeUnit('sacrifice', UnitType.GUARD, { x: 5, y: 5 });
@@ -252,6 +307,114 @@ describe('Blood Rush', () => {
       .toBe('reason.spell.bloodRushMech');
     expect(explainInvalidSpellTarget(state, caster.id, SpellId.BLOOD_RUSH, spent.position)?.key)
       .toBe('reason.spell.bloodRushNoAction');
+  });
+
+  it('accepts an unspent trader away from a Market and rejects one whose trade is spent', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const state = makeState([caster, donor]);
+    expect(getValidSpellTargets(state, caster.id, SpellId.BLOOD_RUSH)).toContainEqual(donor.position);
+    expect(explainInvalidSpellTarget(state, caster.id, SpellId.BLOOD_RUSH, donor.position)).toBeNull();
+
+    donor.hasTradedThisTurn = true;
+    expect(getRemainingActions(state, donor).trade).toBe(false);
+    expect(getValidSpellTargets(state, caster.id, SpellId.BLOOD_RUSH)).toContainEqual(donor.position);
+    const recipient = makeUnit('traded-recipient', UnitType.GUARD, { x: 4, y: 5 });
+    recipient.hasTradedThisTurn = true;
+    state.units[recipient.id] = recipient;
+    state.grid[recipient.position.y][recipient.position.x].unitId = recipient.id;
+    const afterSpentDonor = cast(state, donor);
+    expect(afterSpentDonor.units[recipient.id]?.hasTradedThisTurn).toBe(true);
+  });
+
+  it('restores only trade for an already-traded Mage, who can trade again and is cast-locked after success', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const recipient = makeUnit('recipient-mage', UnitType.CRYSTAL_MAGE, { x: 6, y: 5 });
+    recipient.hasTradedThisTurn = true;
+    const state = makeState([caster, donor, recipient]);
+    state.unlockedSpells = [SpellId.FROSTCRAFT];
+    state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST;
+    const market = addMarketForUnit(state, recipient);
+    const after = cast(state, donor);
+
+    const restoredMage = after.units[recipient.id]!;
+    expect(restoredMage.hasTradedThisTurn).toBe(false);
+    expect(canUnitTrade(restoredMage, after.turn)).toBe(true);
+    expect(restoredMage.hasMovedThisTurn).toBe(false);
+    expect(restoredMage.hasAttackedThisTurn).toBe(false);
+
+    useGameStore.setState(after);
+    useGameStore.getState().openMarket(recipient.id, market.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
+    const tradedState = useGameStore.getState();
+    expect(tradedState.units[recipient.id]?.hasTradedThisTurn).toBe(true);
+    expect(canUnitCast(tradedState.units[recipient.id]!, tradedState)).toBe(false);
+  });
+
+  it('lets a restored Mage cast on a separate fixture without changing other action state', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const recipient = makeUnit('recipient-mage', UnitType.CRYSTAL_MAGE, { x: 6, y: 5 });
+    recipient.hasTradedThisTurn = true;
+    const state = makeState([caster, donor, recipient]);
+    state.unlockedSpells = [SpellId.BLOOD_RUSH, SpellId.FROSTCRAFT];
+    state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST;
+    const waterPosition = { x: 6, y: 4 };
+    state.grid[waterPosition.y][waterPosition.x].terrainType = TileType.WATER;
+    const after = cast(state, donor);
+
+    const restoredMage = after.units[recipient.id]!;
+    expect(restoredMage.hasTradedThisTurn).toBe(false);
+    expect(restoredMage.hasMovedThisTurn).toBe(false);
+    expect(restoredMage.hasAttackedThisTurn).toBe(false);
+    expect(restoredMage.spellsCastThisTurn).toBe(0);
+    expect(canUnitCast(restoredMage, after)).toBe(true);
+    expect(getValidSpellTargets(after, restoredMage.id, SpellId.FROSTCRAFT)).toContainEqual(waterPosition);
+    const afterFrostcraft = produce(after, (draft) => {
+      const mage = draft.units[recipient.id]!;
+      expect(castSpell(draft, mage.id, SpellId.FROSTCRAFT, waterPosition)).toBe(true);
+      registerSpellCast(mage);
+    });
+    expect(afterFrostcraft.units[recipient.id]?.spellsCastThisTurn).toBe(1);
+    expect(afterFrostcraft.grid[waterPosition.y][waterPosition.x]?.status).toBe(TileStatus.FROZEN);
+  });
+
+  it('does not restore trade for ineligible recipients or clear a real trade lock for cast-only transfer', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('cast-donor', UnitType.NECROMANCER, { x: 5, y: 5 });
+    donor.hasMovedThisTurn = true;
+    donor.hasAttackedThisTurn = true;
+    donor.spellsCastThisTurn = MAGE.SPELLS_PER_TURN - 1;
+    const tradedMage = makeUnit('traded-mage', UnitType.CRYSTAL_MAGE, { x: 6, y: 5 });
+    tradedMage.hasTradedThisTurn = true;
+    tradedMage.spellsCastThisTurn = 0;
+    const summoned = makeUnit('summoned-recipient', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.SUMMONED]);
+    const mech = makeUnit('mech-recipient', UnitType.GUARD, { x: 6, y: 4 }, [UnitTag.MECH]);
+    summoned.hasTradedThisTurn = true;
+    mech.hasTradedThisTurn = true;
+    const state = makeState([caster, donor, tradedMage, summoned, mech]);
+    const after = cast(state, donor);
+
+    expect(after.units[tradedMage.id]?.hasTradedThisTurn).toBe(true);
+    expect(after.units[tradedMage.id]?.spellsCastThisTurn).toBe(0);
+    expect(canUnitCast(after.units[tradedMage.id]!, after)).toBe(false);
+    expect(after.units[summoned.id]?.hasTradedThisTurn).toBe(true);
+    expect(after.units[mech.id]?.hasTradedThisTurn).toBe(true);
+  });
+
+  it('does not replenish an exhausted Mage cast budget when trade is restored', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const recipient = makeUnit('recipient-mage', UnitType.CRYSTAL_MAGE, { x: 6, y: 5 });
+    recipient.hasTradedThisTurn = true;
+    recipient.spellsCastThisTurn = MAGE.SPELLS_PER_TURN;
+    const state = makeState([caster, donor, recipient]);
+    const after = cast(state, donor);
+
+    expect(after.units[recipient.id]?.hasTradedThisTurn).toBe(false);
+    expect(after.units[recipient.id]?.spellsCastThisTurn).toBe(MAGE.SPELLS_PER_TURN);
+    expect(canUnitCast(after.units[recipient.id]!, after)).toBe(false);
   });
 
   it('restores Mage casts, including after movement, and lets the caster receive the cast', () => {

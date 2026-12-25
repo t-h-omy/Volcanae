@@ -41,7 +41,7 @@ import { ANIMATION } from '../config/animation';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import type { GameEvent } from './gameEvents';
 import { castMagePortalPair, cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
-import { cannotBeHealed, isMageUnit, isMech } from './unitTraits';
+import { cannotBeHealed, cannotTrade, isMageUnit, isMech } from './unitTraits';
 import { getRemainingActions } from './unitActions';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 import { applyGraveZone } from './graveZoneSystem';
@@ -1800,6 +1800,7 @@ function handleBloodRush(
     if (remaining.attack) recipient.hasAttackedThisTurn = false;
     if (remaining.capture) recipient.hasCapturedThisTurn = false;
     if (remaining.construct) recipient.hasConstructedThisTurn = false;
+    if (remaining.trade && !cannotTrade(recipient)) recipient.hasTradedThisTurn = false;
     if (remaining.cast) {
       recipient.spellsCastThisTurn = 0;
       recipient.concentrationCastsThisTurn = 0;

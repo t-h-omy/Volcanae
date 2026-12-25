@@ -279,7 +279,7 @@ export function hasOpenPostAttackMove(
 export function getRemainingActions(
   state: GameState | Draft<GameState>,
   unit: Unit,
-): { move: boolean; attack: boolean; capture: boolean; construct: boolean; cast: boolean } {
+): { move: boolean; attack: boolean; capture: boolean; construct: boolean; cast: boolean; trade: boolean } {
   const castBudget = getMageCastBudget(state, unit);
   return {
     move: !unit.hasMovedThisTurn,
@@ -287,6 +287,7 @@ export function getRemainingActions(
     capture: hasBuildAndCapture(unit) && !unit.hasCapturedThisTurn,
     construct: hasBuildAndCapture(unit) && !unit.hasConstructedThisTurn,
     cast: isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) < castBudget,
+    trade: canUnitTrade(unit, state.turn),
   };
 }
 
