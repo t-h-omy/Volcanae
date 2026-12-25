@@ -322,6 +322,7 @@ describe('enemy AI Taunt execution', () => {
       type: 'UNIT_LEVEL_UP',
       unitId: attacker.id,
       level: 2,
+      xp: finalState.units[attacker.id].xp,
       stats: finalState.units[attacker.id].stats,
     });
 
@@ -342,6 +343,7 @@ describe('enemy AI Taunt execution', () => {
       } else if (event.type === 'UNIT_LEVEL_UP') {
         const replayed = useGameStore.getState().units[attacker.id];
         expect(replayed.level).toBe(finalState.units[attacker.id].level);
+        expect(replayed.xp).toBe(finalState.units[attacker.id].xp);
         expect(replayed.stats).toEqual(finalState.units[attacker.id].stats);
       }
     }

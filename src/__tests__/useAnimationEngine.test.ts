@@ -162,7 +162,7 @@ describe('buildCaveSpecialistExclusionSet', () => {
 
     function levelUp(level: number, position: Position = firstPosition): GameEvent {
       return {
-        type: 'UNIT_LEVEL_UP', unitId: 'enemy', position, level,
+        type: 'UNIT_LEVEL_UP', unitId: 'enemy', position, level, xp: level,
         stats: { currentHp: level * 10, maxHp: level * 10 } as Extract<GameEvent, { type: 'UNIT_LEVEL_UP' }>['stats'],
         hpRestored: 10,
       };

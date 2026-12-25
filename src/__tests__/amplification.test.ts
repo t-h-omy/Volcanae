@@ -4,6 +4,7 @@ import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
 import {
   castSpell,
   getValidSpellTargets,
+  getLeashAnchorSelection,
   isLeashAnchored,
   isTileInSpellRange,
   sweepAmplifications,
@@ -159,6 +160,60 @@ describe('Amplification', () => {
       expect(sweepLeashes(draft)).toContain(demon.id);
     });
     expect(broken.units[demon.id].faction).toBe(Faction.ENEMY);
+  });
+
+  it('selects the nearest legal direct or amplified leash anchor, preferring direct on ties', () => {
+    const directMage = makeUnit('direct-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const directDemon = makeUnit('direct-demon', UnitType.EMBER_DEMON, { x: 2, y: 1 }, [UnitTag.LEASHED]);
+    directDemon.controllerMageId = directMage.id;
+    const directState = makeState([directMage, directDemon]);
+    expect(getLeashAnchorSelection(directState, directDemon)).toMatchObject({
+      mage: directMage,
+      route: 'direct',
+    });
+
+    const amplifiedMage = makeUnit('amplified-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const amplifiedCarrier = makeUnit('amplified-carrier', UnitType.GUARD, { x: 3, y: 1 }, [UnitTag.AMPLIFIED]);
+    amplifiedCarrier.amplifierMageId = amplifiedMage.id;
+    const amplifiedDemon = makeUnit('amplified-demon', UnitType.EMBER_DEMON, { x: 4, y: 1 }, [UnitTag.LEASHED]);
+    amplifiedDemon.controllerMageId = amplifiedMage.id;
+    const amplifiedState = makeState([amplifiedMage, amplifiedCarrier, amplifiedDemon]);
+    expect(getLeashAnchorSelection(amplifiedState, amplifiedDemon)).toMatchObject({
+      mage: amplifiedMage,
+      amplifiedUnit: amplifiedCarrier,
+      route: 'amplified',
+    });
+
+    const directCloserMage = makeUnit('direct-closer-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const directCloserCarrier = makeUnit('direct-closer-carrier', UnitType.GUARD, { x: 3, y: 2 }, [UnitTag.AMPLIFIED]);
+    directCloserCarrier.amplifierMageId = directCloserMage.id;
+    const directCloserDemon = makeUnit('direct-closer-demon', UnitType.EMBER_DEMON, { x: 2, y: 1 }, [UnitTag.LEASHED]);
+    directCloserDemon.controllerMageId = directCloserMage.id;
+    const directCloserState = makeState([directCloserMage, directCloserCarrier, directCloserDemon]);
+    expect(getLeashAnchorSelection(directCloserState, directCloserDemon)?.route).toBe('direct');
+
+    const tieMage = makeUnit('tie-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const tieCarrier = makeUnit('tie-carrier', UnitType.GUARD, { x: 1, y: 3 }, [UnitTag.AMPLIFIED]);
+    tieCarrier.amplifierMageId = tieMage.id;
+    const tieDemon = makeUnit('tie-demon', UnitType.EMBER_DEMON, { x: 3, y: 1 }, [UnitTag.LEASHED]);
+    tieDemon.controllerMageId = tieMage.id;
+    const tieState = makeState([tieMage, tieCarrier, tieDemon]);
+    expect(getLeashAnchorSelection(tieState, tieDemon)?.route).toBe('direct');
+
+    const unanchoredMage = makeUnit('unanchored-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const unanchoredDemon = makeUnit('unanchored-demon', UnitType.EMBER_DEMON, { x: 4, y: 1 }, [UnitTag.LEASHED]);
+    unanchoredDemon.controllerMageId = unanchoredMage.id;
+    const unanchoredState = makeState([unanchoredMage, unanchoredDemon]);
+    expect(getLeashAnchorSelection(unanchoredState, unanchoredDemon)).toBeNull();
+
+    const brokenMage = makeUnit('broken-mage', UnitType.NECROMANCER, { x: 1, y: 1 });
+    const brokenCarrier = makeUnit('broken-carrier', UnitType.GUARD, { x: 4, y: 1 }, [UnitTag.AMPLIFIED]);
+    brokenCarrier.amplifierMageId = brokenMage.id;
+    const brokenDemon = makeUnit('broken-demon', UnitType.EMBER_DEMON, { x: 7, y: 1 }, [UnitTag.LEASHED]);
+    brokenDemon.controllerMageId = brokenMage.id;
+    const brokenState = makeState([brokenMage, brokenCarrier, brokenDemon]);
+    expect(getLeashAnchorSelection(brokenState, brokenDemon)).toBeNull();
+    expect(isLeashAnchored(brokenState, brokenDemon)).toBe(false);
   });
 
   it('does not use the linked radius for Amplification targeting or alter Crystal Tower targeting', () => {

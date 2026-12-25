@@ -62,7 +62,8 @@ import { attachCameraContainer, setCameraTarget } from '../cameraRig';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
 import type { CameraRecenterKey } from '../cameraBounds';
 import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
-import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, isLeashAnchored } from '../spellSystem';
+import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, getLeashAnchorSelection, isLeashAnchored } from '../spellSystem';
+import { getLeashPathSegments } from '../leashPresentation';
 import { explainBlockedMagePortalEntry } from '../portalSystem';
 import { getMagePath, isMageUnit } from '../unitTraits';
 import { resolveUnitBackgroundEffect, useProtectiveLayerFx } from '../unitPresentation';
@@ -2754,6 +2755,7 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
   const selectionPairs = useMemo<LeashPair[]>(() => {
     if (!selectedUnit) return [];
     const result: LeashPair[] = [];
+    const shownAmplificationSegments = new Set<string>();
 
     let mage: typeof selectedUnit | undefined;
     let leashedUnits: (typeof selectedUnit)[] = [];
@@ -2763,6 +2765,7 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
       leashedUnits = getLeashedUnitsForMage(units, selectedUnit.id);
       const amplifiedUnit = getAmplifiedUnitForMage(state, selectedUnit.id);
       if (amplifiedUnit) {
+        shownAmplificationSegments.add(`${mage.id}:${amplifiedUnit.id}`);
         result.push({
           magePos: mage.position,
           demonPos: amplifiedUnit.position,
@@ -2797,12 +2800,20 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
 
     if (!mage) return result;
     for (const leashedUnit of leashedUnits) {
-      result.push({
-        magePos: mage.position,
-        demonPos: leashedUnit.position,
-        warn: !isLeashAnchored(state, leashedUnit),
-        tone: getMagePath(mage),
-      });
+      const anchor = getLeashAnchorSelection(state, leashedUnit);
+      for (const segment of getLeashPathSegments(mage.position, leashedUnit.position, anchor)) {
+        if (segment.kind === 'amplification' && anchor?.amplifiedUnit) {
+          const segmentKey = `${mage.id}:${anchor.amplifiedUnit.id}`;
+          if (shownAmplificationSegments.has(segmentKey)) continue;
+          shownAmplificationSegments.add(segmentKey);
+        }
+        result.push({
+          magePos: segment.from,
+          demonPos: segment.to,
+          warn: segment.warn,
+          tone: getMagePath(mage),
+        });
+      }
     }
     return result;
   }, [selectedUnit, units, state]);

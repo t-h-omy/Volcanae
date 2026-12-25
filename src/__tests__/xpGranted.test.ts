@@ -293,24 +293,39 @@ describe('enemy XP progression simulation boundaries', () => {
     ]);
     expect(levelEvents.map((event) => event.type === 'UNIT_LEVEL_UP' ? event.level : 0))
       .toEqual([2, 3, 2]);
+    expect(levelEvents.map((event) => event.type === 'UNIT_LEVEL_UP' ? event.xp : 0))
+      .toEqual(levelEvents.map((event) =>
+        event.type === 'UNIT_LEVEL_UP' ? state.units[event.unitId].xp : 0));
 
     useGameStore.setState({
-      units: { [multiLevel.id]: { ...multiLevel, stats: { ...multiLevel.stats } } },
+      units: { [multiLevel.id]: { ...multiLevel, xp: 0, stats: { ...multiLevel.stats } } },
       grid: state.grid,
     });
     for (const event of levelEvents.slice(0, 2)) {
       useGameStore.getState().applyEvent(event);
       const replayed = useGameStore.getState().units[multiLevel.id];
       expect(replayed.level).toBe(event.type === 'UNIT_LEVEL_UP' ? event.level : 0);
+      expect(replayed.xp).toBe(multiLevel.xp);
       expect(replayed.stats).toEqual(event.type === 'UNIT_LEVEL_UP' ? event.stats : {});
     }
     const beforeDuplicate = {
       level: useGameStore.getState().units[multiLevel.id].level,
+      xp: useGameStore.getState().units[multiLevel.id].xp,
       stats: { ...useGameStore.getState().units[multiLevel.id].stats },
     };
     useGameStore.getState().applyEvent(levelEvents[1]);
     expect(useGameStore.getState().units[multiLevel.id].level).toBe(beforeDuplicate.level);
+    expect(useGameStore.getState().units[multiLevel.id].xp).toBe(beforeDuplicate.xp);
     expect(useGameStore.getState().units[multiLevel.id].stats).toEqual(beforeDuplicate.stats);
+
+    const staleXpEvent = {
+      ...levelEvents[1],
+      unitId: multiLevel.id,
+      level: beforeDuplicate.level + 1,
+      xp: beforeDuplicate.xp - 1,
+    };
+    useGameStore.getState().applyEvent(staleXpEvent);
+    expect(useGameStore.getState().units[multiLevel.id].xp).toBe(beforeDuplicate.xp);
   });
 
   it('applies earned enemy levels at an explicit post-action boundary despite suppressed XP effects', () => {
@@ -333,6 +348,7 @@ describe('enemy XP progression simulation boundaries', () => {
         type: 'UNIT_LEVEL_UP',
         unitId: unit.id,
         level: 2,
+        xp: xpToLevelTwo,
         hpRestored: draft.units[unit.id].stats.maxHp - unit.stats.currentHp,
       });
     });

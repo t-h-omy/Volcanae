@@ -2327,10 +2327,14 @@ function SelectedUnitPanel({
   unit,
   captureTarget,
   onCapture,
+  spellBookOpen,
+  onSpellBookOpenChange,
 }: {
   unit: Unit;
   captureTarget?: Building;
   onCapture?: () => void;
+  spellBookOpen: boolean;
+  onSpellBookOpenChange: (open: boolean) => void;
 }) {
   const { unitName, buildingName, statAbbr, spellName, spellDesc, spellTargetHint, t } = useText();
   const isPlayer = unit.faction === Faction.PLAYER;
@@ -2435,8 +2439,12 @@ function SelectedUnitPanel({
   const canCast = isMage && isPlayer && canUnitCast(unit, gameState) && arcaneCrystals >= 1;
   const isInSpellCastMode = pendingSpellCast?.mageId === unit.id;
   const [confirmCrystalTower, setConfirmCrystalTower] = useState(false);
-  const [spellsCollapsed, setSpellsCollapsed] = useState(false);
   const [castModeInfoSpellId, setCastModeInfoSpellId] = useState<SpellId | null>(null);
+
+  useEffect(() => {
+    setConfirmCrystalTower(false);
+    setCastModeInfoSpellId(null);
+  }, [unit.id]);
 
   // Crystal Tower can only be placed on the mage's own empty tile (no ruin, no forest/mountain)
   const crystalTowerBlocked = isMage && (() => {
@@ -2805,34 +2813,37 @@ function SelectedUnitPanel({
           )}
           {isMage && isPlayer && castableSpellIds.length > 0 && (
             <div className={`hud-info-panel hud-spell-panel${magePath ? ` hud-spell-panel--${magePath.toLowerCase()}` : ''}`}>
-              <div className="hud-panel-header">
+              <button
+                className="hud-panel-header-btn hud-spell-book-action"
+                onClick={() => onSpellBookOpenChange(!spellBookOpen)}
+                title={t(spellBookOpen ? 'common.collapse' : 'common.expand')}
+                aria-expanded={spellBookOpen}
+              >
                 <span className="hud-panel-emoji">✨</span>
                 <span className="hud-panel-name">{t('hud.unitPanel.spells')}</span>
                 {mageCastBudget > 1 && (
                   <span className="hud-panel-cost">{t('hud.unitPanel.casts', { used: Math.max(mageCastBudget - mageCastsUsed, 0), total: mageCastBudget })}</span>
                 )}
-                <button
-                  className="hud-construct-toggle"
-                  onClick={() => setSpellsCollapsed((c) => !c)}
-                  title={t(spellsCollapsed ? 'common.expand' : 'common.collapse')}
-                >
-                  {spellsCollapsed ? '▲' : '▼'}
-                </button>
-              </div>
-              {!spellsCollapsed && (
-                <div className="hud-spell-options">
+                <span className="hud-construct-toggle" aria-hidden="true">{spellBookOpen ? '▼' : '▲'}</span>
+              </button>
+              {spellBookOpen && (
+                <div className="hud-spell-options hud-spell-book-options">
                   {castableSpellIds.filter((id) => id !== SpellId.CRYSTAL_TOWER).map((spellId) => {
                     const def = SPELL_DEFINITIONS[spellId];
                     return (
                       <button
                         key={spellId}
-                        className="hud-spell-btn"
+                        className="hud-spell-btn hud-spell-book-entry"
                         disabled={!canCast}
-                        onClick={() => startSpellCast(unit.id, spellId)}
+                        onClick={() => {
+                          onSpellBookOpenChange(false);
+                          startSpellCast(unit.id, spellId);
+                        }}
                         title={t('hud.unitPanel.spellCostTitle', { description: spellDesc(spellId), cost: MAGE.SPELL_CAST_CRYSTAL_COST })}
                       >
                         <FitText className="hud-spell-btn-label" text={def ? `${def.emoji} ${spellName(spellId)}` : spellId} />
                         <span className="hud-spell-btn-cost">💎{MAGE.SPELL_CAST_CRYSTAL_COST}</span>
+                        <span className="hud-spell-book-description">{spellDesc(spellId)}</span>
                       </button>
                     );
                   })}
@@ -2840,13 +2851,14 @@ function SelectedUnitPanel({
                     <>
                       {!confirmCrystalTower ? (
                         <button
-                          className="hud-spell-btn"
+                          className="hud-spell-btn hud-spell-book-entry"
                           disabled={!canCast || crystalTowerBlocked}
                           onClick={() => setConfirmCrystalTower(true)}
                           title={t('hud.unitPanel.spellCostTitle', { description: spellDesc(SpellId.CRYSTAL_TOWER), cost: MAGE.SPELL_CAST_CRYSTAL_COST })}
                         >
                           <FitText className="hud-spell-btn-label" text={SPELL_DEFINITIONS[SpellId.CRYSTAL_TOWER] ? `${SPELL_DEFINITIONS[SpellId.CRYSTAL_TOWER].emoji} ${spellName(SpellId.CRYSTAL_TOWER)}` : SpellId.CRYSTAL_TOWER} />
                           <span className="hud-spell-btn-cost">💎{MAGE.SPELL_CAST_CRYSTAL_COST}</span>
+                          <span className="hud-spell-book-description">{spellDesc(SpellId.CRYSTAL_TOWER)}</span>
                         </button>
                       ) : (
                         <div className="hud-fieldwork-confirm">
@@ -2856,6 +2868,7 @@ function SelectedUnitPanel({
                           <button
                             className="hud-capture-btn"
                             onClick={() => {
+                              onSpellBookOpenChange(false);
                               startSpellCast(unit.id, SpellId.CRYSTAL_TOWER);
                               castSpell(unit.position);
                               cancelSpellCast();
@@ -3856,6 +3869,7 @@ function SelectedBuildingPanel({ building }: { building: Building }) {
 function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) => void }) {
   const { t } = useText();
   const [isConstructionExpanded, setIsConstructionExpanded] = useState(false);
+  const [isSpellBookOpen, setIsSpellBookOpen] = useState(false);
   const gameState = useGameStore((s) => s);
   const phase = useGameStore((s) => s.phase);
   const turn = useGameStore((s) => s.turn);
@@ -3935,6 +3949,14 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
   const isHintBlocking = activeHintId !== null;
   const constructionFocusActive =
     isConstructionExpanded && !!selectedUnit && showConstruction && !cavePopupActive && !isHintBlocking;
+  const spellBookFocusActive =
+    isSpellBookOpen && !!selectedUnit && isMageUnit(selectedUnit) && !cavePopupActive && !isHintBlocking;
+
+  useBackDismiss(() => setIsSpellBookOpen(false), BACK_PRIORITY.SPELL_BOOK, spellBookFocusActive);
+
+  useLayoutEffect(() => {
+    setIsSpellBookOpen(false);
+  }, [selectedUnitId, turn]);
 
   // Auto-open cave screams popup at start of player's turn if a previously
   // selected unit is still standing on an unresolved cave mountain tile.
@@ -3957,7 +3979,7 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
   }, [turn, phase]);
 
   return (
-    <div className={`hud-bottom-bar${constructionFocusActive ? ' hud-bottom-bar--construction-focus' : ''}`}>
+    <div className={`hud-bottom-bar${constructionFocusActive ? ' hud-bottom-bar--construction-focus' : ''}${spellBookFocusActive ? ' hud-bottom-bar--spellbook-focus' : ''}`}>
       {/* Info panels — hidden while cave screams popup is active */}
       {selectedUnit && !cavePopupActive && (
         <div className="hud-selected-unit-slot">
@@ -3965,6 +3987,8 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
             unit={selectedUnit}
             captureTarget={captureTarget}
             onCapture={handleCapture}
+            spellBookOpen={isSpellBookOpen}
+            onSpellBookOpenChange={setIsSpellBookOpen}
           />
         </div>
       )}

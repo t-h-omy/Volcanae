@@ -108,6 +108,7 @@ export type GameEvent =
       unitId: string;
       position: Position;
       level: number;
+      xp: number;
       stats: UnitStats;
       hpRestored: number;
     }

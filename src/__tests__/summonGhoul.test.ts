@@ -837,6 +837,7 @@ describe('Summon Ghoul', () => {
     const levelEvent = events.find((event) => event.type === 'UNIT_LEVEL_UP');
     expect(levelEvent).toMatchObject({
       type: 'UNIT_LEVEL_UP',
+      xp: enemy.xp,
       unitId: enemy.id,
       hpRestored: enemy.stats.maxHp - enemy.stats.currentHp + (
         leveledState.units[enemy.id].stats.maxHp - enemy.stats.maxHp

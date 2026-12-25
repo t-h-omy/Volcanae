@@ -4857,6 +4857,7 @@ export const useGameStore = create<GameStore>()(
             const unit = state.units[event.unitId];
             if (!unit || unit.stats.currentHp <= 0 || unit.level >= event.level) break;
             unit.level = event.level;
+            if (Number.isFinite(event.xp)) unit.xp = Math.max(unit.xp, event.xp);
             unit.stats = { ...event.stats };
             break;
           }
