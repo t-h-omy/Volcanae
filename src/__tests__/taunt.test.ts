@@ -6,6 +6,7 @@ import { resolveAttack } from '../combatSystem';
 import { computeUnitAiScores, runEnemyTurn } from '../enemySystem';
 import { processMagmaSpyrAttacks } from '../corruptionSystem';
 import { useGameStore } from '../gameStore';
+import { useAnimationStore } from '../animationStore';
 import type { GameEvent } from '../gameEvents';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
 import {
@@ -388,9 +389,11 @@ describe('Taunt building attacks', () => {
 
       const tauntHp = useGameStore.getState().units[taunt.id].stats.currentHp;
       useGameStore.getState().buildingAttackUnit(tower.id, taunt.id);
-      expect(useGameStore.getState().units[taunt.id].stats.currentHp).toBeLessThan(tauntHp);
+      expect(useAnimationStore.getState().resolvedState?.units[taunt.id].stats.currentHp)
+        .toBeLessThan(tauntHp);
     } finally {
       useGameStore.setState(useGameStore.getInitialState(), true);
+      useAnimationStore.setState({ eventQueue: [], resolvedState: null, processingRevision: null });
     }
   });
 
