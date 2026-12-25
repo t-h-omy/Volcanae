@@ -146,10 +146,10 @@ export const UNIT_DEFINITIONS: Record<UnitType, UnitDefinition> = {
   },
 
   RIDER: {
-    maxHp: 100, attack: 70, defense: 35,
+    maxHp: 100, attack: 70, defense: 35 + ABILITIES.HIT_AND_RUN_DEFENSE_MOD,
     movementActions: 1, moveRange: 2, attackRange: 1,
     discoverRadius: 1, triggerRange: 0,
-    tags: [UnitTag.BUILDANDCAPTURE],
+    tags: [UnitTag.BUILDANDCAPTURE, UnitTag.HIT_AND_RUN],
     cost: { iron: 12, wood: 6 },
     populationCost: { farmers: 0, nobles: 1 },
     levelUp: [

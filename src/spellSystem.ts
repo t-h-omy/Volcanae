@@ -16,7 +16,7 @@ import type { GameState, Position, RecruitmentAction, Unit } from './types';
 import type { SpellId } from './types';
 import { Faction, UnitTag, BuildingType, TileType, TileStatus, UnitType, GraveZone } from './types';
 import { MAGE, BUILDING_DEFINITIONS, ABILITIES, MAP, UNIT_DEFINITIONS, XP, SPELL_DEFINITIONS, CRYSTALLINE_OFFSETS } from './gameConfig';
-import { isTileWithinEdgeCircleRange } from './rangeUtils';
+import { edgeCircleDistance, isTileWithinEdgeCircleRange } from './rangeUtils';
 import { generateId } from './mapGenerator';
 import { useFloaterStore } from './floaterStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
@@ -240,7 +240,6 @@ const SPELL_TARGET_REASONS: Record<string, TextRef> = {
   FROSTCRAFT_TERRAIN: { key: 'reason.spell.frostcraftTerrain' },
   OCCUPIED: { key: 'reason.spell.occupied' },
   PORTAL_BLOCKED: { key: 'reason.spell.portalBlocked' },
-  PORTAL_WRONG_ROW: { key: 'reason.spell.portalWrongRow' },
   CORRUPTED_QORK_SPAWN: { key: 'reason.spell.corruptedQorkSpawn' },
   CRYSTALLIZE_TERRAIN: { key: 'reason.spell.crystallizeTerrain' },
 } as const;
@@ -449,7 +448,6 @@ export function getValidSpellTargets(
       const first = state.pendingMagePortalFirstPos;
       const targets: Position[] = [];
       for (let y = 0; y < state.grid.length; y++) {
-        if (first && y !== first.y) continue;
         for (let x = 0; x < state.grid[y].length; x++) {
           const pos = { x, y };
           if (first && first.x === x && first.y === y) continue;
@@ -843,10 +841,6 @@ export function explainInvalidSpellTarget(
       const first = state.pendingMagePortalFirstPos;
       if (first && first.x === pos.x && first.y === pos.y) {
         return SPELL_TARGET_REASONS.PORTAL_BLOCKED;
-      }
-      if (first && pos.y !== first.y
-        && isTileInSpellRange(state, mage, pos, range)) {
-        return SPELL_TARGET_REASONS.PORTAL_WRONG_ROW;
       }
       if (isTileInSpellRange(state, mage, pos, range) && !isValidMagePortalEndpoint(state, mage, pos)) {
         return SPELL_TARGET_REASONS.PORTAL_BLOCKED;
@@ -2096,7 +2090,8 @@ export function castSpell(
       state.pendingMagePortalFirstPos = { ...targetPosition };
       return false;
     }
-    if (targetPosition.y !== first.y || !isValidMagePortalEndpoint(state, mage, first)
+    if ((targetPosition.x === first.x && targetPosition.y === first.y)
+      || !isValidMagePortalEndpoint(state, mage, first)
       || !isValidMagePortalEndpoint(state, mage, targetPosition)) return false;
     const created = castMagePortalPair(state, mageId, first, targetPosition, outEvents);
     if (created) {
@@ -2238,26 +2233,61 @@ export function castSpell(
 // LEASH HELPERS (MS-21)
 // ============================================================================
 
+export interface LeashAnchorSelection {
+  mage: Unit | Draft<Unit>;
+  amplifiedUnit?: Unit | Draft<Unit>;
+  route: 'direct' | 'amplified';
+}
+
+/** Returns the nearest valid Mage or Amplification anchor for a leashed unit. */
+export function getLeashAnchorSelection(
+  state: GameState | Draft<GameState>,
+  unit: Unit | Draft<Unit>,
+): LeashAnchorSelection | null {
+  if (unit.faction !== Faction.PLAYER) return null;
+  const mage = unit.controllerMageId ? state.units[unit.controllerMageId] : null;
+  if (!mage || mage.faction !== Faction.PLAYER) return null;
+
+  const range = mage.stats.attackRange;
+  const directLegal = isTileWithinEdgeCircleRange(
+    mage.position.x, mage.position.y,
+    unit.position.x, unit.position.y,
+    range,
+  );
+  const linkedUnit = getAmplifiedUnitForMage(state, mage.id);
+  const amplifiedLegal = !!linkedUnit
+    && isTileWithinEdgeCircleRange(
+      linkedUnit.position.x, linkedUnit.position.y,
+      unit.position.x, unit.position.y,
+      range,
+    );
+
+  if (!directLegal && !amplifiedLegal) return null;
+  if (!directLegal && linkedUnit && amplifiedLegal) {
+    return { mage, amplifiedUnit: linkedUnit, route: 'amplified' };
+  }
+  if (directLegal && linkedUnit && amplifiedLegal) {
+    const directDistance = edgeCircleDistance(
+      mage.position.x, mage.position.y,
+      unit.position.x, unit.position.y,
+    );
+    const amplifiedDistance = edgeCircleDistance(
+      linkedUnit.position.x, linkedUnit.position.y,
+      unit.position.x, unit.position.y,
+    );
+    if (amplifiedDistance < directDistance) {
+      return { mage, amplifiedUnit: linkedUnit, route: 'amplified' };
+    }
+  }
+  return { mage, route: 'direct' };
+}
+
 /** Returns whether a leashed creature remains anchored to its Mage. */
 export function isLeashAnchored(
   state: GameState | Draft<GameState>,
   unit: Unit | Draft<Unit>,
 ): boolean {
-  if (unit.faction !== Faction.PLAYER) return false;
-  const mage = unit.controllerMageId ? state.units[unit.controllerMageId] : null;
-  if (!mage || mage.faction !== Faction.PLAYER) return false;
-  const mageRange = mage.stats.attackRange;
-  if (isTileWithinEdgeCircleRange(
-    mage.position.x, mage.position.y,
-    unit.position.x, unit.position.y,
-    mageRange,
-  )) return true;
-  const linkedUnit = getAmplifiedUnitForMage(state, mage.id);
-  return !!linkedUnit && isTileWithinEdgeCircleRange(
-    linkedUnit.position.x, linkedUnit.position.y,
-    unit.position.x, unit.position.y,
-    mageRange,
-  );
+  return getLeashAnchorSelection(state, unit) !== null;
 }
 
 /** Removes amplification links whose Mage or unit no longer exists or moved out of Mage range. */

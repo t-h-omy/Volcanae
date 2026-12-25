@@ -61,8 +61,9 @@ import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
 import { attachCameraContainer, setCameraTarget } from '../cameraRig';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
 import type { CameraRecenterKey } from '../cameraBounds';
-import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
-import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, isLeashAnchored } from '../spellSystem';
+import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast, getBuildingAttackableUnitTargets } from '../unitActions';
+import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, getLeashAnchorSelection, isLeashAnchored } from '../spellSystem';
+import { getLeashPathSegments } from '../leashPresentation';
 import { explainBlockedMagePortalEntry } from '../portalSystem';
 import { getMagePath, isMageUnit } from '../unitTraits';
 import { resolveUnitBackgroundEffect, useProtectiveLayerFx } from '../unitPresentation';
@@ -127,22 +128,13 @@ function getBuildingAttackableTileKeys(
   building: Building,
   units: Record<string, Unit>,
   buildings: Record<string, Building>,
+  grid: Tile[][],
 ): Set<string> {
   const keys = new Set<string>();
   if (!building.combatStats || building.faction !== Faction.PLAYER || building.hasAttackedThisTurn) return keys;
-
-  // Enemy units in range
-  for (const other of Object.values(units)) {
-    if (other.faction === Faction.ENEMY) {
-      const inRange = isTileWithinEdgeCircleRange(
-        building.position.x, building.position.y,
-        other.position.x, other.position.y,
-        building.combatStats.attackRange,
-      );
-      if (inRange) {
-        keys.add(posKey(other.position.x, other.position.y));
-      }
-    }
+  const attackRange = building.combatStats.attackRange;
+  for (const other of getBuildingAttackableUnitTargets(building, units, grid)) {
+    keys.add(posKey(other.position.x, other.position.y));
   }
 
   // Enemy buildings in range (skip tiles that already have an enemy unit — unit takes priority)
@@ -153,7 +145,7 @@ function getBuildingAttackableTileKeys(
       const inRange = isTileWithinEdgeCircleRange(
         building.position.x, building.position.y,
         other.position.x, other.position.y,
-        building.combatStats.attackRange,
+        attackRange,
       );
       if (inRange) {
         keys.add(key);
@@ -179,8 +171,10 @@ export default function GridRenderer() {
   const deathGhosts = useCombatAnimationStore((s) => s.slideKillGhosts);
   const selectedUnitId = useGameStore((s) => s.selectedUnitId);
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const selectedTilePos = useGameStore((s) => s.selectedTilePos);
   const turn = useGameStore((s) => s.turn);
   const isAnimating = useAnimationStore((s) => s.isAnimating);
+  const cameraTargetRevision = useAnimationStore((s) => s.cameraTargetRevision);
   const [tauntGuidanceVisible, setTauntGuidanceVisible] = useState(false);
   const [tauntGuidanceEpoch, setTauntGuidanceEpoch] = useState(0);
   const tauntGuidanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -403,7 +397,7 @@ export default function GridRenderer() {
   useLayoutEffect(() => {
     const viewportEl = viewportRef.current;
     if (!viewportEl) return;
-    const nextKey = { target: cameraTarget, tileSize };
+    const nextKey = { target: cameraTarget, tileSize, requestRevision: cameraTargetRevision };
     const previousKey = lastCameraTargetRef.current;
     lastCameraTargetRef.current = nextKey;
     if (!shouldRecenterCamera(previousKey, nextKey, useAnimationStore.getState().isAnimating)) return;
@@ -419,7 +413,7 @@ export default function GridRenderer() {
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
     }, currentZoom);
     if (isInitialPlacement) initialCameraOffsetRef.current = nextOffset;
-  }, [cameraTarget, tileSize, borderPx, overviewZoom, moveCamera]);
+  }, [cameraTarget, cameraTargetRevision, tileSize, borderPx, overviewZoom, moveCamera]);
 
   // ── Pan / Drag handlers ──
   // On desktop: drag is activated only while RMB is held.
@@ -451,6 +445,7 @@ export default function GridRenderer() {
           }
           // Cancel any active pan drag — we're switching to pinch
           dragState.current.isDragActive = false;
+          dragState.current.isDragging = true;
           // Keep the camera rig's gesture updates instant during pinch.
           instantCameraRef.current = true;
           // Cancel any ongoing inertia
@@ -657,7 +652,7 @@ export default function GridRenderer() {
     }
     // Building attack range (e.g. player watchtower)
     if (selectedBuilding && selectedBuilding.combatStats && selectedBuilding.faction === Faction.PLAYER) {
-      return getBuildingAttackableTileKeys(selectedBuilding, units, buildings);
+      return getBuildingAttackableTileKeys(selectedBuilding, units, buildings, grid);
     }
     return new Set();
   }, [selectedUnit, selectedBuilding, units, buildings, grid, pendingSpellCast]);
@@ -1136,6 +1131,14 @@ export default function GridRenderer() {
     [clearSelection],
   );
 
+  const handleViewportClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (isAnimating || dragState.current.isDragging) return;
+    const target = event.target as Element | null;
+    if (target?.closest?.('.grid-tile, .zoom-controls, button, [role="button"]')) return;
+    clearSelection();
+    if (useGameStore.getState().pendingSpellCast) cancelSpellCast();
+  }, [isAnimating, clearSelection, cancelSpellCast]);
+
   // Long-press for touch deselect
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onTouchStart = useCallback(() => {
@@ -1162,6 +1165,7 @@ export default function GridRenderer() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onClick={handleViewportClick}
       onContextMenu={handleContextMenu}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
@@ -1225,7 +1229,8 @@ export default function GridRenderer() {
             const isMagePortal = magePortalSet.has(key);
             const isSelected =
               (tile.unitId != null && tile.unitId === selectedUnitId) ||
-              (tile.buildingId != null && tile.buildingId === selectedBuildingId);
+              (tile.buildingId != null && tile.buildingId === selectedBuildingId) ||
+              (selectedTilePos?.x === x && selectedTilePos?.y === y);
 
             return (
               <TileCell
@@ -2741,6 +2746,7 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
   const selectionPairs = useMemo<LeashPair[]>(() => {
     if (!selectedUnit) return [];
     const result: LeashPair[] = [];
+    const shownAmplificationSegments = new Set<string>();
 
     let mage: typeof selectedUnit | undefined;
     let leashedUnits: (typeof selectedUnit)[] = [];
@@ -2750,6 +2756,7 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
       leashedUnits = getLeashedUnitsForMage(units, selectedUnit.id);
       const amplifiedUnit = getAmplifiedUnitForMage(state, selectedUnit.id);
       if (amplifiedUnit) {
+        shownAmplificationSegments.add(`${mage.id}:${amplifiedUnit.id}`);
         result.push({
           magePos: mage.position,
           demonPos: amplifiedUnit.position,
@@ -2784,12 +2791,20 @@ function LeashLineLayer({ tileSize }: { tileSize: number }) {
 
     if (!mage) return result;
     for (const leashedUnit of leashedUnits) {
-      result.push({
-        magePos: mage.position,
-        demonPos: leashedUnit.position,
-        warn: !isLeashAnchored(state, leashedUnit),
-        tone: getMagePath(mage),
-      });
+      const anchor = getLeashAnchorSelection(state, leashedUnit);
+      for (const segment of getLeashPathSegments(mage.position, leashedUnit.position, anchor)) {
+        if (segment.kind === 'amplification' && anchor?.amplifiedUnit) {
+          const segmentKey = `${mage.id}:${anchor.amplifiedUnit.id}`;
+          if (shownAmplificationSegments.has(segmentKey)) continue;
+          shownAmplificationSegments.add(segmentKey);
+        }
+        result.push({
+          magePos: segment.from,
+          demonPos: segment.to,
+          warn: segment.warn,
+          tone: getMagePath(mage),
+        });
+      }
     }
     return result;
   }, [selectedUnit, units, state]);

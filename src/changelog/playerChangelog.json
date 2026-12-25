@@ -1,5 +1,40 @@
 [
   {
+    "version": "0.139.17",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Enemy siege limit",
+    "text": "New enemy Lava Siege units are limited when three or more are already alive."
+  },
+  {
+    "version": "0.139.16",
+    "date": "2026-12-25",
+    "category": "fixed",
+    "title": "Enemy tactics",
+    "text": "Enemy units pursue captures more effectively, Emberlings use their full movement, and Towers and Magma Spyrs respect Taunt."
+  },
+  {
+    "version": "0.139.15",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Mage and battle UI",
+    "text": "Mages open spells in a compact Spell Book, enemy XP updates immediately, and leash visuals trace the nearer valid route."
+  },
+  {
+    "version": "0.139.14",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Scouting and selection",
+    "text": "Strongholds reveal more of the map, terrain offers building guidance, tapping outside clears selection, and Next Unit keeps its place across turns."
+  },
+  {
+    "version": "0.139.13",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Portals and Riders",
+    "text": "Mage Portals can now link different rows, and Riders can reposition after attacking without research."
+  },
+  {
     "version": "0.139.12",
     "date": "2026-12-25",
     "category": "changed",

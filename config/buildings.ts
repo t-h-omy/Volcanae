@@ -84,7 +84,7 @@ export interface BuildingDefinition {
 
 export const BUILDING_DEFINITIONS: Record<BuildingType, BuildingDefinition> = {
   STRONGHOLD: {
-    discoverRadius: 2,
+    discoverRadius: 3,
     destroyBehavior: DestroyBehavior.STRONGHOLD_RUIN,
     constructionCost: { iron: 0, wood: 0 },
     unitLimit: 4,

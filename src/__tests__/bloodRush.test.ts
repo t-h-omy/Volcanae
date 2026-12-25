@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
-import { BUILDING_DEFINITIONS, MAGE, UNIT_DEFINITIONS } from '../gameConfig';
+import { BUILDING_DEFINITIONS, MAGE, TECH_TREE, UNIT_DEFINITIONS, computeResearchCost } from '../gameConfig';
 import { resolveAttack } from '../combatSystem';
 import {
   canUnitCast,
@@ -25,6 +25,8 @@ import {
 import { generateInitialGameState } from '../mapGenerator';
 import { createMarket } from '../marketSystem';
 import { getRecruitableUnitTypes, recruitUnit as recruitUnitLogic } from '../resourceSystem';
+import { applyEffectsForSpecialist } from '../specialistSystem';
+import { unlockTech } from '../techSystem';
 import { useGameStore } from '../gameStore';
 import { useAnimationStore } from '../animationStore';
 import { useMarketPanelStore } from '../marketPanelStore';
@@ -594,9 +596,9 @@ describe('Blood Rush', () => {
     const donor = makeUnit('attack-donor', UnitType.GUARD, { x: 5, y: 5 });
     donor.hasMovedThisTurn = true;
     const state = makeState([caster, donor]);
-    state.techNodes.HIT_AND_RUN = { id: 'HIT_AND_RUN', unlocked: true } as GameState['techNodes'][string];
     const rider = recruitUnitInState(state, UnitType.RIDER, BuildingType.RIDER_CAMP);
     expect(rider.tags).toContain(UnitTag.HIT_AND_RUN);
+    expect(rider.stats.defense).toBe(UNIT_DEFINITIONS[UnitType.RIDER].defense);
 
     const after = cast(state, donor);
     const granted = after.units[rider.id]!;
@@ -614,6 +616,34 @@ describe('Blood Rush', () => {
       [UnitTag.HIT_AND_RUN],
     );
     expect(canUnitMove(ordinaryRider, after)).toBe(true);
+  });
+
+  it('keeps Rider Hit and Run through a Knight upgrade and the Bloodlust specialist', () => {
+    expect(TECH_TREE.some((tech) => tech.id === 'HIT_AND_RUN')).toBe(false);
+    const rider = makeUnit('upgraded-rider', UnitType.RIDER, { x: 6, y: 5 }, UNIT_DEFINITIONS[UnitType.RIDER].tags);
+    const state = makeState([rider]);
+    state.globalSpecialistStorage = ['spec_02'];
+    state.specialists.spec_02.dormant = false;
+    const defenseBefore = rider.stats.defense;
+    const knights = TECH_TREE.find((tech) => tech.id === 'KNIGHTS')!;
+    state.techNodes[knights.requires[0]].unlocked = true;
+    state.arcaneCrystals = computeResearchCost(knights.cost!, state.ember);
+
+    const upgraded = produce(state, (draft) => {
+      applyEffectsForSpecialist(draft, draft.specialists.spec_02);
+      unlockTech(draft, 'KNIGHTS');
+    });
+    const upgradedRider = upgraded.units[rider.id];
+
+    expect(upgradedRider.tags).toContain(UnitTag.HIT_AND_RUN);
+    expect(upgradedRider.tags).toContain(UnitTag.KNIGHT);
+    expect(upgradedRider.tags).toContain(UnitTag.BLOODLUST);
+    expect(upgradedRider.stats.defense).toBe(defenseBefore);
+    const afterAttack = produce(upgraded, (draft) => {
+      draft.turn += 1;
+      draft.units[rider.id].hasAttackedThisTurn = true;
+    });
+    expect(canUnitMove(afterAttack.units[rider.id], afterAttack)).toBe(true);
   });
 
   it('executes an unspent cast grant on a recruited Mage without treating ungranted trade as spent', () => {

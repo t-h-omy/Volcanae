@@ -708,6 +708,18 @@
       "de"
     ]
   },
+  "hud.tilePanel.ruinActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt ordinary ruin."
+  },
+  "hud.tilePanel.strongholdRuinActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt Stronghold ruin."
+  },
+  "hud.tilePanel.forestActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt forest resource tile."
+  },
+  "hud.tilePanel.mountainActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt mountain resource tile."
+  },
   "hud.tilePanel.canyon": {
     "note": "Canyon is the same term in French and Italian.",
     "sameAsSource": [
@@ -1004,6 +1016,15 @@
       "es",
       "pt-BR"
     ]
+  },
+  "spell.PORTAL.desc": {
+    "note": "Spell description for a persistent bidirectional portal pair. Endpoints can be any distinct empty tiles within Mage range."
+  },
+  "spell.PORTAL.targetHint": {
+    "note": "Targeting instruction for selecting two distinct empty portal endpoints. They may be on different rows."
+  },
+  "unit.RIDER.desc": {
+    "note": "Description of the Rider's movement range and ability to reposition after attacking."
   },
   "unit.CORRUPTED_QORK.name": {
     "note": "Name of the ranged creature summoned by the Corrupted Qork spell."

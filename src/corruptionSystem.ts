@@ -10,11 +10,11 @@ import type { Draft } from 'immer';
 import { Faction, TileType, UnitTag, UnitType, BuildingType, TileStatus } from './types';
 import { LAVA_LAIR, UNIT_DEFINITIONS, BUILDING_DEFINITIONS, MAP } from './gameConfig';
 import { generateId } from './mapGenerator';
-import { isTileWithinEdgeCircleRange, edgeCircleDistance } from './rangeUtils';
+import { edgeCircleDistance } from './rangeUtils';
 import { resolveBuildingAttack, buildingToCombatant } from './combatSystem';
 import { applyTileStatus } from './tileStatusSystem';
 import type { GameEvent } from './gameEvents';
-import { applySpawnActionFlags } from './unitActions';
+import { applySpawnActionFlags, getBuildingAttackableUnitTargets } from './unitActions';
 
 // Adjacency offsets (orthogonal + diagonal)
 const ADJACENT_DIRS = [
@@ -170,9 +170,9 @@ export function corruptTerrain(
   // Set grid tile buildingId
   tile.buildingId = newBuilding.id;
 
-  // Generic rule: no unit may stand on a building that can attack.
-  // After placing an attack building, evict any unit occupying the same tile.
-  if (combatStats !== null) {
+  // A Magma Spyr's constructor remains co-located with the Spyr it creates.
+  // Other attack buildings retain their existing displacement behavior.
+  if (combatStats !== null && !(isMagmaSpyr && tile.unitId === unitId)) {
     evictUnitFromAttackBuildingTile(state, tilePos);
   }
 
@@ -188,6 +188,7 @@ export function corruptTerrain(
       combatStats: newBuilding.combatStats ? { ...newBuilding.combatStats } : null,
       tags: [...newBuilding.tags],
     },
+    ...(isMagmaSpyr ? { constructorUnitId: unitId } : {}),
   });
 
   // Mark unit as having acted
@@ -243,44 +244,46 @@ export function processMagmaSpyrAttacks(
     if (!building.combatStats) continue;
     if (building.hasAttackedThisTurn) continue;
 
-    const attackRange = building.combatStats.attackRange;
     const maxAttacks = building.combatStats.maxAttacksPerTurn ?? 1;
     const bCombatant = buildingToCombatant(building);
     if (!bCombatant) continue;
 
-    // Find all player units in attack range
-    const targets: { unit: Unit; score: number; distance: number }[] = [];
-    for (const unit of Object.values(state.units)) {
-      if (unit.faction !== Faction.PLAYER) continue;
-      if (!isTileWithinEdgeCircleRange(
-        building.position.x, building.position.y,
-        unit.position.x, unit.position.y,
-        attackRange,
-      )) continue;
-
-      const distance = edgeCircleDistance(building.position.x, building.position.y, unit.position.x, unit.position.y);
-      // Priority: closest first, then lowest HP
-      targets.push({ unit, score: 0, distance });
-    }
-
-    // Sort by distance (closest first), then by HP (lowest first)
-    targets.sort((a, b) => {
-      if (a.distance !== b.distance) return a.distance - b.distance;
-      return a.unit.stats.currentHp - b.unit.stats.currentHp;
-    });
-
     // Attack up to maxAttacks different player units
     let attacksPerformed = 0;
-    for (const target of targets) {
-      if (attacksPerformed >= maxAttacks) break;
+    const alreadyHit = new Set<string>();
+    while (attacksPerformed < maxAttacks) {
+      const currentBuilding = state.buildings[building.id];
+      if (!currentBuilding || currentBuilding.hp <= 0) break;
+      const eligibleTargets = getBuildingAttackableUnitTargets(
+        currentBuilding,
+        state.units,
+        state.grid,
+        alreadyHit,
+      );
+      eligibleTargets.sort((a, b) => {
+        const aDistance = edgeCircleDistance(
+          currentBuilding.position.x,
+          currentBuilding.position.y,
+          a.position.x,
+          a.position.y,
+        );
+        const bDistance = edgeCircleDistance(
+          currentBuilding.position.x,
+          currentBuilding.position.y,
+          b.position.x,
+          b.position.y,
+        );
+        if (aDistance !== bDistance) return aDistance - bDistance;
+        return a.stats.currentHp - b.stats.currentHp;
+      });
+      const targetUnit = eligibleTargets[0];
+      if (!targetUnit) break;
 
-      const targetUnit = state.units[target.unit.id];
-      if (!targetUnit) continue;
-
-      const buildingPos = { x: building.position.x, y: building.position.y };
+      const buildingPos = { x: currentBuilding.position.x, y: currentBuilding.position.y };
       const defenderPos = { x: targetUnit.position.x, y: targetUnit.position.y };
-      const buildingHpBefore = building.hp;
-      const defenderId = target.unit.id;
+      const buildingHpBefore = currentBuilding.hp;
+      const defenderId = targetUnit.id;
+      alreadyHit.add(defenderId);
 
       const attackDamage = resolveBuildingAttack(state, building.id, defenderId, suppressFloaters, events);
 

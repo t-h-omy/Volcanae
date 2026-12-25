@@ -258,6 +258,7 @@ function applyPendingEnemyLevelUp(
       unitId: unit.id,
       position: { ...unit.position },
       level: unit.level,
+      xp: unit.xp,
       stats: { ...unit.stats },
       hpRestored: Math.max(0, unit.stats.currentHp - previousHp),
     });

@@ -86,6 +86,8 @@ export const SPAWN_BUDGET = {
 
 
 export const ENEMY_WAVE_THEME = {
+  /** Maximum simultaneous living enemy Lava Siege units across the map */
+  LAVA_SIEGE_GLOBAL_LIVE_CAP: 3,
   /** Number of ember tiers above current ember allowed in theme composition */
   UNLOCK_LOOKAHEAD: 1,
   /** Minimum number of distinct unit types in a themed wave */
@@ -123,6 +125,10 @@ export const AI_SCORING = {
   BASE_INTERCEPT_CAPTOR: 100,
   /** Walk onto an unoccupied neutral or player building to begin capturing it */
   BASE_CAPTURE_BUILDING: 100,
+  /** Priority multiplier shared by capture completion and legal capture approach scores */
+  CAPTURE_OBJECTIVE_PRIORITY_MULTIPLIER: 1.0,
+  /** Exceptional strategic multiplier for a player Stronghold capture objective */
+  BUILDING_VALUE_CAPTURE_STRONGHOLD: 3.0,
   /** Move to a building already occupied by a player unit to disrupt their capture attempt */
   BASE_CONTEST_BUILDING: 80,
   /** Perform a melee attack against an adjacent player unit */

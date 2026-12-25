@@ -10,7 +10,7 @@
 import type { GameState } from './types';
 import { UnitType, UnitTag, BuildingType, TileStatus, TechFlag } from './types';
 import { grantArcaneShieldToAllMages } from './arcaneShieldSystem';
-import { TECH_TREE, POPULATION, SPECIALIST_DEFINITIONS, SAVE, CRYSTAL_KHYRON } from './gameConfig';
+import { TECH_TREE, POPULATION, SPECIALIST_DEFINITIONS, SAVE, CRYSTAL_KHYRON, ABILITIES, BUILDING_DEFINITIONS } from './gameConfig';
 import { t } from './i18n/i18n';
 import type { Difficulty } from './types';
 import { getGrantedTags, revokeTagStatEffects } from './techSystem';
@@ -144,11 +144,21 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
             if (!unit.tags.includes(tag)) unit.tags.push(tag);
           }
         }
+        if (
+          unit.type === UnitType.RIDER
+          && !unit.tags.includes(UnitTag.HIT_AND_RUN)
+          && unit.stats
+          && typeof unit.stats.defense === 'number'
+        ) {
+          unit.tags.push(UnitTag.HIT_AND_RUN);
+          unit.stats.defense += ABILITIES.HIT_AND_RUN_DEFENSE_MOD;
+        }
       }
     }
 
     // Migration: backfill missing tech nodes.
     if (s.techNodes && typeof s.techNodes === 'object') {
+      delete (s.techNodes as Record<string, unknown>).HIT_AND_RUN;
       for (const def of TECH_TREE) {
         if (!(def.id in s.techNodes)) {
           (s.techNodes as Record<string, { id: string; unlocked: boolean }>)[def.id] = { id: def.id, unlocked: false };
@@ -177,6 +187,9 @@ export function migrateState(parsed: { version: number; state: GameState }): Gam
           const count = typeof b.populationCount === 'number' ? b.populationCount : 0;
           b.populationCount = Math.min(count, POPULATION.STRONGHOLD_FARMER_CAP);
           b.strongholdNobles = Math.max(0, count - POPULATION.STRONGHOLD_FARMER_CAP);
+        }
+        if (b && b.type === BuildingType.STRONGHOLD) {
+          b.discoverRadius = BUILDING_DEFINITIONS[BuildingType.STRONGHOLD].discoverRadius;
         }
       }
     }

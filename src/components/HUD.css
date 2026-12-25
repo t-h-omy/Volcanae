@@ -1318,6 +1318,18 @@
     display: none;
   }
 
+  .hud-bottom-bar--spellbook-focus > .hud-turn-controls {
+    display: none;
+  }
+
+  .hud-bottom-bar--spellbook-focus .hud-selected-unit-slot > .hud-info-panel > :not(.hud-spell-panel) {
+    display: none;
+  }
+
+  .hud-bottom-bar--spellbook-focus .hud-spell-book-options {
+    max-height: 215px;
+  }
+
   .hud-turn-controls {
     width: 100%;
     max-width: none;
@@ -3701,6 +3713,10 @@
   border-left: 3px solid var(--hud-mage-primary);
   padding-left: 6px;
 }
+.hud-spell-panel[class*="hud-spell-panel--"] .hud-spell-book-action {
+  border-left: 3px solid var(--hud-mage-primary);
+  padding-left: 6px;
+}
 .hud-spell-panel[class*="hud-spell-panel--"] .hud-spell-btn {
   border-color: color-mix(in srgb, var(--hud-mage-primary) 78%, transparent);
   box-shadow: 0 0 5px color-mix(in srgb, var(--hud-mage-glow) 24%, transparent);
@@ -3717,6 +3733,35 @@
   max-width: 100%;
   gap: 4px;
   margin-top: 4px;
+}
+
+.hud-spell-book-action {
+  border-radius: 4px;
+  padding: 2px 0;
+}
+
+.hud-spell-book-options {
+  flex-direction: column;
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.hud-spell-book-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+
+.hud-spell-book-description {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(200, 220, 255, 0.88);
 }
 
 /* ── Cast-mode focused view ─────────────────────────────────────────── */

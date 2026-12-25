@@ -36,15 +36,6 @@ export const EXPECTED_COMPUTE_UNIT_AI_SCORES: ScoredAction[] = [
     }
   },
   {
-    "type": "MOVE_TO_PLAYER_BUILDING",
-    "score": 89,
-    "targetBuildingId": "building_WATCHTOWER_5",
-    "targetPosition": {
-      "x": 8,
-      "y": 8
-    }
-  },
-  {
     "type": "BUILD_INFERNAL_SANCTUM",
     "score": 77,
     "targetPosition": {

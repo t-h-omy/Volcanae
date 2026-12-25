@@ -40,6 +40,7 @@ import {
 import { checkGameConditions } from './gameConditions';
 import { useFloaterStore } from './floaterStore';
 import { useAnimationStore } from './animationStore';
+import { useNextUnitCursorStore } from './nextUnitCursorStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
 import { playGravestoneRise, playUnitRise, resolveUnitPresentationPosition } from './unitPresentation';
 import { useCaveScreamsStore } from './caveScreamsStore';
@@ -56,7 +57,7 @@ import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
 import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
-import { canUnitAttack, canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn } from './unitActions';
+import { canUnitAttack, canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn, getBuildingAttackableUnitTargets } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCast, canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
@@ -1742,6 +1743,7 @@ export const useGameStore = create<GameStore>()(
     initNewGame: (difficulty: Difficulty) => {
       // Legacy path retained for HUD difficulty change; creates an in-memory
       // game only (no IDB slot). Callers in the main menu should use newGameInSlot.
+      useNextUnitCursorStore.getState().reset();
       const initialState = generateInitialGameState(difficulty);
       set((state) => {
         Object.assign(state, initialState);
@@ -1753,6 +1755,7 @@ export const useGameStore = create<GameStore>()(
 
     newGameInSlot: async (name: string, difficulty: Difficulty) => {
       const id = generateId('slot');
+      useNextUnitCursorStore.getState().reset();
       // Build the full initial state as a pure GameState (no Zustand action
       // methods) using produce() so it can be safely serialized by IDB's
       // structured-clone algorithm.  Passing useGameStore.getState() would
@@ -1789,6 +1792,9 @@ export const useGameStore = create<GameStore>()(
     loadIntoGame: async (id: string) => {
       const loaded = await loadSlot(id);
       if (!loaded) return;
+      if (useMenuStore.getState().activeSaveId !== id) {
+        useNextUnitCursorStore.getState().reset();
+      }
       const checkpoint = await getSlotCheckpoint(id);
       await deleteTurnsAfter(
         id,
@@ -1807,6 +1813,7 @@ export const useGameStore = create<GameStore>()(
       set((state) => {
         Object.assign(state, loaded);
         applySpecialistEffects(state);
+        updateDiscovery(state);
       });
       suppressGameplayTraceCapture = false;
       syncCameraToPlayerStronghold(loaded);
@@ -2380,7 +2387,15 @@ export const useGameStore = create<GameStore>()(
       set((state) => {
         const building = state.buildings[buildingId];
         const defender = state.units[targetId];
-        if (!building || !building.combatStats || !building.faction || !defender) return;
+        if (
+          !building
+          || !building.combatStats
+          || !building.faction
+          || building.hasAttackedThisTurn
+          || !defender
+        ) return;
+        if (!getBuildingAttackableUnitTargets(building, state.units, state.grid)
+          .some((unit) => unit.id === defender.id)) return;
 
         const buildingPosition = { x: building.position.x, y: building.position.y };
         const defenderPosition = { x: defender.position.x, y: defender.position.y };
@@ -4850,6 +4865,7 @@ export const useGameStore = create<GameStore>()(
             const unit = state.units[event.unitId];
             if (!unit || unit.stats.currentHp <= 0 || unit.level >= event.level) break;
             unit.level = event.level;
+            if (Number.isFinite(event.xp)) unit.xp = Math.max(unit.xp, event.xp);
             unit.stats = { ...event.stats };
             break;
           }
@@ -5159,6 +5175,15 @@ export const useGameStore = create<GameStore>()(
               }
               // DestroyBehavior.NONE / RESOURCE: no ruin — terrain is restored naturally
             }
+            const capturingUnit = event.capturingUnitId
+              ? state.units[event.capturingUnitId]
+              : undefined;
+            if (
+              capturingUnit?.faction === Faction.ENEMY
+              && Number.isFinite(event.capturingUnitXp)
+            ) {
+              capturingUnit.xp = Math.max(capturingUnit.xp, event.capturingUnitXp!);
+            }
             // XP floater for the capturing unit.
             if (event.xpGained) {
               useFloaterStore.getState().addFloater({
@@ -5464,7 +5489,20 @@ export const useGameStore = create<GameStore>()(
             // rather than waiting for setGameState at turn end.
             state.buildings[event.building.id] = { ...event.building };
             const corruptTile = state.grid[event.position.y]?.[event.position.x];
-            if (corruptTile) corruptTile.buildingId = event.building.id;
+            if (corruptTile) {
+              corruptTile.buildingId = event.building.id;
+              const constructor = event.constructorUnitId
+                ? state.units[event.constructorUnitId]
+                : undefined;
+              if (
+                constructor
+                && constructor.position.x === event.position.x
+                && constructor.position.y === event.position.y
+                && (corruptTile.unitId === null || corruptTile.unitId === constructor.id)
+              ) {
+                corruptTile.unitId = constructor.id;
+              }
+            }
             break;
           }
 

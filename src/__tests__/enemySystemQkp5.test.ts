@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AI_ROW_COLUMNS, TERM_CODES, getActionCode, getOutcomeBitMask } from '../aiTrace';
 import { computeUnitAiScores, runEnemyTurn } from '../enemySystem';
-import { AI_SCORING, CRYSTAL_CAVE_CONFIG, LEVEL_UP_VALUES, MAP, UNIT_DEFINITIONS, XP } from '../gameConfig';
+import { AI_SCORING, BUILDING_DEFINITIONS, CRYSTAL_CAVE_CONFIG, LEVEL_UP_VALUES, MAP, UNIT_DEFINITIONS, XP } from '../gameConfig';
 import { edgeCircleDistance } from '../rangeUtils';
 import { createInitialSpecialists } from '../specialistSystem';
 import { useGameStore } from '../gameStore';
@@ -74,6 +74,41 @@ function makeCave(position: Position): Building {
     emberSpawnCounter: 0,
     recruitmentQueue: null,
     destroyBehavior: DestroyBehavior.RUIN,
+    resonanceTurnsRemaining: 0,
+    spawnCooldownRemaining: 0,
+    lastRecruitmentTurn: 0,
+  };
+}
+
+function makePlayerBuilding(type: BuildingType, position: Position): Building {
+  const definition = BUILDING_DEFINITIONS[type];
+  const maxHp = definition.maxHp ?? definition.combatStats?.maxHp ?? 1;
+  return {
+    id: `qkp5-building-${++nextId}`,
+    type,
+    faction: Faction.PLAYER,
+    position: { ...position },
+    hp: maxHp,
+    maxHp,
+    specialistSlot: null,
+    isDisabledForTurns: 0,
+    wasAttackedLastEnemyTurn: false,
+    captureProgress: 0,
+    isBeingCapturedBy: null,
+    discoverRadius: definition.discoverRadius,
+    turnCapturedByPlayer: null,
+    wasEnemyOwnedBeforeCapture: false,
+    combatStats: definition.combatStats ? { ...definition.combatStats } : null,
+    hasAttackedThisTurn: false,
+    tags: [],
+    consumesUnitOnCapture: false,
+    populationCount: 0,
+    populationCap: 0,
+    populationGrowthCounter: 0,
+    strongholdNobles: 0,
+    emberSpawnCounter: 0,
+    recruitmentQueue: null,
+    destroyBehavior: definition.destroyBehavior,
     resonanceTurnsRemaining: 0,
     spawnCooldownRemaining: 0,
     lastRecruitmentTurn: 0,
@@ -322,6 +357,7 @@ describe('enemy AI Taunt execution', () => {
       type: 'UNIT_LEVEL_UP',
       unitId: attacker.id,
       level: 2,
+      xp: finalState.units[attacker.id].xp,
       stats: finalState.units[attacker.id].stats,
     });
 
@@ -342,6 +378,7 @@ describe('enemy AI Taunt execution', () => {
       } else if (event.type === 'UNIT_LEVEL_UP') {
         const replayed = useGameStore.getState().units[attacker.id];
         expect(replayed.level).toBe(finalState.units[attacker.id].level);
+        expect(replayed.xp).toBe(finalState.units[attacker.id].xp);
         expect(replayed.stats).toEqual(finalState.units[attacker.id].stats);
       }
     }
@@ -522,5 +559,147 @@ describe('enemy AI lost roost provenance', () => {
           : event.type === 'CAVE_MONSTER_RETREAT');
     expect(causeIndex).toBeGreaterThanOrEqual(0);
     expect(mode === 'return-home' ? deathIndex < causeIndex : deathIndex > causeIndex).toBe(true);
+  });
+});
+
+describe('enemy capture objectives', () => {
+  it('ranks capture or approach first in the controlled safe-opportunity set', () => {
+    const scenarios = [
+      {
+        name: 'empty economy building',
+        unitPosition: { x: 3, y: 5 },
+        buildings: [makePlayerBuilding(BuildingType.MINE, { x: 4, y: 5 })],
+        expectedBuildingIndex: 0,
+      },
+      {
+        name: 'farther Stronghold over nearby economy',
+        unitPosition: { x: 2, y: 5 },
+        buildings: [
+          makePlayerBuilding(BuildingType.MINE, { x: 3, y: 5 }),
+          makePlayerBuilding(BuildingType.STRONGHOLD, { x: 4, y: 5 }),
+        ],
+        expectedBuildingIndex: 1,
+      },
+      {
+        name: 'Stronghold',
+        unitPosition: { x: 3, y: 5 },
+        buildings: [makePlayerBuilding(BuildingType.STRONGHOLD, { x: 4, y: 5 })],
+        expectedBuildingIndex: 0,
+      },
+      {
+        name: 'Crystal Cave',
+        unitPosition: { x: 3, y: 5 },
+        buildings: [makeCave({ x: 4, y: 5 })],
+        expectedBuildingIndex: 0,
+      },
+    ];
+    let captureRankedFirst = 0;
+    let strongholdRankedFirst = 0;
+    let otherBuildingRankedFirst = 0;
+
+    for (const scenario of scenarios) {
+      const builder = makeUnit(UnitType.LAVA_GRUNT, scenario.unitPosition, Faction.ENEMY);
+      const state = makeState([builder], scenario.buildings);
+      const ranked = computeUnitAiScores(state, builder.id, true);
+      const expectedBuilding = scenario.buildings[scenario.expectedBuildingIndex];
+      const objective = ranked.find((candidate) =>
+        candidate.type === 'MOVE_TO_PLAYER_BUILDING'
+        && candidate.targetBuildingId === expectedBuilding.id);
+
+      expect(objective, scenario.name).toBeDefined();
+      expect(objective!.traceTerms!.reduce((sum, [, value]) => sum + value, 0))
+        .toBe(objective!.score);
+      if (
+        ranked[0]?.type === 'MOVE_TO_PLAYER_BUILDING'
+        && ranked[0].targetBuildingId === expectedBuilding.id
+      ) {
+        captureRankedFirst++;
+        if (expectedBuilding.type === BuildingType.STRONGHOLD) strongholdRankedFirst++;
+        else otherBuildingRankedFirst++;
+      }
+    }
+
+    const strongholdCount = scenarios.filter(scenario =>
+      scenario.buildings[scenario.expectedBuildingIndex].type === BuildingType.STRONGHOLD,
+    ).length;
+    const otherBuildingCount = scenarios.length - strongholdCount;
+    expect(captureRankedFirst).toBe(scenarios.length);
+    expect(captureRankedFirst / scenarios.length).toBeGreaterThan(0.5);
+    expect(strongholdRankedFirst).toBe(strongholdCount);
+    expect(otherBuildingRankedFirst).toBe(otherBuildingCount);
+  });
+
+  it('does not approach an occupied or unreachable target and lets an immediate kill take priority', () => {
+    const stronghold = makePlayerBuilding(BuildingType.STRONGHOLD, { x: 5, y: 5 });
+    const defender = makeUnit(UnitType.GUARD, stronghold.position);
+    const blockedBuilder = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 5 }, Faction.ENEMY);
+    const occupiedState = makeState([blockedBuilder, defender], [stronghold]);
+    expect(computeUnitAiScores(occupiedState, blockedBuilder.id)
+      .some(candidate => candidate.type === 'MOVE_TO_PLAYER_BUILDING'
+        && candidate.targetBuildingId === stronghold.id)).toBe(false);
+
+    const cave = makeCave({ x: 4, y: 7 });
+    const routeBuilder = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 4 }, Faction.ENEMY);
+    const routeState = makeState([routeBuilder], [cave]);
+    for (const tile of routeState.grid[5]) tile.terrainType = TileType.WATER;
+    expect(computeUnitAiScores(routeState, routeBuilder.id)
+      .some(candidate => candidate.type === 'MOVE_TO_PLAYER_BUILDING'
+        && candidate.targetBuildingId === cave.id)).toBe(false);
+
+    const caveForKill = makeCave({ x: 3, y: 4 });
+    const combatBuilder = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 4 }, Faction.ENEMY);
+    const vulnerablePlayer = makeUnit(UnitType.GUARD, { x: 5, y: 4 });
+    vulnerablePlayer.stats.currentHp = 1;
+    const combatState = makeState([combatBuilder, vulnerablePlayer], [caveForKill]);
+    expect(computeUnitAiScores(combatState, combatBuilder.id)[0]?.type).toBe('ATTACK_UNIT');
+  });
+
+  it('moves onto a cave this turn and waits until the next turn to capture it', () => {
+    const builder = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 8, y: 10 });
+    const cave = makeCave({ x: 4, y: 5 });
+    drake.roostBuildingId = cave.id;
+    const result = runEnemyTurn(makeState([builder, drake], [cave]));
+
+    expect(result.finalState.units[builder.id].position).toEqual(cave.position);
+    expect(result.finalState.buildings[cave.id].faction).toBe(Faction.PLAYER);
+    expect(result.events.some(event => event.type === 'BUILDING_CAPTURE' && event.buildingId === cave.id))
+      .toBe(false);
+
+    const nextTurnBuilder = { ...result.finalState.units[builder.id], hasMovedThisTurn: false };
+    const nextTurnState = {
+      ...result.finalState,
+      turn: result.finalState.turn + 1,
+      units: { ...result.finalState.units, [builder.id]: nextTurnBuilder },
+    };
+    expect(computeUnitAiScores(nextTurnState, builder.id)[0]?.type).toBe('CAPTURE_BUILDING');
+    const captureResult = runEnemyTurn(nextTurnState);
+    expect(captureResult.finalState.buildings[cave.id]).toBeUndefined();
+    expect(captureResult.events.some(event =>
+      event.type === 'BUILDING_CAPTURE' && event.buildingId === cave.id,
+    )).toBe(true);
+    expect(captureResult.finalState.units[drake.id]).toBeUndefined();
+    const captureIndex = captureResult.events.findIndex(event =>
+      event.type === 'BUILDING_CAPTURE' && event.buildingId === cave.id,
+    );
+    const drakeDeathIndex = captureResult.events.findIndex(event =>
+      event.type === 'UNIT_DEATH' && event.unitId === drake.id,
+    );
+    expect(captureResult.events[drakeDeathIndex]).toMatchObject({
+      type: 'UNIT_DEATH',
+      lostRoostBuildingType: BuildingType.CRYSTAL_CAVE,
+    });
+    expect(captureIndex).toBeLessThan(drakeDeathIndex);
+  });
+
+  it('ranks a legal Stronghold completion ahead of approach and incidental actions', () => {
+    const stronghold = makePlayerBuilding(BuildingType.STRONGHOLD, { x: 4, y: 5 });
+    const builder = makeUnit(UnitType.LAVA_GRUNT, stronghold.position, Faction.ENEMY);
+    const ranked = computeUnitAiScores(makeState([builder], [stronghold]), builder.id, true);
+
+    expect(ranked[0]).toMatchObject({
+      type: 'CAPTURE_BUILDING',
+      targetBuildingId: stronghold.id,
+    });
   });
 });

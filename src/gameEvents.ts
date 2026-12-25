@@ -108,6 +108,7 @@ export type GameEvent =
       unitId: string;
       position: Position;
       level: number;
+      xp: number;
       stats: UnitStats;
       hpRestored: number;
     }
@@ -142,6 +143,8 @@ export type GameEvent =
       newFaction: Faction;
       buildingType: BuildingType;
       xpGained?: number | null;
+      capturingUnitId?: string;
+      capturingUnitXp?: number;
     }
   | {
       type: 'EXPLOSION';
@@ -288,6 +291,8 @@ export type GameEvent =
       position: Position;
       /** Snapshot of the newly created building */
       building: Building;
+      /** Enemy constructor that remains on its newly created Magma Spyr */
+      constructorUnitId?: string;
     }
   | {
       /**

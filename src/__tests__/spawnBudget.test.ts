@@ -5,10 +5,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runEnemyTurn } from '../enemySystem';
-import { MAP, UNIT_DEFINITIONS, SPAWN_BUDGET } from '../gameConfig';
+import { ENEMY_WAVE_THEME, MAP, UNIT_DEFINITIONS, SPAWN_BUDGET } from '../gameConfig';
 import { createInitialSpecialists } from '../specialistSystem';
 import {
   BuildingType,
+  Difficulty,
   DestroyBehavior,
   Faction,
   GamePhase,
@@ -250,6 +251,30 @@ beforeEach(() => {
 // ============================================================================
 
 describe('budget math', () => {
+  it('counts earlier spawns in the same turn and spends the full spawn budget', () => {
+    const buildingCount = ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP + 1;
+    const buildings = Array.from({ length: buildingCount }, (_, index) =>
+      makeLavaLair({ x: index, y: 10 }));
+    const state = makeState({
+      buildings,
+      ember: UNIT_DEFINITIONS.LAVA_SIEGE.enemyUnlockEmber,
+      spawnAccumulator: SPAWN_BUDGET.ACCUMULATOR_CAP,
+    });
+    state.activeWaveTheme = {
+      entries: [{ type: UnitType.LAVA_SIEGE, percent: 100 }],
+      isReadPlayer: false,
+    };
+    state.difficulty = Difficulty.STANDARD;
+
+    const { finalState, events } = runEnemyTurn(state);
+    const spawns = events.filter((event) => event.type === 'ENEMY_SPAWN');
+    expect(spawns).toHaveLength(buildingCount);
+    expect(spawns.filter((event) => event.unit.type === UnitType.LAVA_SIEGE))
+      .toHaveLength(ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP);
+    expect(spawns.filter((event) => event.unit.type === UnitType.LAVA_GRUNT)).toHaveLength(1);
+    expect(finalState.spawnAccumulator).toBe(SPAWN_BUDGET.ACCUMULATOR_CAP - buildingCount);
+  });
+
   it('ember 0 no contact gives budget = BASE_BUDGET', () => {
     // No player stronghold => sentinel => ddaRelief forced to 0 regardless of margin
     const lair = makeLavaLair({ x: 5, y: 2 });

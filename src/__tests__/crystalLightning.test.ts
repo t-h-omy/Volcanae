@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
-import { BUILDING_DEFINITIONS, MAP, MAGE, SPELL_DEFINITIONS, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
+import { BUILDING_DEFINITIONS, MAP, MAGE, SPELL_DEFINITIONS, TECH_TREE, UNIT_DEFINITIONS, XP } from '../gameConfig';
 import { ARCANE_RESEARCH_COST_BY_DEPTH, CRYSTAL_LIGHTNING_RESEARCH_COST, computeResearchCost } from '../../config/tech';
 import { calculateCrystalLightningDamage } from '../combatSystem';
 import type { GameEvent } from '../gameEvents';
@@ -218,14 +218,14 @@ afterEach(() => {
 });
 
 describe('Crystal Lightning tech and target validation', () => {
-  it('is a 7-crystal child of Crystal Khyron that unlocks the spell', () => {
+  it('is a child of Crystal Khyron that unlocks the spell', () => {
     const node = TECH_TREE.find((tech) => tech.id === 'CRYSTAL_LIGHTNING');
     expect(node?.requires).toEqual(['CRYSTAL_KHYRON']);
     expect(node?.cost).toBe(CRYSTAL_LIGHTNING_RESEARCH_COST);
     expect(computeResearchCost(node!.cost!, 0)).toBe(ARCANE_RESEARCH_COST_BY_DEPTH[2]);
     expect(node?.effects).toEqual([{ type: 'UNLOCK_SPELL', spellId: SpellId.CRYSTAL_LIGHTNING }]);
-    expect(MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER).toBe(20);
-    expect(SPELL_DEFINITIONS[SpellId.CRYSTAL_LIGHTNING].textParams).toEqual({ attackPower: 20 });
+    expect(SPELL_DEFINITIONS[SpellId.CRYSTAL_LIGHTNING].textParams)
+      .toEqual({ attackPower: MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER });
   });
 
   it('accepts only player-owned Crystal Chambers in Mage range', () => {
@@ -369,12 +369,30 @@ describe('Crystal Lightning volleys and chaining', () => {
     const first = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 5, y: 5 }, Faction.PLAYER, 2);
     const second = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 7, y: 5 }, Faction.PLAYER, 1);
     const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 6, y: 4 }, Faction.ENEMY);
-    const result = castWithEvents(makeState([mage, enemy], [first, second]), mage.id, first.position);
+    enemy.stats.maxHp = Math.max(
+      enemy.stats.maxHp,
+      MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER * 2 + 1,
+    );
+    enemy.stats.currentHp = enemy.stats.maxHp;
+    const initial = makeState([mage, enemy], [first, second]);
+    const result = castWithEvents(initial, mage.id, first.position);
     const hits = result.events.flatMap((event) =>
       event.type === 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY' ? event.hits.filter((hit) => hit.unitId === enemy.id) : []);
+    let expectedHp = enemy.stats.currentHp;
+    const expectedDamages = hits.map(() => {
+      const target = { ...enemy, stats: { ...enemy.stats, currentHp: expectedHp } };
+      const damage = calculateCrystalLightningDamage(
+        initial,
+        target,
+        MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER,
+      );
+      expectedHp -= damage;
+      return damage;
+    });
 
     expect(hits).toHaveLength(2);
-    expect(result.state.units[enemy.id].stats.currentHp).toBe(enemy.stats.currentHp - hits[0].damage - hits[1].damage);
+    expect(hits.map((hit) => hit.damage)).toEqual(expectedDamages);
+    expect(result.state.units[enemy.id].stats.currentHp).toBe(expectedHp);
   });
 
   it('ignores enemy buildings and groups all targets of a Chamber into one parallel volley', () => {
@@ -393,39 +411,63 @@ describe('Crystal Lightning volleys and chaining', () => {
     expect(result.state.buildings[enemyBuilding.id]).toBeDefined();
   });
 
-  it('uses the normal combat formula with 20 attack power and no second counterattack', () => {
-    const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 5, y: 6 });
-    const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 5, y: 5 });
-    const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 4 }, Faction.ENEMY);
-    enemy.stats.defense = 20;
-    const state = makeState([mage, enemy], [chamber]);
-    const damage = calculateCrystalLightningDamage(state, enemy, MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER);
-    const result = castWithEvents(state, mage.id, chamber.position);
-    const hit = result.events.find((event) => event.type === 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY');
+  it.each([
+    { attackPower: 20, defense: 20, expectedDamage: 10 },
+    { attackPower: 31, defense: 20, expectedDamage: 19 },
+    { attackPower: 1, defense: 100, expectedDamage: 0 },
+  ])(
+    'matches the normal combat formula for explicit power $attackPower and defense $defense',
+    ({ attackPower, defense, expectedDamage }) => {
+      const enemy = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 4 }, Faction.ENEMY);
+      enemy.stats.defense = defense;
+      const state = makeState([enemy]);
 
-    expect(damage).toBe(10);
-    expect(hit?.type === 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY' && hit.hits[0].damage).toBe(10);
-    expect(result.state.units[mage.id].stats.currentHp).toBe(mage.stats.currentHp);
-  });
+      expect(calculateCrystalLightningDamage(state, enemy, attackPower)).toBe(expectedDamage);
+    },
+  );
 
   it('credits kills and XP to the casting Mage and preserves Cave Monster rewards', () => {
     const mage = makeUnit(UnitType.CRYSTAL_MAGE, { x: 5, y: 6 });
     const chamber = makeBuilding(BuildingType.CRYSTAL_CHAMBER, { x: 5, y: 5 });
     const grunt = makeUnit(UnitType.LAVA_GRUNT, { x: 4, y: 4 }, Faction.ENEMY);
+    grunt.stats.defense = 0;
     grunt.stats.currentHp = 1;
     const caveMonster = makeUnit(UnitType.CAVE_MONSTER, { x: 6, y: 4 }, Faction.ENEMY);
+    caveMonster.stats.defense = 0;
     caveMonster.stats.currentHp = 1;
     const initial = makeState([mage, grunt, caveMonster], [chamber]);
     initial.activeCaveEncounters = [{ monsterId: caveMonster.id }] as GameState['activeCaveEncounters'];
     const result = castWithEvents(initial, mage.id, chamber.position);
+    const hits = result.events.flatMap((event) =>
+      event.type === 'CRYSTAL_LIGHTNING_ENEMY_VOLLEY' ? event.hits : []);
 
+    expect(hits).toHaveLength(2);
+    for (const target of [grunt, caveMonster]) {
+      const hit = hits.find((candidate) => candidate.unitId === target.id)!;
+      expect(hit.damage).toBe(calculateCrystalLightningDamage(
+        initial,
+        target,
+        MAGE.CRYSTAL_LIGHTNING_ATTACK_POWER,
+      ));
+      expect(hit.killed).toBe(true);
+      expect(hit.mageXpGained).toBe(XP.KILL_UNIT);
+    }
     expect(result.state.units[grunt.id]).toBeUndefined();
     expect(result.state.units[caveMonster.id]).toBeUndefined();
-    expect(result.state.units[mage.id].xp).toBe(2);
-    expect(result.state.gameStats.unitsKilled).toBe(2);
+    expect(result.state.units[mage.id].stats.currentHp).toBe(mage.stats.currentHp);
+    expect(result.state.units[mage.id].xp).toBe(XP.KILL_UNIT * 2);
+    expect(result.state.gameStats.unitsKilled).toBe(initial.gameStats.unitsKilled + 2);
     expect(result.events.findIndex((event) => event.type === 'UNIT_DEATH' && event.unitId === caveMonster.id))
       .toBeLessThan(result.events.findIndex((event) => event.type === 'CAVE_MONSTER_KILLED' && event.monsterId === caveMonster.id));
     expect(result.state.activeCaveEncounters).toEqual([]);
+
+    useGameStore.setState(initial);
+    for (const event of result.events) useGameStore.getState().applyEvent(event);
+    const replayed = useGameStore.getState();
+    expect(replayed.units[grunt.id]).toBeUndefined();
+    expect(replayed.units[caveMonster.id]).toBeUndefined();
+    expect(replayed.units[mage.id].xp).toBe(result.state.units[mage.id].xp);
+    expect(replayed.gameStats.unitsKilled).toBe(result.state.gameStats.unitsKilled);
   });
 
   it('orders each parallel enemy volley before its Chamber links and the next wave', () => {

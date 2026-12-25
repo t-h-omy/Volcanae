@@ -3,6 +3,7 @@ import { RENDER } from '../../config/render';
 import { MAP } from '../../config/map';
 import { TERRAIN_RENDER } from '../../config/terrain';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
+import { useAnimationStore } from '../animationStore';
 
 const NO_OVERSCROLL = { LEFT_PX: 0, RIGHT_PX: 0, TOP_PX: 0, BOTTOM_PX: 0 };
 const OVERSCROLL = { LEFT_PX: 10, RIGHT_PX: 20, TOP_PX: 30, BOTTOM_PX: 40 };
@@ -76,7 +77,28 @@ describe('shouldRecenterCamera', () => {
     expect(shouldRecenterCamera(previous, { target, tileSize: 64 }, false)).toBe(true);
   });
 
+  it('returns true for a new explicit focus request at the same target', () => {
+    expect(shouldRecenterCamera(
+      { target, tileSize: 48, requestRevision: 3 },
+      { target, tileSize: 48, requestRevision: 4 },
+      false,
+    )).toBe(true);
+  });
+
   it('returns true while an animation is running', () => {
     expect(shouldRecenterCamera(previous, { target, tileSize: 48 }, true)).toBe(true);
+  });
+
+  it('increments the focus revision for repeated same-position requests', () => {
+    const store = useAnimationStore.getState();
+    const position = { x: 1, y: 1 };
+    const initialRevision = store.cameraTargetRevision;
+    store.setCameraTarget(position);
+    const firstRevision = useAnimationStore.getState().cameraTargetRevision;
+    store.setCameraTarget(position);
+    const secondRevision = useAnimationStore.getState().cameraTargetRevision;
+
+    expect(firstRevision).toBe(initialRevision + 1);
+    expect(secondRevision).toBe(firstRevision + 1);
   });
 });

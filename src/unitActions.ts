@@ -199,15 +199,34 @@ export function getActionablePlayerUnits(state: GameState | Draft<GameState>): U
       || a.id.localeCompare(b.id));
 }
 
-/** Returns the next eligible unit after the current selection, wrapping at the end. */
+export interface ActionableUnitCursor {
+  unitId: string;
+  position: Unit['position'];
+}
+
+/** Returns the next eligible unit after a saved cycle cursor, wrapping at the end. */
 export function getNextActionablePlayerUnit(
   state: GameState | Draft<GameState>,
-  selectedUnitId: string | null,
+  cursor: ActionableUnitCursor | string | null,
 ): Unit | null {
   const units = getActionablePlayerUnits(state);
   if (units.length === 0) return null;
-  const selectedIndex = units.findIndex((unit) => unit.id === selectedUnitId);
-  return units[(selectedIndex + 1) % units.length];
+  if (cursor === null) return units[0];
+
+  const unitId = typeof cursor === 'string' ? cursor : cursor.unitId;
+  const currentUnit = state.units[unitId];
+  const position = currentUnit?.position ?? (typeof cursor === 'string' ? null : cursor.position);
+  if (!position) return units[0];
+
+  const nextUnit = units.find((unit) =>
+    unit.position.y > position.y
+    || (unit.position.y === position.y && unit.position.x > position.x)
+    || (
+      unit.position.y === position.y
+      && unit.position.x === position.x
+      && unit.id.localeCompare(unitId) > 0
+    ));
+  return nextUnit ?? units[0];
 }
 
 // ── HELPER ───────────────────────────────────────────────────────────────────
@@ -515,6 +534,29 @@ export function getTauntRestrictedAttackTargets<T extends Pick<Unit, 'tags'>>(
 ): T[] {
   if (!legalTargets.some((target) => target.tags.includes(UnitTag.TAUNT))) return fallbackTargets;
   return legalTargets.filter((target) => target.tags.includes(UnitTag.TAUNT));
+}
+
+/** Return legal hostile unit targets for a building attack, applying Taunt after range and visibility checks. */
+export function getBuildingAttackableUnitTargets(
+  building: Building,
+  units: Record<string, Unit>,
+  grid: Tile[][],
+  excludedUnitIds: ReadonlySet<string> = new Set(),
+): Unit[] {
+  if (!building.combatStats || !building.faction) return [];
+  const faction = building.faction;
+  const attackRange = building.combatStats.attackRange;
+  const legalTargets = Object.values(units).filter((unit) =>
+    !excludedUnitIds.has(unit.id)
+    && isAttackableEnemyUnit(unit, faction, grid)
+    && isTileWithinEdgeCircleRange(
+      building.position.x,
+      building.position.y,
+      unit.position.x,
+      unit.position.y,
+      attackRange,
+    ));
+  return getTauntRestrictedAttackTargets(legalTargets);
 }
 
 /** Tile keys for legal hostile unit targets excluded only by another legal Taunt target. */
