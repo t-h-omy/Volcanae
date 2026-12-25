@@ -708,6 +708,18 @@
       "de"
     ]
   },
+  "hud.tilePanel.ruinActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt ordinary ruin."
+  },
+  "hud.tilePanel.strongholdRuinActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt Stronghold ruin."
+  },
+  "hud.tilePanel.forestActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt forest resource tile."
+  },
+  "hud.tilePanel.mountainActionHint": {
+    "note": "Instruction shown when inspecting an unbuilt mountain resource tile."
+  },
   "hud.tilePanel.canyon": {
     "note": "Canyon is the same term in French and Italian.",
     "sameAsSource": [

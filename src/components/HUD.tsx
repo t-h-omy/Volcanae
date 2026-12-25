@@ -31,6 +31,7 @@ import { useHintStore } from '../hintStore';
 import { useHintOptionsStore } from '../hintOptionsStore';
 import { tryTriggerHint } from '../hintSystem';
 import { getSuppressedTagsForUnit, isUnitOnCorruptedTile } from '../tileStatusSystem';
+import { getTileActionHint } from '../tileInspection';
 import { getInactiveTagReason, getMagePath, hasArrivedThisTurn, isMageUnit } from '../unitTraits';
 import { getCastableSpellIds, getDeathsDoorAttackBonus } from '../spellSystem';
 import {
@@ -3239,8 +3240,22 @@ const TILE_STATUS_TO_TERRAIN_TAG: Record<TileStatus, TerrainTag> = {
 };
 
 function SelectedTilePanel({ tile }: { tile: Tile }) {
-  const { t } = useText();
+  const { t, buildingName, resourceName } = useText();
   const [infoTerrainTag, setInfoTerrainTag] = useState<TerrainTag | null>(null);
+  const actionHint = getTileActionHint(tile);
+  let actionHintParams: Record<string, string> | undefined;
+  if (actionHint) {
+    actionHintParams = { tag: t('tag.BUILDANDCAPTURE.label') };
+    if (actionHint.key === 'hud.tilePanel.strongholdRuinActionHint') {
+      actionHintParams.building = buildingName(BuildingType.STRONGHOLD);
+    } else if (actionHint.key === 'hud.tilePanel.forestActionHint') {
+      actionHintParams.building = buildingName(BuildingType.WOODCUTTER);
+      actionHintParams.resource = resourceName('WOOD');
+    } else if (actionHint.key === 'hud.tilePanel.mountainActionHint') {
+      actionHintParams.building = buildingName(BuildingType.MINE);
+      actionHintParams.resource = resourceName('IRON');
+    }
+  }
 
   const terrainEmoji =
     tile.terrainType === TileType.FOREST
@@ -3281,6 +3296,11 @@ function SelectedTilePanel({ tile }: { tile: Tile }) {
       )}
       {tile.isRuin && !tile.isStrongholdRuin && (
         <div className="hud-tile-feature">🪨 {t('hud.tilePanel.ruin')}</div>
+      )}
+      {actionHint && (
+        <div className="hud-tile-feature hud-tile-action-hint">
+          {t(actionHint.key, actionHintParams)}
+        </div>
       )}
       {terrainTag && (
         <div className="hud-unit-tags" style={{ marginTop: 6 }}>

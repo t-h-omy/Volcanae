@@ -1,4 +1,4 @@
-import { Children, createElement, isValidElement, type PointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Children, createElement, isValidElement, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INPUT } from '../../config/input';
@@ -10,7 +10,7 @@ import GridRenderer from '../components/GridRenderer';
 import { useGameStore } from '../gameStore';
 import { MAP } from '../gameConfig';
 import { generateInitialGameState } from '../mapGenerator';
-import { Faction, TileType, type Tile } from '../types';
+import { Faction, SpellId, TileType, type Tile } from '../types';
 import { useZoomStore } from '../zoomStore';
 
 const observed = vi.hoisted(() => ({
@@ -71,6 +71,7 @@ interface GestureProps {
   onPointerDown: (event: GestureEvent) => void;
   onPointerMove: (event: GestureEvent) => void;
   onPointerUp: (event: GestureEvent) => void;
+  onClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
   onTouchStart: () => void;
   onTouchEnd: () => void;
   onContextMenu: (event: { preventDefault: () => void }) => void;
@@ -85,6 +86,8 @@ const dimensions = {
 const pointerTarget: Partial<HTMLDivElement> = { setPointerCapture: vi.fn() };
 let gestures: GestureProps;
 let clickTile: () => void;
+let tileClickHandlers = new Map<string, () => void>();
+let tileSelectionFlags = new Map<string, boolean>();
 let unitId: string;
 let frame: FrameRequestCallback | undefined;
 
@@ -107,6 +110,8 @@ function renderGestures() {
     const element = GridRenderer() as ReactElement<GestureProps>;
     gestures = element.props;
     gestures.ref.current = { clientWidth: dimensions.viewportW, clientHeight: dimensions.viewportH };
+    tileClickHandlers = new Map();
+    tileSelectionFlags = new Map();
 
     function visit(children: ReactNode) {
       Children.forEach(children, (child) => {
@@ -116,11 +121,17 @@ function renderGestures() {
           ref?: RefObject<unknown>;
           tile?: Tile;
           onClick?: () => void;
+          isSelected?: boolean;
         }>(child)) return;
         if (child.props.className === 'grid-container' && child.props.ref) {
           child.props.ref.current = { offsetWidth: dimensions.mapW, offsetHeight: dimensions.mapH };
         }
-        if (child.props.tile?.unitId === unitId && child.props.onClick) clickTile = child.props.onClick;
+        if (child.props.tile && child.props.onClick) {
+          const key = `${child.props.tile.position.x},${child.props.tile.position.y}`;
+          tileClickHandlers.set(key, child.props.onClick);
+          tileSelectionFlags.set(key, child.props.isSelected ?? false);
+          if (child.props.tile.unitId === unitId) clickTile = child.props.onClick;
+        }
         visit(child.props.children);
       });
     }
@@ -129,6 +140,23 @@ function renderGestures() {
     return null;
   }
   renderToStaticMarkup(createElement(Harness));
+}
+
+function clickTileAt(x: number, y: number) {
+  const onClick = tileClickHandlers.get(`${x},${y}`);
+  if (!onClick) throw new Error(`No tile click handler at (${x},${y})`);
+  onClick();
+}
+
+function isTileHighlighted(x: number, y: number): boolean {
+  return tileSelectionFlags.get(`${x},${y}`) ?? false;
+}
+
+function clickViewport(targetClass?: string) {
+  const target = {
+    closest: (selector: string) => targetClass && selector.includes(targetClass) ? target : null,
+  };
+  gestures.onClick({ target } as unknown as ReactMouseEvent<HTMLDivElement>);
 }
 
 function startTouch() {
@@ -144,6 +172,8 @@ function releaseTouch(dx = 0, dy = 0) {
 
 beforeEach(() => {
   observed.cameraMoves = [];
+  tileClickHandlers = new Map();
+  tileSelectionFlags = new Map();
   frame = undefined;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => {
@@ -310,6 +340,8 @@ describe('other map gestures', () => {
     expect(requestAnimationFrame).not.toHaveBeenCalled();
 
     useGameStore.setState({ selectedUnitId: unitId });
+    clickViewport();
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
     gestures.onContextMenu({ preventDefault: vi.fn() });
     expect(useGameStore.getState().selectedUnitId).toBe(unitId);
     gestures.onPointerDown(pointer(0, 0, 'mouse'));
@@ -327,5 +359,120 @@ describe('other map gestures', () => {
     expect(observed.cameraMoves).toEqual([]);
     expect(useGameStore.getState().selectedUnitId).toBeNull();
     expect(requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it('clears selections and pending spell targeting on an outside-map click', () => {
+    useGameStore.setState({
+      selectedUnitId: unitId,
+      selectedTilePos: { x: 1, y: 1 },
+      pendingSpellCast: { mageId: unitId, spellId: SpellId.PORTAL },
+    });
+    renderGestures();
+    clickViewport();
+    expect(useGameStore.getState().selectedUnitId).toBeNull();
+    expect(useGameStore.getState().selectedTilePos).toBeNull();
+    expect(useGameStore.getState().pendingSpellCast).toBeNull();
+  });
+
+  it('clears on deliberate desktop and touch taps on the decorative border', () => {
+    renderGestures();
+    useGameStore.setState({ selectedUnitId: unitId });
+    const mouseDown = { ...pointer(0, 0, 'mouse'), button: 0 } as GestureEvent;
+    gestures.onPointerDown(mouseDown);
+    gestures.onPointerUp(mouseDown);
+    clickViewport('wall-strip-row');
+    expect(useGameStore.getState().selectedUnitId).toBeNull();
+
+    useGameStore.setState({ selectedUnitId: unitId });
+    startTouch();
+    gestures.onPointerUp(pointer());
+    gestures.onTouchEnd();
+    clickViewport('wall-strip-row');
+    expect(useGameStore.getState().selectedUnitId).toBeNull();
+  });
+
+  it('does not clear after a real tile click or while using viewport controls', () => {
+    useGameStore.setState({ selectedUnitId: unitId });
+    renderGestures();
+    clickViewport('grid-tile');
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+    clickViewport('zoom-controls');
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+    clickViewport('button');
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+  });
+
+  it('does not deselect after a touch pan or pinch, or while animation locks input', () => {
+    useGameStore.setState({ selectedUnitId: unitId });
+    renderGestures();
+    startTouch();
+    gestures.onPointerMove(pointer(INPUT.TOUCH_DRAG_THRESHOLD_PX + 1));
+    gestures.onPointerUp(pointer(INPUT.TOUCH_DRAG_THRESHOLD_PX + 1));
+    clickViewport();
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+
+    gestures.onPointerDown(pointer());
+    gestures.onPointerDown(pointer(100, 0, 'touch', 2));
+    gestures.onPointerUp(pointer(100, 0, 'touch', 2));
+    gestures.onPointerUp(pointer());
+    clickViewport();
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+
+    useAnimationStore.setState({ isAnimating: true });
+    renderGestures();
+    clickViewport();
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+  });
+
+  it.each([
+    ['ordinary ruin', { isRuin: true }],
+    ['Stronghold ruin', { isStrongholdRuin: true }],
+  ])('allows inspection and highlights a revealed %s without a fake building', (_name, flags) => {
+    const x = 1;
+    const y = 10;
+    const tile = useGameStore.getState().grid[y][x];
+    tile.unitId = null;
+    tile.buildingId = null;
+    tile.isRevealed = true;
+    tile.isLava = false;
+    tile.isRuin = false;
+    tile.isStrongholdRuin = false;
+    Object.assign(tile, flags);
+
+    renderGestures();
+    clickTileAt(x, y);
+    expect(useGameStore.getState().selectedTilePos).toEqual({ x, y });
+
+    renderGestures();
+    expect(isTileHighlighted(x, y)).toBe(true);
+  });
+
+  it('cycles a co-located unit and building through terrain before returning to the unit', () => {
+    const state = useGameStore.getState();
+    const unit = state.units[unitId];
+    const building = Object.values(state.buildings)
+      .find((candidate) => candidate.faction === Faction.PLAYER)!;
+    const { x, y } = unit.position;
+    state.grid[building.position.y][building.position.x].buildingId = null;
+    building.position = { x, y };
+    state.grid[y][x].buildingId = building.id;
+    state.grid[y][x].isRevealed = true;
+
+    renderGestures();
+    clickTileAt(x, y);
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
+
+    renderGestures();
+    clickTileAt(x, y);
+    expect(useGameStore.getState().selectedBuildingId).toBe(building.id);
+
+    renderGestures();
+    clickTileAt(x, y);
+    expect(useGameStore.getState().selectedTilePos).toEqual({ x, y });
+
+    renderGestures();
+    expect(isTileHighlighted(x, y)).toBe(true);
+    clickTileAt(x, y);
+    expect(useGameStore.getState().selectedUnitId).toBe(unitId);
   });
 });

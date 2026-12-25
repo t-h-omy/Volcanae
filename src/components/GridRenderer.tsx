@@ -179,6 +179,7 @@ export default function GridRenderer() {
   const deathGhosts = useCombatAnimationStore((s) => s.slideKillGhosts);
   const selectedUnitId = useGameStore((s) => s.selectedUnitId);
   const selectedBuildingId = useGameStore((s) => s.selectedBuildingId);
+  const selectedTilePos = useGameStore((s) => s.selectedTilePos);
   const turn = useGameStore((s) => s.turn);
   const isAnimating = useAnimationStore((s) => s.isAnimating);
   const [tauntGuidanceVisible, setTauntGuidanceVisible] = useState(false);
@@ -451,6 +452,7 @@ export default function GridRenderer() {
           }
           // Cancel any active pan drag — we're switching to pinch
           dragState.current.isDragActive = false;
+          dragState.current.isDragging = true;
           // Keep the camera rig's gesture updates instant during pinch.
           instantCameraRef.current = true;
           // Cancel any ongoing inertia
@@ -1136,6 +1138,14 @@ export default function GridRenderer() {
     [clearSelection],
   );
 
+  const handleViewportClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (isAnimating || dragState.current.isDragging) return;
+    const target = event.target as Element | null;
+    if (target?.closest?.('.grid-tile, .zoom-controls, button, [role="button"]')) return;
+    clearSelection();
+    if (useGameStore.getState().pendingSpellCast) cancelSpellCast();
+  }, [isAnimating, clearSelection, cancelSpellCast]);
+
   // Long-press for touch deselect
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onTouchStart = useCallback(() => {
@@ -1162,6 +1172,7 @@ export default function GridRenderer() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onClick={handleViewportClick}
       onContextMenu={handleContextMenu}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
@@ -1225,7 +1236,8 @@ export default function GridRenderer() {
             const isMagePortal = magePortalSet.has(key);
             const isSelected =
               (tile.unitId != null && tile.unitId === selectedUnitId) ||
-              (tile.buildingId != null && tile.buildingId === selectedBuildingId);
+              (tile.buildingId != null && tile.buildingId === selectedBuildingId) ||
+              (selectedTilePos?.x === x && selectedTilePos?.y === y);
 
             return (
               <TileCell
