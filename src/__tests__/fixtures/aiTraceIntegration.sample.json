@@ -13,7 +13,7 @@
     "mode": "full",
     "turns": [1, 2],
     "terminalOutcome": "DEFEAT",
-    "sizeBytes": 109309,
+    "sizeBytes": 109389,
     "gameplayEventCount": 9,
     "gameplayEventBytes": 5147,
     "gameplaySegmentAndBoundaryBytes": 14849,
