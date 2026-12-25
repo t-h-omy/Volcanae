@@ -291,6 +291,8 @@ export type GameEvent =
       position: Position;
       /** Snapshot of the newly created building */
       building: Building;
+      /** Enemy constructor that remains on its newly created Magma Spyr */
+      constructorUnitId?: string;
     }
   | {
       /**

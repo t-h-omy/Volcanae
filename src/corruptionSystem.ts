@@ -170,9 +170,9 @@ export function corruptTerrain(
   // Set grid tile buildingId
   tile.buildingId = newBuilding.id;
 
-  // Generic rule: no unit may stand on a building that can attack.
-  // After placing an attack building, evict any unit occupying the same tile.
-  if (combatStats !== null) {
+  // A Magma Spyr's constructor remains co-located with the Spyr it creates.
+  // Other attack buildings retain their existing displacement behavior.
+  if (combatStats !== null && !(isMagmaSpyr && tile.unitId === unitId)) {
     evictUnitFromAttackBuildingTile(state, tilePos);
   }
 
@@ -188,6 +188,7 @@ export function corruptTerrain(
       combatStats: newBuilding.combatStats ? { ...newBuilding.combatStats } : null,
       tags: [...newBuilding.tags],
     },
+    ...(isMagmaSpyr ? { constructorUnitId: unitId } : {}),
   });
 
   // Mark unit as having acted

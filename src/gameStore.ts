@@ -5481,7 +5481,20 @@ export const useGameStore = create<GameStore>()(
             // rather than waiting for setGameState at turn end.
             state.buildings[event.building.id] = { ...event.building };
             const corruptTile = state.grid[event.position.y]?.[event.position.x];
-            if (corruptTile) corruptTile.buildingId = event.building.id;
+            if (corruptTile) {
+              corruptTile.buildingId = event.building.id;
+              const constructor = event.constructorUnitId
+                ? state.units[event.constructorUnitId]
+                : undefined;
+              if (
+                constructor
+                && constructor.position.x === event.position.x
+                && constructor.position.y === event.position.y
+                && (corruptTile.unitId === null || corruptTile.unitId === constructor.id)
+              ) {
+                corruptTile.unitId = constructor.id;
+              }
+            }
             break;
           }
 
