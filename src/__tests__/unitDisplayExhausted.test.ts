@@ -423,7 +423,8 @@ describe('isUnitDisplayExhausted', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const state = generateInitialGameState();
     const unit = Object.values(state.units).find((candidate) => candidate.faction === Faction.PLAYER)!;
-    unit.recruitmentActionGrants = { turn: state.turn, actions: [] };
+    unit.recruitmentActionGrants = { turn: state.turn, actions: ['move'] };
+    unit.hasMovedThisTurn = true;
     useAnimationStore.getState().clear();
     useGameStore.setState(state);
 
@@ -434,6 +435,8 @@ describe('isUnitDisplayExhausted', () => {
 
     const nextUnit = useGameStore.getState().units[unit.id];
     expect(nextUnit.recruitmentActionGrants).toBeUndefined();
+    expect(nextUnit.hasMovedThisTurn).toBe(false);
+    expect(canUnitMove(nextUnit, useGameStore.getState())).toBe(true);
   });
 
   it('exhausts moved units with no attack targets, even if READY', () => {

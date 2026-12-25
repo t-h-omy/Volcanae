@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.12 - Blood Rush recruits
+
+Blood Rush now grants newly recruited units only the donor's transferable actions, without unlocking their other actions or changing ordinary recipients.
+
 ### v0.139.11 - Recruitment action lock
 
 Non-READY recruits now use a turn-scoped action whitelist instead of spent flags, with save validation and reset handling that preserve older saves.

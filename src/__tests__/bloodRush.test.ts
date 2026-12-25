@@ -1,17 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
-import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
-import { canUnitCast, castSpell, explainInvalidSpellTarget, getValidSpellTargets, registerSpellCast } from '../spellSystem';
-import { canUnitCapture, canUnitTrade, getRemainingActions } from '../unitActions';
+import { BUILDING_DEFINITIONS, MAGE, UNIT_DEFINITIONS } from '../gameConfig';
+import { resolveAttack } from '../combatSystem';
+import {
+  canUnitCast,
+  castSpell,
+  explainInvalidSpellTarget,
+  getMageCastBudget,
+  getValidSpellTargets,
+  registerSpellCast,
+} from '../spellSystem';
+import {
+  canUnitAttack,
+  canUnitCapture,
+  canUnitConstruct,
+  canUnitMove,
+  canUnitPerformRemainingAction,
+  canUnitTrade,
+  getActionablePlayerUnits,
+  getRemainingActions,
+  isUnitDisplayExhausted,
+} from '../unitActions';
 import { generateInitialGameState } from '../mapGenerator';
 import { createMarket } from '../marketSystem';
+import { getRecruitableUnitTypes, recruitUnit as recruitUnitLogic } from '../resourceSystem';
 import { useGameStore } from '../gameStore';
+import { useAnimationStore } from '../animationStore';
 import { useMarketPanelStore } from '../marketPanelStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useShockwaveStore } from '../shockwaveStore';
 import { BuildingType, Faction, GamePhase, SpellId, TileStatus, TileType, UnitTag, UnitType } from '../types';
-import type { GameState, Position, Unit } from '../types';
+import type { Building, GameState, Position, Unit } from '../types';
 
 function makeUnit(
   id: string,
@@ -76,6 +96,60 @@ function makeState(units: Unit[]): GameState {
   return state;
 }
 
+function recruitUnitInState(
+  state: GameState,
+  type: UnitType,
+  buildingType: BuildingType = BuildingType.BARRACKS,
+  position: Position = { x: 6, y: 5 },
+): Unit {
+  state.resources = { iron: 1000, wood: 1000 };
+  state.arcaneCrystals = 1000;
+  state.buildings['blood-rush-housing'] = {
+    id: 'blood-rush-housing',
+    type: BuildingType.STRONGHOLD,
+    faction: Faction.PLAYER,
+    position: { x: 1, y: 1 },
+    populationCount: 10,
+    strongholdNobles: 10,
+  } as Building;
+  if (buildingType === BuildingType.CRYSTAL_CHAMBER) {
+    const eligibleMageCount = Object.values(state.units).filter((unit) =>
+      unit.faction === Faction.PLAYER && getRecruitableUnitTypes(buildingType).includes(unit.type),
+    ).length;
+    const unitLimit = BUILDING_DEFINITIONS[buildingType].unitLimit ?? eligibleMageCount;
+    const neededChambers = Math.floor(eligibleMageCount / unitLimit) + 1;
+    for (let index = 1; index < neededChambers; index++) {
+      const supportId = `blood-rush-support-chamber-${index}`;
+      state.buildings[supportId] = {
+        id: supportId,
+        type: buildingType,
+        faction: Faction.PLAYER,
+        position: { x: index + 1, y: 1 },
+        isDisabledForTurns: 0,
+        lastRecruitmentTurn: 0,
+        resonanceTurnsRemaining: 1,
+      } as Building;
+    }
+  }
+  const id = `recruitment-building-${type}-${position.x}-${position.y}`;
+  const building: Building = {
+    id,
+    type: buildingType,
+    faction: Faction.PLAYER,
+    position: { ...position },
+    isDisabledForTurns: 0,
+    lastRecruitmentTurn: 0,
+    resonanceTurnsRemaining: 1,
+  } as Building;
+  state.buildings[id] = building;
+  state.grid[position.y][position.x].buildingId = id;
+  const existingIds = new Set(Object.keys(state.units));
+  recruitUnitLogic(state, id, type);
+  const recruited = Object.values(state.units).find((unit) => !existingIds.has(unit.id));
+  if (!recruited) throw new Error(`Failed to recruit ${type} for Blood Rush test`);
+  return recruited;
+}
+
 function cast(state: GameState, target: Unit, recipients?: Position[]) {
   const mage = Object.values(state.units).find((unit) => unit.type === UnitType.EMBER_CULTIST)!;
   expect(canUnitCast(mage, state)).toBe(true);
@@ -86,6 +160,7 @@ function cast(state: GameState, target: Unit, recipients?: Position[]) {
 }
 
 beforeEach(() => {
+  useAnimationStore.getState().clear();
   useCombatAnimationStore.setState({
     lineVfx: [],
     tileFlashes: new Map(),
@@ -243,6 +318,484 @@ describe('Blood Rush', () => {
     donor.hasDestroyedThisTurn = true;
     return donor;
   }
+
+  it('grants a recruited unit exactly the attainable move and trade actions', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const state = makeState([caster, donor]);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    expect(recruited.recruitmentActionGrants).toEqual({ turn: state.turn, actions: [] });
+    expect(getRemainingActions(state, donor)).toEqual({
+      move: true,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: true,
+    });
+    const market = addMarketForUnit(state, recruited);
+
+    const after = cast(state, donor);
+    const granted = after.units[recruited.id]!;
+    expect(granted.recruitmentActionGrants).toEqual({
+      turn: state.turn,
+      actions: ['move', 'trade'],
+    });
+    expect(canUnitMove(granted, after)).toBe(true);
+    expect(canUnitTrade(granted, after.turn)).toBe(true);
+    expect(canUnitAttack(granted, after)).toBe(false);
+    expect(canUnitCapture(granted, after.turn)).toBe(false);
+    expect(canUnitConstruct(granted)).toBe(false);
+    expect(isUnitDisplayExhausted(granted, after)).toBe(false);
+    expect(getActionablePlayerUnits(after)).toContainEqual(granted);
+    expect(canUnitPerformRemainingAction(after, granted)).toBe(true);
+
+    useGameStore.setState(after);
+    const resourcesBeforeDeniedActions = { ...after.resources };
+    const flagsBeforeDeniedActions = {
+      moved: granted.hasMovedThisTurn,
+      attacked: granted.hasAttackedThisTurn,
+      captured: granted.hasCapturedThisTurn,
+      constructed: granted.hasConstructedThisTurn,
+    };
+    useGameStore.getState().attackUnit(granted.id, 'missing-target');
+    useGameStore.getState().captureBuilding(granted.id, 'missing-building');
+    useGameStore.getState().constructBuilding(
+      granted.id,
+      { x: 7, y: 5 },
+      BuildingType.WOODCUTTER,
+    );
+    expect(useGameStore.getState().resources).toEqual(resourcesBeforeDeniedActions);
+    expect(useGameStore.getState().units[granted.id]).toMatchObject({
+      hasMovedThisTurn: flagsBeforeDeniedActions.moved,
+      hasAttackedThisTurn: flagsBeforeDeniedActions.attacked,
+      hasCapturedThisTurn: flagsBeforeDeniedActions.captured,
+      hasConstructedThisTurn: flagsBeforeDeniedActions.constructed,
+    });
+
+    useGameStore.getState().moveUnit(granted.id, { x: 7, y: 5 });
+    const afterMove = useGameStore.getState();
+    expect(afterMove.units[granted.id]?.position).toEqual({ x: 7, y: 5 });
+    expect(afterMove.units[granted.id]?.recruitmentActionGrants?.actions).toEqual(['move', 'trade']);
+    expect(canUnitTrade(afterMove.units[granted.id]!, afterMove.turn)).toBe(false);
+    expect(isUnitDisplayExhausted(afterMove.units[granted.id]!, afterMove)).toBe(true);
+    expect(getActionablePlayerUnits(afterMove)).not.toContainEqual(afterMove.units[granted.id]);
+    expect(afterMove.buildings[market.id]).toBeDefined();
+  });
+
+  it('transfers move alone when arrival and Mage predicates make it the donor’s only action', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit(
+      'move-donor',
+      UnitType.CRYSTAL_MAGE,
+      { x: 5, y: 5 },
+      [UnitTag.PASSIVE],
+    );
+    const state = makeState([caster, donor]);
+    donor.lastMovedTurn = state.turn;
+    donor.spellsCastThisTurn = getMageCastBudget(state, donor);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    expect(getRemainingActions(state, donor)).toEqual({
+      move: true,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const after = cast(state, donor);
+    expect(after.units[recruited.id]?.recruitmentActionGrants?.actions).toEqual(['move']);
+    expect(canUnitMove(after.units[recruited.id]!, after)).toBe(true);
+    expect(canUnitAttack(after.units[recruited.id]!, after)).toBe(false);
+    expect(canUnitTrade(after.units[recruited.id]!, after.turn)).toBe(false);
+    useGameStore.setState(after);
+    useGameStore.getState().moveUnit(recruited.id, { x: 7, y: 5 });
+    expect(useGameStore.getState().units[recruited.id]?.position).toEqual({ x: 7, y: 5 });
+  });
+
+  it('transfers and executes move plus attack when the donor arrived earlier this turn', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('move-attack-donor', UnitType.GUARD, { x: 5, y: 5 });
+    const enemy = makeUnit('move-attack-enemy', UnitType.GUARD, { x: 7, y: 6 }, [], Faction.ENEMY);
+    enemy.stats.attack = 0;
+    const state = makeState([caster, donor, enemy]);
+    donor.lastMovedTurn = state.turn;
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    expect(getRemainingActions(state, donor)).toEqual({
+      move: true,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const after = cast(state, donor);
+    expect(after.units[recruited.id]?.recruitmentActionGrants?.actions).toEqual(['move', 'attack']);
+    useGameStore.setState(after);
+    useGameStore.getState().moveUnit(recruited.id, { x: 6, y: 6 });
+    const moved = useGameStore.getState();
+    expect(canUnitAttack(moved.units[recruited.id]!, moved)).toBe(true);
+    const attacked = produce(moved, (draft) => {
+      expect(resolveAttack(draft, recruited.id, enemy.id, true)).toBeDefined();
+    });
+    expect(attacked.units[recruited.id]?.hasMovedThisTurn).toBe(true);
+    expect(attacked.units[recruited.id]?.hasAttackedThisTurn).toBe(true);
+    expect(attacked.units[recruited.id]?.recruitmentActionGrants?.actions).toEqual(['move', 'attack']);
+    expect(canUnitTrade(attacked.units[recruited.id]!, attacked.turn)).toBe(false);
+  });
+
+  it('executes a recruited unit trade restored by Blood Rush without granting movement', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const state = makeState([caster, donor]);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    recruited.recruitmentActionGrants = { turn: state.turn, actions: ['trade'] };
+    recruited.hasAttackedThisTurn = true;
+    recruited.hasCapturedThisTurn = true;
+    recruited.hasConstructedThisTurn = true;
+    const market = addMarketForUnit(state, recruited);
+    const offer = market.marketResourceSlots![0]!;
+    market.marketResourceSlots = [offer, offer];
+
+    useGameStore.setState(state);
+    useGameStore.getState().openMarket(recruited.id, market.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
+    const afterFirstTrade = useGameStore.getState();
+    expect(afterFirstTrade.units[recruited.id]?.hasTradedThisTurn).toBe(true);
+    useMarketPanelStore.getState().closePanel();
+
+    const afterRush = cast(afterFirstTrade, donor);
+    const restored = afterRush.units[recruited.id]!;
+    expect(restored.hasTradedThisTurn).toBe(false);
+    expect(restored.recruitmentActionGrants?.actions).toEqual(['trade', 'move']);
+    expect(restored.hasAttackedThisTurn).toBe(true);
+    expect(restored.hasCapturedThisTurn).toBe(true);
+    expect(restored.hasConstructedThisTurn).toBe(true);
+    expect(canUnitTrade(restored, afterRush.turn)).toBe(true);
+
+    useGameStore.setState(afterRush);
+    useGameStore.getState().openMarket(recruited.id, market.id);
+    useGameStore.getState().buyMarketOffer(market.id, 1);
+    const tradedAgain = useGameStore.getState();
+    expect(tradedAgain.units[recruited.id]?.hasTradedThisTurn).toBe(true);
+    expect(canUnitTrade(tradedAgain.units[recruited.id]!, tradedAgain.turn)).toBe(false);
+    expect(canUnitMove(tradedAgain.units[recruited.id]!, tradedAgain)).toBe(false);
+    expect(tradedAgain.resources.wood).toBeLessThan(afterRush.resources.wood);
+    expect(tradedAgain.resources.iron).toBeGreaterThan(afterRush.resources.iron);
+  });
+
+  it('executes and repeats an attack-only grant on a newly recruited unit', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('attack-donor', UnitType.GUARD, { x: 5, y: 5 });
+    donor.hasMovedThisTurn = true;
+    const enemy = makeUnit('enemy', UnitType.GUARD, { x: 7, y: 5 }, [], Faction.ENEMY);
+    enemy.stats.attack = 0;
+    const state = makeState([caster, donor, enemy]);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    expect(getRemainingActions(state, donor)).toEqual({
+      move: false,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const after = cast(state, donor);
+    const granted = after.units[recruited.id]!;
+    expect(granted.recruitmentActionGrants?.actions).toEqual(['attack']);
+    expect(canUnitAttack(granted, after)).toBe(true);
+    expect(canUnitMove(granted, after)).toBe(false);
+    expect(canUnitCapture(granted, after.turn)).toBe(false);
+    expect(canUnitConstruct(granted)).toBe(false);
+    expect(getRemainingActions(after, granted)).toEqual({
+      move: false,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+    expect(getValidSpellTargets(after, caster.id, SpellId.BLOOD_RUSH)).toContainEqual(granted.position);
+
+    useGameStore.setState(after);
+    useGameStore.getState().attackUnit(granted.id, enemy.id);
+    const attacked = useAnimationStore.getState().resolvedState!;
+    expect(attacked.units[recruited.id]?.hasAttackedThisTurn).toBe(true);
+    expect(attacked.units[recruited.id]?.hasMovedThisTurn).toBe(false);
+    expect(attacked.units[recruited.id]?.hasAttackedThisTurn).toBe(true);
+    expect(attacked.units[enemy.id]?.stats.currentHp).toBeLessThan(enemy.stats.currentHp);
+    expect(getRemainingActions(attacked, attacked.units[recruited.id]!)).toMatchObject({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      trade: false,
+    });
+    expect(getValidSpellTargets(attacked, caster.id, SpellId.BLOOD_RUSH))
+      .not.toContainEqual(recruited.position);
+    expect(isUnitDisplayExhausted(attacked.units[recruited.id]!, attacked)).toBe(true);
+
+    useGameStore.setState(attacked);
+    const enemyHpBeforeDeniedAttack = useGameStore.getState().units[enemy.id]!.stats.currentHp;
+    useGameStore.getState().attackUnit(recruited.id, enemy.id);
+    expect(useGameStore.getState().units[recruited.id]?.hasAttackedThisTurn).toBe(true);
+    expect(useGameStore.getState().units[enemy.id]?.stats.currentHp).toBe(enemyHpBeforeDeniedAttack);
+
+    const repeatedDonor = makeUnit('repeated-attack-donor', UnitType.GUARD, { x: 5, y: 6 });
+    repeatedDonor.hasMovedThisTurn = true;
+    const withRepeatedDonor = produce(attacked, (draft) => {
+      draft.units[repeatedDonor.id] = repeatedDonor;
+      draft.grid[repeatedDonor.position.y][repeatedDonor.position.x].unitId = repeatedDonor.id;
+    });
+    const repeated = cast(withRepeatedDonor, repeatedDonor);
+    expect(repeated.units[recruited.id]?.recruitmentActionGrants?.actions).toEqual(['attack']);
+    expect(repeated.units[recruited.id]?.hasAttackedThisTurn).toBe(false);
+    expect(canUnitMove(repeated.units[recruited.id]!, repeated)).toBe(false);
+    expect(getRemainingActions(repeated, repeated.units[recruited.id]!)).toMatchObject({
+      move: false,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+  });
+
+  it('allows a newly recruited unit to execute a transferred attack against a building', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('attack-donor', UnitType.GUARD, { x: 5, y: 5 });
+    donor.hasMovedThisTurn = true;
+    const state = makeState([caster, donor]);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    const enemyBuilding = createMarket(null, { x: 7, y: 5 });
+    enemyBuilding.type = BuildingType.STRONGHOLD;
+    enemyBuilding.faction = Faction.ENEMY;
+    enemyBuilding.hp = 1000;
+    enemyBuilding.maxHp = 1000;
+    state.buildings[enemyBuilding.id] = enemyBuilding;
+    state.grid[enemyBuilding.position.y][enemyBuilding.position.x].buildingId = enemyBuilding.id;
+
+    const after = cast(state, donor);
+    expect(after.units[recruited.id]?.recruitmentActionGrants?.actions).toEqual(['attack']);
+    expect(canUnitAttack(after.units[recruited.id]!, after)).toBe(true);
+    useGameStore.setState(after);
+    useGameStore.getState().attackBuilding(recruited.id, enemyBuilding.id);
+
+    const resolved = useAnimationStore.getState().resolvedState;
+    expect(resolved?.buildings[enemyBuilding.id]?.hp).toBeLessThan(enemyBuilding.hp);
+    expect(resolved?.units[recruited.id]?.hasAttackedThisTurn).toBe(true);
+  });
+
+  it('does not let a HIT_AND_RUN recruit use a move that Blood Rush did not transfer', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('attack-donor', UnitType.GUARD, { x: 5, y: 5 });
+    donor.hasMovedThisTurn = true;
+    const state = makeState([caster, donor]);
+    state.techNodes.HIT_AND_RUN = { id: 'HIT_AND_RUN', unlocked: true } as GameState['techNodes'][string];
+    const rider = recruitUnitInState(state, UnitType.RIDER, BuildingType.RIDER_CAMP);
+    expect(rider.tags).toContain(UnitTag.HIT_AND_RUN);
+
+    const after = cast(state, donor);
+    const granted = after.units[rider.id]!;
+    expect(granted.recruitmentActionGrants?.actions).toEqual(['attack']);
+    expect(canUnitAttack(granted, after)).toBe(true);
+    expect(canUnitMove(granted, after)).toBe(false);
+    useGameStore.setState(after);
+    useGameStore.getState().moveUnit(granted.id, { x: 7, y: 5 });
+    expect(useGameStore.getState().units[granted.id]?.position).toEqual(rider.position);
+
+    const ordinaryRider = makeUnit(
+      'ordinary-rider',
+      UnitType.RIDER,
+      { x: 8, y: 5 },
+      [UnitTag.HIT_AND_RUN],
+    );
+    expect(canUnitMove(ordinaryRider, after)).toBe(true);
+  });
+
+  it('executes an unspent cast grant on a recruited Mage without treating ungranted trade as spent', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeUnit('cast-donor', UnitType.NECROMANCER, { x: 5, y: 5 });
+    donor.hasMovedThisTurn = true;
+    donor.hasAttackedThisTurn = true;
+    const state = makeState([caster, donor]);
+    state.unlockedSpells = [SpellId.BLOOD_RUSH, SpellId.FROSTCRAFT];
+    state.arcaneCrystals = MAGE.SPELL_CAST_CRYSTAL_COST * 3;
+    const recruited = recruitUnitInState(state, UnitType.CRYSTAL_MAGE, BuildingType.CRYSTAL_CHAMBER);
+    const movedRecruit = recruitUnitInState(
+      state,
+      UnitType.CRYSTAL_MAGE,
+      BuildingType.CRYSTAL_CHAMBER,
+      { x: 6, y: 4 },
+    );
+    movedRecruit.recruitmentActionGrants = { turn: state.turn, actions: ['move'] };
+    const waterPosition = { x: 7, y: 5 };
+    state.grid[waterPosition.y][waterPosition.x].terrainType = TileType.WATER;
+    expect(getRemainingActions(state, donor)).toEqual({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: true,
+      trade: false,
+    });
+
+    useGameStore.setState(state);
+    useGameStore.getState().moveUnit(movedRecruit.id, { x: 5, y: 4 });
+    const afterMove = useGameStore.getState();
+    expect(canUnitCast(afterMove.units[movedRecruit.id]!, afterMove)).toBe(false);
+    const after = cast(afterMove, donor);
+    const grantedMage = after.units[recruited.id]!;
+    const movedGrantedMage = after.units[movedRecruit.id]!;
+    expect(grantedMage.recruitmentActionGrants?.actions).toEqual(['cast']);
+    expect(canUnitCast(grantedMage, after)).toBe(true);
+    expect(canUnitTrade(grantedMage, after.turn)).toBe(false);
+    expect(movedGrantedMage.recruitmentActionGrants?.actions).toEqual(['move', 'cast']);
+    expect(movedGrantedMage.bloodRushCastReadyTurn).toBe(after.turn);
+    expect(canUnitCast(movedGrantedMage, after)).toBe(true);
+    const crystalsBeforeCast = after.arcaneCrystals;
+    const afterCast = produce(after, (draft) => {
+      const mage = draft.units[recruited.id]!;
+      expect(castSpell(draft, mage.id, SpellId.FROSTCRAFT, waterPosition)).toBe(true);
+      registerSpellCast(mage);
+    });
+    expect(afterCast.arcaneCrystals).toBe(crystalsBeforeCast - MAGE.SPELL_CAST_CRYSTAL_COST);
+    expect(afterCast.units[recruited.id]?.spellsCastThisTurn).toBe(1);
+    expect(afterCast.grid[waterPosition.y][waterPosition.x]?.status).toBe(TileStatus.FROZEN);
+  });
+
+  it('restores a spent trade on a recruited Mage without removing its separate cast grant', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const state = makeState([caster, donor]);
+    state.unlockedSpells = [SpellId.BLOOD_RUSH, SpellId.FROSTCRAFT];
+    const recruited = recruitUnitInState(state, UnitType.CRYSTAL_MAGE, BuildingType.CRYSTAL_CHAMBER);
+    recruited.recruitmentActionGrants = { turn: state.turn, actions: ['trade', 'cast'] };
+    recruited.hasTradedThisTurn = true;
+    const waterPosition = { x: 7, y: 5 };
+    state.grid[waterPosition.y][waterPosition.x].terrainType = TileType.WATER;
+    const after = cast(state, donor);
+
+    const restored = after.units[recruited.id]!;
+    expect(restored.recruitmentActionGrants?.actions).toEqual(['trade', 'cast', 'move']);
+    expect(restored.hasTradedThisTurn).toBe(false);
+    expect(canUnitCast(restored, after)).toBe(true);
+    const afterCast = produce(after, (draft) => {
+      const mage = draft.units[recruited.id]!;
+      expect(castSpell(draft, mage.id, SpellId.FROSTCRAFT, waterPosition)).toBe(true);
+      registerSpellCast(mage);
+    });
+    expect(afterCast.units[recruited.id]?.spellsCastThisTurn).toBe(1);
+    expect(afterCast.grid[waterPosition.y][waterPosition.x]?.status).toBe(TileStatus.FROZEN);
+  });
+
+  it('executes capture-only and construction-only grants for a capable recruit', () => {
+    const casterForCapture = makeUnit('capture-caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const captureDonor = makeUnit(
+      'capture-donor',
+      UnitType.SWORDSMAN,
+      { x: 5, y: 5 },
+      [UnitTag.BUILDANDCAPTURE],
+    );
+    captureDonor.hasMovedThisTurn = true;
+    captureDonor.hasConstructedThisTurn = true;
+    captureDonor.hasDestroyedThisTurn = true;
+    const captureState = makeState([casterForCapture, captureDonor]);
+    const captureRecruit = recruitUnitInState(captureState, UnitType.SWORDSMAN);
+    for (const [id, building] of Object.entries(captureState.buildings)) {
+      if (
+        building.position.x === captureRecruit.position.x
+        && building.position.y === captureRecruit.position.y
+      ) delete captureState.buildings[id];
+    }
+    const enemyStronghold = createMarket(null, captureRecruit.position);
+    enemyStronghold.type = BuildingType.STRONGHOLD;
+    enemyStronghold.faction = Faction.ENEMY;
+    captureState.buildings[enemyStronghold.id] = enemyStronghold;
+    captureState.grid[captureRecruit.position.y][captureRecruit.position.x].buildingId = enemyStronghold.id;
+    expect(getRemainingActions(captureState, captureDonor)).toMatchObject({
+      move: false,
+      attack: false,
+      capture: true,
+      construct: false,
+      trade: false,
+    });
+
+    const afterCaptureGrant = cast(captureState, captureDonor);
+    expect(afterCaptureGrant.units[captureRecruit.id]?.recruitmentActionGrants?.actions)
+      .toEqual(['capture']);
+    expect(canUnitCapture(afterCaptureGrant.units[captureRecruit.id]!, afterCaptureGrant.turn)).toBe(true);
+    expect(canUnitConstruct(afterCaptureGrant.units[captureRecruit.id]!)).toBe(false);
+    useGameStore.setState(afterCaptureGrant);
+    useGameStore.getState().captureBuilding(captureRecruit.id, enemyStronghold.id);
+    expect(useGameStore.getState().buildings[enemyStronghold.id]?.faction).toBe(Faction.PLAYER);
+    expect(useGameStore.getState().units[captureRecruit.id]?.hasCapturedThisTurn).toBe(true);
+
+    const casterForConstruct = makeUnit('construct-caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const constructDonor = makeUnit(
+      'construct-donor',
+      UnitType.SWORDSMAN,
+      { x: 5, y: 5 },
+      [UnitTag.BUILDANDCAPTURE],
+    );
+    constructDonor.hasMovedThisTurn = true;
+    constructDonor.hasCapturedThisTurn = true;
+    constructDonor.hasDestroyedThisTurn = true;
+    const constructState = makeState([casterForConstruct, constructDonor]);
+    const constructRecruit = recruitUnitInState(constructState, UnitType.SWORDSMAN);
+    constructState.unlockedBuildings = [BuildingType.CHARCOAL_KILN];
+    constructState.grid[constructRecruit.position.y][constructRecruit.position.x].terrainType = TileType.FOREST;
+    delete constructState.buildings[`recruitment-building-${UnitType.SWORDSMAN}-6-5`];
+    constructState.grid[constructRecruit.position.y][constructRecruit.position.x].buildingId = null;
+    expect(getRemainingActions(constructState, constructDonor)).toMatchObject({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: true,
+      trade: false,
+    });
+
+    const afterConstructGrant = cast(constructState, constructDonor);
+    expect(afterConstructGrant.units[constructRecruit.id]?.recruitmentActionGrants?.actions)
+      .toEqual(['construct']);
+    expect(canUnitConstruct(afterConstructGrant.units[constructRecruit.id]!)).toBe(true);
+    expect(canUnitCapture(afterConstructGrant.units[constructRecruit.id]!, afterConstructGrant.turn)).toBe(false);
+    useGameStore.setState(afterConstructGrant);
+    const resourcesBeforeConstruct = { ...afterConstructGrant.resources };
+    useGameStore.getState().constructBuilding(
+      constructRecruit.id,
+      constructRecruit.position,
+      BuildingType.CHARCOAL_KILN,
+    );
+    const afterConstruct = useGameStore.getState();
+    expect(afterConstruct.grid[constructRecruit.position.y][constructRecruit.position.x]?.buildingId).toBeTruthy();
+    expect(afterConstruct.units[constructRecruit.id]?.hasConstructedThisTurn).toBe(true);
+    expect(afterConstruct.resources.wood).toBeLessThan(resourcesBeforeConstruct.wood);
+  });
+
+  it('does not allow a newly recruited unit with an empty grant list to be sacrificed', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const state = makeState([caster]);
+    const recruited = recruitUnitInState(state, UnitType.SWORDSMAN);
+    expect(recruited.recruitmentActionGrants).toEqual({ turn: state.turn, actions: [] });
+    expect(getRemainingActions(state, recruited)).toEqual({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+    expect(getValidSpellTargets(state, caster.id, SpellId.BLOOD_RUSH))
+      .not.toContainEqual(recruited.position);
+    const after = produce(state, (draft) => {
+      expect(castSpell(draft, caster.id, SpellId.BLOOD_RUSH, recruited.position)).toBe(false);
+    });
+    expect(after).toEqual(state);
+  });
 
   it('restores only the sacrifice move that remains and affects all own neighboring units', () => {
     const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });

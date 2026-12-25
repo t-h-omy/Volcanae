@@ -14,9 +14,10 @@ import {
   listSlots,
   saveSeenHintsForSlot,
 } from '../saveSystem';
-import { BuildingType, DestroyBehavior } from '../types';
-import { MARKET, SAVE } from '../gameConfig';
+import { BuildingType, DestroyBehavior, UnitType } from '../types';
+import { MARKET, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import type { GameState } from '../types';
+import { getRemainingActions } from '../unitActions';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
@@ -76,11 +77,44 @@ describe('saveSlot round-trip', () => {
     const state = generateInitialGameState();
     const unit = Object.values(state.units).find((candidate) => candidate.faction === 'PLAYER');
     expect(unit).toBeDefined();
-    unit!.recruitmentActionGrants = { turn: state.turn, actions: [] };
+    unit!.type = UnitType.SWORDSMAN;
+    unit!.tags = [...UNIT_DEFINITIONS[UnitType.SWORDSMAN].tags];
+    unit!.recruitmentActionGrants = { turn: state.turn, actions: ['move', 'attack'] };
+    unit!.hasMovedThisTurn = true;
     await saveSlotStrict({ id: 'slot_recruitment_lock', name: 'Recruitment lock', state });
 
-    expect((await loadSlot('slot_recruitment_lock'))?.units[unit!.id].recruitmentActionGrants)
-      .toEqual({ turn: state.turn, actions: [] });
+    const loadedGrantedUnit = (await loadSlot('slot_recruitment_lock'))?.units[unit!.id];
+    expect(loadedGrantedUnit).toBeDefined();
+    expect(loadedGrantedUnit?.recruitmentActionGrants)
+      .toEqual({ turn: state.turn, actions: ['move', 'attack'] });
+    expect(loadedGrantedUnit?.hasMovedThisTurn).toBe(true);
+    const loadedState = {
+      ...state,
+      units: { ...state.units, [unit!.id]: loadedGrantedUnit! },
+    };
+    expect(getRemainingActions(loadedState, loadedGrantedUnit!)).toEqual({
+      move: false,
+      attack: true,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+
+    const spent = structuredClone(state);
+    spent.units[unit!.id].hasAttackedThisTurn = true;
+    await saveSlotStrict({ id: 'slot_recruitment_lock', name: 'Recruitment lock', state: spent });
+    const loadedSpentState = await loadSlot('slot_recruitment_lock');
+    expect(loadedSpentState?.units[unit!.id].recruitmentActionGrants)
+      .toEqual({ turn: state.turn, actions: ['move', 'attack'] });
+    expect(getRemainingActions(loadedSpentState!, loadedSpentState!.units[unit!.id]!)).toEqual({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
 
     const stale = structuredClone(state);
     stale.units[unit!.id].recruitmentActionGrants = { turn: state.turn - 1, actions: [] };

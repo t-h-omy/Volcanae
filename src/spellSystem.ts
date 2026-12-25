@@ -12,7 +12,7 @@
  */
 
 import type { Draft } from 'immer';
-import type { GameState, Position, Unit } from './types';
+import type { GameState, Position, RecruitmentAction, Unit } from './types';
 import type { SpellId } from './types';
 import { Faction, UnitTag, BuildingType, TileType, TileStatus, UnitType, GraveZone } from './types';
 import { MAGE, BUILDING_DEFINITIONS, ABILITIES, MAP, UNIT_DEFINITIONS, XP, SPELL_DEFINITIONS, CRYSTALLINE_OFFSETS } from './gameConfig';
@@ -41,7 +41,7 @@ import { ANIMATION } from '../config/animation';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import type { GameEvent } from './gameEvents';
 import { castMagePortalPair, cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
-import { cannotBeHealed, cannotTrade, isMageUnit, isMech } from './unitTraits';
+import { cannotBeHealed, cannotTrade, hasBuildAndCapture, isMageUnit, isMech } from './unitTraits';
 import { getRemainingActions } from './unitActions';
 import { recordGameplayResourceTransaction } from './gameplayResourceCapture';
 import { applyGraveZone } from './graveZoneSystem';
@@ -1798,6 +1798,34 @@ function handleBloodRush(
   }
 
   for (const recipient of recipients) {
+    const recruitmentGrants = recipient.recruitmentActionGrants?.turn === state.turn
+      ? recipient.recruitmentActionGrants
+      : undefined;
+    if (recruitmentGrants) {
+      const transferred: RecruitmentAction[] = [];
+      if (remaining.move) transferred.push('move');
+      if (remaining.attack) transferred.push('attack');
+      if (remaining.capture && hasBuildAndCapture(recipient)) transferred.push('capture');
+      if (remaining.construct && hasBuildAndCapture(recipient)) transferred.push('construct');
+      if (remaining.cast && isMageUnit(recipient)) transferred.push('cast');
+      if (remaining.trade && !cannotTrade(recipient)) transferred.push('trade');
+      recruitmentGrants.actions = [...new Set([...recruitmentGrants.actions, ...transferred])];
+
+      if (transferred.includes('move')) recipient.hasMovedThisTurn = false;
+      if (transferred.includes('attack')) recipient.hasAttackedThisTurn = false;
+      if (transferred.includes('capture')) recipient.hasCapturedThisTurn = false;
+      if (transferred.includes('construct')) recipient.hasConstructedThisTurn = false;
+      if (transferred.includes('trade')) recipient.hasTradedThisTurn = false;
+      if (transferred.includes('cast')) {
+        recipient.spellsCastThisTurn = 0;
+        recipient.concentrationCastsThisTurn = 0;
+        if (recipient.hasMovedThisTurn && recipient.tags.includes(UnitTag.PREP)) {
+          recipient.bloodRushCastReadyTurn = state.turn;
+        }
+      }
+      continue;
+    }
+
     if (remaining.move) recipient.hasMovedThisTurn = false;
     if (remaining.attack) recipient.hasAttackedThisTurn = false;
     if (remaining.capture) recipient.hasCapturedThisTurn = false;

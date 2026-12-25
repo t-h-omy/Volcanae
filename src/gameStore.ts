@@ -56,7 +56,7 @@ import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
 import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
-import { canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn } from './unitActions';
+import { canUnitAttack, canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCast, canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
@@ -2111,7 +2111,8 @@ export const useGameStore = create<GameStore>()(
         if (
           state.phase === GamePhase.PLAYER_TURN
           && attacker.faction === Faction.PLAYER
-          && !isRecruitmentActionAllowed(attacker, 'attack')
+          && hasRecruitmentActionLock(attacker)
+          && !canUnitAttack(attacker, state)
         ) return;
 
         const attackerPosition = { x: attacker.position.x, y: attacker.position.y };
@@ -2295,6 +2296,7 @@ export const useGameStore = create<GameStore>()(
           state.phase === GamePhase.PLAYER_TURN
           && attacker.faction === Faction.PLAYER
           && hasRecruitmentActionLock(attacker)
+          && !canUnitAttack(attacker, state)
         ) return;
 
         const attackerPosition = { x: attacker.position.x, y: attacker.position.y };

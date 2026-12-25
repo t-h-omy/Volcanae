@@ -26,7 +26,7 @@ import { getBridgeAt } from './bridgeSystem';
 import { resolveSlide } from './movementSystem';
 import { isSpecialistEffectActive } from './specialistSystem';
 import { applySpawnActionFlags, getAttackTargets, hasOpenPostAttackMove, hasPerformedAttackThisTurn, isAttackableEnemyBuilding } from './unitActions';
-import { hasRecruitmentActionLock, isRecruitmentActionAllowed } from './recruitmentActionLock';
+import { isRecruitmentActionAllowed } from './recruitmentActionLock';
 import { applyUnitDamage, getUnitDamageOutcome } from './unitDamage';
 import { clearInfestedOnCreditedKill, resolveInfestedDeath } from './infestedSystem';
 import { cleanupPortals, isPortalEndpoint, resolvePortalEntry } from './portalSystem';
@@ -2357,7 +2357,7 @@ export function resolveAttackOnBuilding(
   if (
     state.phase === GamePhase.PLAYER_TURN
     && attacker?.faction === Faction.PLAYER
-    && hasRecruitmentActionLock(attacker)
+    && !isRecruitmentActionAllowed(attacker, 'attack')
   ) return undefined;
   const damage = resolveAttackOnBuildingInner(state, attackerId, buildingId, suppressFloaters, outEvents);
   applyPendingAssimilations(state);

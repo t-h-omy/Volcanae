@@ -283,17 +283,34 @@ export function getRemainingActions(
   unit: Unit,
 ): { move: boolean; attack: boolean; capture: boolean; construct: boolean; cast: boolean; trade: boolean } {
   const castBudget = getMageCastBudget(state, unit);
+  const remaining = {
+    move: !unit.hasMovedThisTurn,
+    attack: !unit.hasAttackedThisTurn && canUnitAttack(unit, state),
+    capture: hasBuildAndCapture(unit) && !unit.hasCapturedThisTurn,
+    construct: hasBuildAndCapture(unit) && !unit.hasConstructedThisTurn,
+    cast: isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) < castBudget,
+    trade: canUnitTrade(unit, state.turn),
+  };
+  const grants = unit.recruitmentActionGrants;
+  if (unit.faction !== Faction.PLAYER || !grants) return remaining;
+
+  const allowed = new Set(grants.actions);
   return {
-    move: isRecruitmentActionAllowed(unit, 'move') && !unit.hasMovedThisTurn,
-    attack: isRecruitmentActionAllowed(unit, 'attack') && !unit.hasAttackedThisTurn && canUnitAttack(unit, state),
-    capture: isRecruitmentActionAllowed(unit, 'capture') && hasBuildAndCapture(unit) && !unit.hasCapturedThisTurn,
-    construct: isRecruitmentActionAllowed(unit, 'construct') && hasBuildAndCapture(unit) && !unit.hasConstructedThisTurn,
-    cast: isRecruitmentActionAllowed(unit, 'cast') && isMageUnit(unit) && (unit.spellsCastThisTurn ?? 0) < castBudget,
-    trade: isRecruitmentActionAllowed(unit, 'trade') && canUnitTrade(unit, state.turn),
+    move: remaining.move && allowed.has('move'),
+    attack: remaining.attack && allowed.has('attack'),
+    capture: remaining.capture && allowed.has('capture'),
+    construct: remaining.construct && allowed.has('construct'),
+    cast: remaining.cast && allowed.has('cast'),
+    trade: remaining.trade && allowed.has('trade'),
   };
 }
 
 export function isUnitDisplayExhausted(unit: Unit, state: GameState): boolean {
+  if (
+    hasRecruitmentActionLock(unit)
+    && unit.recruitmentActionGrants?.turn === state.turn
+  ) return !canUnitPerformRemainingAction(state, unit);
+
   const isRecruitedThisTurn = (unit.recruitedOnTurn ?? 0) === state.turn && state.turn > 0;
   if (isRecruitedThisTurn && !unit.tags.includes(UnitTag.READY)) return true;
   if (canUnitConsumeGravestone(unit, state)) return false;
