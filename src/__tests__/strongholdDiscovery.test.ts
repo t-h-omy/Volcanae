@@ -6,7 +6,7 @@ import { generateInitialGameState } from '../mapGenerator';
 import { constructBuilding } from '../constructionSystem';
 import { initiateCapture } from '../captureSystem';
 import { migrateState, SAVE_VERSION } from '../saveSystem';
-import { BuildingType, Faction, UnitTag, UnitType, type Building, type GameState } from '../types';
+import { BuildingType, Faction, UnitTag, type Building, type GameState } from '../types';
 
 function makeDiscoveryState(): GameState {
   const state = generateInitialGameState();

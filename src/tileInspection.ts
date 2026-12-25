@@ -1,4 +1,5 @@
-import { TileType, type TextRef, type Tile } from './types';
+import { TileType, type Tile } from './types';
+import type { TextRef } from './i18n/i18n';
 
 type InspectedTile = Pick<
   Tile,

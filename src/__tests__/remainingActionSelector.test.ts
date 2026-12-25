@@ -4,7 +4,6 @@ import HUD_CSS from '../components/HUD.css?raw';
 import { generateInitialGameState } from '../mapGenerator';
 import { applySpawnActionFlags, getActionablePlayerUnits, getNextActionablePlayerUnit } from '../unitActions';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
-import { useNextUnitCursorStore } from '../nextUnitCursorStore';
 import { BuildingType, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Unit } from '../types';
 
