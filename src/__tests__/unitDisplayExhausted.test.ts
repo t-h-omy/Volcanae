@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recruitUnit } from '../resourceSystem';
 import { MAP, UNIT_DEFINITIONS } from '../gameConfig';
+import { generateInitialGameState } from '../mapGenerator';
 import { createInitialSpecialists } from '../specialistSystem';
 import {
   canUnitAttack,
   canUnitBuildBridge,
   canUnitCapture,
   canUnitConstruct,
+  canUnitConsumeGravestone,
   canUnitExtinguish,
   canUnitFieldwork,
   canUnitHeal,
@@ -18,9 +20,20 @@ import {
   tookNoActionThisTurn,
 } from '../unitActions';
 import { canUnitCast } from '../spellSystem';
+import { useAnimationStore } from '../animationStore';
 import { useGameStore } from '../gameStore';
-import { BuildingType, DestroyBehavior, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
+import { useMarketPanelStore } from '../marketPanelStore';
+import { BuildingType, DestroyBehavior, Faction, GamePhase, SpellId, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
+
+const initialGameStoreState = useGameStore.getState();
+
+afterEach(() => {
+  useAnimationStore.getState().clear();
+  useMarketPanelStore.getState().closePanel();
+  useGameStore.setState(initialGameStoreState);
+  vi.restoreAllMocks();
+});
 
 function makeTile(x: number, y: number): Tile {
   return {
@@ -82,7 +95,9 @@ function makeRecruitState(globalSpecialistStorage: string[] = []): { state: Game
   const stronghold = makeBuilding('stronghold', BuildingType.STRONGHOLD, 1, 0, {
     populationCount: 3,
   });
-  const grid = [[makeTile(0, 0), makeTile(1, 0)]];
+  const grid: Tile[][] = Array.from({ length: MAP.GRID_HEIGHT }, (_, y) =>
+    Array.from({ length: MAP.GRID_WIDTH }, (_, x) => makeTile(x, y)),
+  );
   grid[0][0].buildingId = barracks.id;
   grid[0][1].buildingId = stronghold.id;
 
@@ -296,22 +311,53 @@ describe('isUnitDisplayExhausted', () => {
 
   it('blocks Mage casting and independent Scout abilities for actual non-READY recruits', () => {
     const mageFixture = makeRecruitStateFor(BuildingType.CRYSTAL_CHAMBER);
-    recruitUnit(mageFixture.state, mageFixture.buildingId, UnitType.CRYSTAL_MAGE);
-    const mage = Object.values(mageFixture.state.units)[0];
+    useGameStore.setState(mageFixture.state);
+    useGameStore.getState().recruitUnit(mageFixture.buildingId, UnitType.CRYSTAL_MAGE);
+    const mage = Object.values(useGameStore.getState().units)[0];
     expect(canUnitCast(mage, mageFixture.state)).toBe(false);
+    useGameStore.getState().startSpellCast(mage.id, SpellId.FROSTCRAFT);
+    expect(useGameStore.getState().pendingSpellCast).toBeNull();
+    useGameStore.setState({ pendingSpellCast: { mageId: mage.id, spellId: SpellId.FROSTCRAFT } });
+    const crystalsBeforeCast = useGameStore.getState().arcaneCrystals;
+    useGameStore.getState().castSpell({ x: 1, y: 0 });
+    expect(useGameStore.getState().arcaneCrystals).toBe(crystalsBeforeCast);
+    expect(useGameStore.getState().units[mage.id].spellsCastThisTurn).toBe(0);
 
     const scoutFixture = makeRecruitStateFor(
       BuildingType.STRONGHOLD,
       ['spec_08', 'spec_10'],
     );
-    recruitUnit(scoutFixture.state, scoutFixture.buildingId, UnitType.SCOUT);
-    const scout = Object.values(scoutFixture.state.units)[0];
-    scout.tags.push(UnitTag.FIELDWORK, UnitTag.PATCHUP, UnitTag.BRIDGE_BUILDER);
-    expect(canUnitHeal(scout)).toBe(false);
-    expect(canUnitFieldwork(scout)).toBe(false);
-    expect(canUnitBuildBridge(scout, scoutFixture.state)).toBe(false);
-    expect(canUnitSetTrap(scout, scoutFixture.state)).toBe(false);
-    expect(canUnitExtinguish(scout, scoutFixture.state)).toBe(false);
+    useGameStore.setState(scoutFixture.state);
+    useGameStore.getState().recruitUnit(scoutFixture.buildingId, UnitType.SCOUT);
+    const scout = Object.values(useGameStore.getState().units)[0];
+    useGameStore.setState((current) => {
+      current.units[scout.id].tags.push(
+        UnitTag.FIELDWORK,
+        UnitTag.PATCHUP,
+        UnitTag.BRIDGE_BUILDER,
+        UnitTag.GRAVE_CONSUME,
+      );
+    });
+    const scoutState = useGameStore.getState();
+    const currentScout = scoutState.units[scout.id];
+    expect(canUnitHeal(currentScout)).toBe(false);
+    expect(canUnitFieldwork(currentScout)).toBe(false);
+    expect(canUnitBuildBridge(currentScout, scoutState)).toBe(false);
+    expect(canUnitSetTrap(currentScout, scoutState)).toBe(false);
+    expect(canUnitExtinguish(currentScout, scoutState)).toBe(false);
+    expect(canUnitConsumeGravestone(currentScout, scoutState)).toBe(false);
+    const resourcesBeforeAbilities = { ...useGameStore.getState().resources };
+    useGameStore.getState().startHealMode(scout.id);
+    useGameStore.getState().startTrapSetMode(scout.id);
+    useGameStore.getState().scoutExtinguish(scout.id);
+    useGameStore.getState().fieldworkUnit(scout.id);
+    useGameStore.getState().startBridgeBuildMode(scout.id);
+    useGameStore.getState().consumeGravestone(scout.id);
+    expect(useGameStore.getState().pendingHealerId).toBeNull();
+    expect(useGameStore.getState().pendingTrapSetterId).toBeNull();
+    expect(useGameStore.getState().pendingBridgeBuilderId).toBeNull();
+    expect(useGameStore.getState().units[scout.id]).toBeDefined();
+    expect(useGameStore.getState().resources).toEqual(resourcesBeforeAbilities);
   });
 
   it('keeps READY recruits and units without a recruitment lock on their normal action path', () => {
@@ -345,7 +391,20 @@ describe('isUnitDisplayExhausted', () => {
 
     useGameStore.getState().moveUnit(recruited.id, { x: 1, y: 0 });
     useGameStore.getState().attackUnit(recruited.id, 'missing-target');
+    useGameStore.getState().attackBuilding(recruited.id, 'stronghold');
+    useGameStore.getState().captureBuilding(recruited.id, 'stronghold');
     useGameStore.getState().constructBuilding(recruited.id, { x: 0, y: 0 }, BuildingType.WOODCUTTER);
+    useGameStore.getState().convertBuilding(recruited.id, BuildingType.WOODCUTTER);
+    useMarketPanelStore.getState().closePanel();
+    useGameStore.getState().openMarket(recruited.id, 'market');
+    expect(useMarketPanelStore.getState().open).toBe(false);
+    const market = makeBuilding('market', BuildingType.MARKET, recruited.position.x, recruited.position.y);
+    useGameStore.setState((current) => {
+      current.buildings[market.id] = market;
+      current.grid[market.position.y][market.position.x].buildingId = market.id;
+    });
+    useMarketPanelStore.getState().openPanel(market.id, recruited.id);
+    useGameStore.getState().buyMarketOffer(market.id, 0);
 
     const after = useGameStore.getState();
     expect(after.units[recruited.id].position).toEqual(before.position);
@@ -356,6 +415,25 @@ describe('isUnitDisplayExhausted', () => {
       after.units[recruited.id].hasConstructedThisTurn,
     ]).toEqual(before.flags);
     expect(after.resources).toEqual(before.resources);
+    expect(after.units[recruited.id].hasTradedThisTurn).toBe(false);
+    useMarketPanelStore.getState().closePanel();
+  });
+
+  it('clears the recruitment lock when the next player turn begins', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const state = generateInitialGameState();
+    const unit = Object.values(state.units).find((candidate) => candidate.faction === Faction.PLAYER)!;
+    unit.recruitmentActionGrants = { turn: state.turn, actions: [] };
+    useAnimationStore.getState().clear();
+    useGameStore.setState(state);
+
+    useGameStore.getState().endPlayerTurn();
+    const resolved = useAnimationStore.getState().resolvedState;
+    if (resolved) useGameStore.setState(resolved);
+    useAnimationStore.getState().clear();
+
+    const nextUnit = useGameStore.getState().units[unit.id];
+    expect(nextUnit.recruitmentActionGrants).toBeUndefined();
   });
 
   it('exhausts moved units with no attack targets, even if READY', () => {

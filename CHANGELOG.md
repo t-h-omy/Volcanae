@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.11 - Recruitment action lock
+
+Non-READY recruits now use a turn-scoped action whitelist instead of spent flags, with save validation and reset handling that preserve older saves.
+
 ### v0.139.10 - Blood Rush trade
 
 Blood Rush can now restore an ally's spent trade action, allowing an eligible unit to trade again without restoring any other spent actions.

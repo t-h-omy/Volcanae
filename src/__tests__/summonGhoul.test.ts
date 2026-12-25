@@ -422,6 +422,7 @@ describe('Summon Ghoul', () => {
     expect(ghoul).toBeDefined();
     expect(ghoul?.position).toEqual(grave.position);
     expect(ghoul?.level).toBe(1);
+    expect(ghoul?.recruitmentActionGrants).toBeUndefined();
     expect(ghoul?.stats).toMatchObject({
       maxHp: GHOUL.BASE_MAX_HP, currentHp: GHOUL.BASE_MAX_HP, attack: 30, defense: 30,
       moveRange: 1, attackRange: 1,

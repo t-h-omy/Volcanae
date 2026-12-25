@@ -300,9 +300,10 @@ describe('Crystal Khyron recruitment', () => {
     expect(units[0].xp).toBe(0);
     expect(units[0].tags).toContain(UnitTag.MECH);
     expect(units[0].roostBuildingId).toBeUndefined();
-    // Normal recruited-unit exhaustion
-    expect(units[0].hasMovedThisTurn).toBe(true);
-    expect(units[0].hasAttackedThisTurn).toBe(true);
+    // Recruitment exhaustion is tracked separately from actions actually spent.
+    expect(units[0].recruitmentActionGrants).toEqual({ turn: state.turn, actions: [] });
+    expect(units[0].hasMovedThisTurn).toBe(false);
+    expect(units[0].hasAttackedThisTurn).toBe(false);
     // Recruited during active resonance: has RESONANCE but inactive (missed the trigger); resonance not shortened
     expect(units[0].tags).toContain(UnitTag.RESONANCE);
     expect(units[0].resonanceActive).toBe(false);
