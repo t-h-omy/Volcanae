@@ -57,7 +57,7 @@ import { useMenuStore } from './menuStore';
 import { canKhyronResonate } from './khyronSystem';
 import { getUnitTargetLevel, applyLevelUps, emitLevelUpEffects, canGrantXp } from './levelSystem';
 import { unlockTech as unlockTechLogic, getAvailableTechs as getAvailableTechsLogic, applyTagStatEffects, revokeTagStatEffects } from './techSystem';
-import { canUnitAttack, canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn } from './unitActions';
+import { canUnitAttack, canUnitHeal, getHealTargets, canUnitFieldwork, isHealSuppressedByCorruption, canUnitConsumeGravestone, getRemainingActions, tookNoActionThisTurn, getBuildingAttackableUnitTargets } from './unitActions';
 import { createFieldworkOutpost } from './constructionSystem';
 import { isSpecialistEffectActive, getTagsFromActiveSpecialistsForSourceTag } from './specialistSystem';
 import { canUnitCast, canUnitCastSpell, castSpell as castSpellLogic, sweepAmplifications, sweepLeashes, registerSpellCast, getDeathsDoorAttackBonus } from './spellSystem';
@@ -2387,7 +2387,15 @@ export const useGameStore = create<GameStore>()(
       set((state) => {
         const building = state.buildings[buildingId];
         const defender = state.units[targetId];
-        if (!building || !building.combatStats || !building.faction || !defender) return;
+        if (
+          !building
+          || !building.combatStats
+          || !building.faction
+          || building.hasAttackedThisTurn
+          || !defender
+        ) return;
+        if (!getBuildingAttackableUnitTargets(building, state.units, state.grid)
+          .some((unit) => unit.id === defender.id)) return;
 
         const buildingPosition = { x: building.position.x, y: building.position.y };
         const defenderPosition = { x: defender.position.x, y: defender.position.y };

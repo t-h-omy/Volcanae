@@ -25,6 +25,7 @@ import {
   hasUnitActed,
   applySpawnActionFlags,
   isAttackableEnemyUnit,
+  getBuildingAttackableUnitTargets,
   getTauntRestrictedAttackTargets,
 } from './unitActions';
 import { sweepLeashes, sweepAmplifications } from './spellSystem';
@@ -254,6 +255,47 @@ function buildingValueMultiplier(type: BuildingType): number {
   return AI_SCORING.BUILDING_VALUE_DEFAULT;
 }
 
+function captureObjectiveMultiplier(building: Building): number {
+  return building.type === BuildingType.STRONGHOLD
+    ? AI_SCORING.BUILDING_VALUE_CAPTURE_STRONGHOLD
+    : buildingValueMultiplier(building.type);
+}
+
+function captureObjectiveValue(building: Building): number {
+  return AI_SCORING.BASE_CAPTURE_BUILDING
+    * AI_SCORING.CAPTURE_OBJECTIVE_PRIORITY_MULTIPLIER
+    * captureObjectiveMultiplier(building);
+}
+
+function getCaptureObjectiveTurns(pathLength: number, moveRange: number): number {
+  return Math.max(1, Math.ceil(pathLength / Math.max(1, moveRange)));
+}
+
+function getLegalCaptureApproach(
+  unit: Unit,
+  building: Building,
+  state: Draft<GameState>,
+): { pathLength: number; turns: number } | null {
+  if (
+    !unit.tags.includes(UnitTag.BUILDANDCAPTURE)
+    || building.faction !== Faction.PLAYER
+    || !isBuildingCapturable(building)
+    || building.combatStats !== null
+    || building.consumesUnitOnCapture
+  ) return null;
+
+  const targetTile = state.grid[building.position.y]?.[building.position.x];
+  if (!targetTile || (targetTile.unitId !== null && targetTile.unitId !== unit.id)) return null;
+  if (targetTile.unitId === unit.id) return null;
+
+  const path = findBfsPath(unit.position, building.position, state, { respectZoneLockouts: true });
+  if (path.length === 0) return null;
+  return {
+    pathLength: path.length,
+    turns: getCaptureObjectiveTurns(path.length, unit.stats.moveRange),
+  };
+}
+
 function saturationPenalty(targetId: string, targetingIntents: Map<string, number>): number {
   return (targetingIntents.get(targetId) ?? 0) * AI_SCORING.SATURATION_PENALTY_PER_ALLY;
 }
@@ -398,6 +440,7 @@ function findBfsPath(
   from: Position,
   target: Position,
   state: Draft<GameState>,
+  options: { respectZoneLockouts?: boolean } = {},
 ): Position[] {
   if (from.x === target.x && from.y === target.y) return [];
 
@@ -431,6 +474,7 @@ function findBfsPath(
       if (tile.terrainType === TileType.CANYON || tile.terrainType === TileType.WATER) {
         if (!getBridgeAt(state, nx, ny) || !canTraverseEdge(state, current.x, current.y, nx, ny, false)) continue;
       }
+      if (options.respectZoneLockouts && isZoneLockedEnemyStep(state, current, { x: nx, y: ny })) continue;
       if (tile.isLava && !isTarget) continue;
       if (isBlockedBuildingForEnemyMovement(state, tile.buildingId)) continue;
       if (tile.unitId !== null && !isTarget) continue;
@@ -453,6 +497,180 @@ function findBfsPath(
   }
 
   return [];
+}
+
+function isZoneLockedEnemyStep(
+  state: Draft<GameState>,
+  from: Position,
+  to: Position,
+): boolean {
+  if (SANCTUM_COLLAPSE.ZONE_LOCKOUT_TURNS <= 0) return false;
+  const nextZone = getZoneForRow(to.y);
+  const currentZone = getZoneForRow(from.y);
+  return nextZone < currentZone
+    && state.zoneLockoutUntilTurn[nextZone] !== undefined
+    && state.turn < (state.zoneLockoutUntilTurn[nextZone] ?? 0);
+}
+
+function getEmberlingFallbackStep(
+  unit: Unit,
+  target: Position,
+  state: Draft<GameState>,
+): Position | null {
+  const currentDistance = edgeCircleDistance(
+    unit.position.x,
+    unit.position.y,
+    target.x,
+    target.y,
+  );
+  const candidates: Position[] = [];
+  for (const [dx, dy] of BFS_DIRECTIONS) {
+    const nx = unit.position.x + dx;
+    const ny = unit.position.y + dy;
+    if (nx < 0 || nx >= MAP.GRID_WIDTH || ny < 0 || ny >= MAP.GRID_HEIGHT) continue;
+    const tile = state.grid[ny][nx];
+    if (tile.isLava || isBlockedBuildingForEnemyMovement(state, tile.buildingId)) continue;
+    if (tile.unitId !== null) continue;
+    if (tile.terrainType === TileType.CANYON || tile.terrainType === TileType.WATER) {
+      if (!getBridgeAt(state, nx, ny) || !canTraverseEdge(state, unit.position.x, unit.position.y, nx, ny, false)) continue;
+    }
+    const next = { x: nx, y: ny };
+    if (isZoneLockedEnemyStep(state, unit.position, next)) continue;
+    if (edgeCircleDistance(nx, ny, target.x, target.y) >= currentDistance) continue;
+    candidates.push(next);
+  }
+  candidates.sort((a, b) =>
+    edgeCircleDistance(a.x, a.y, target.x, target.y)
+      - edgeCircleDistance(b.x, b.y, target.x, target.y)
+    || a.y - b.y
+    || a.x - b.x);
+  return candidates[0] ?? null;
+}
+
+function canEmberlingContinueTowardLava(
+  unit: Unit,
+  state: Draft<GameState>,
+  target: Position,
+): boolean {
+  if (unit.position.x === target.x && unit.position.y === target.y) return false;
+  return findBfsPath(unit.position, target, state, { respectZoneLockouts: true }).length > 0
+    || getEmberlingFallbackStep(unit, target, state) !== null;
+}
+
+function moveEmberlingToward(
+  state: Draft<GameState>,
+  unitId: string,
+  targetPosition: Position,
+  events?: GameEvent[],
+  recordTrace = false,
+  moveBudget?: number,
+): MoveOutcome {
+  const unit = state.units[unitId];
+  if (!unit) return { steps: 0, pathLen: 0, stop: 'NO_PATH', terr: '', bridgeSteps: 0, slid: false };
+  if (unit.position.x === targetPosition.x && unit.position.y === targetPosition.y) {
+    unit.hasMovedThisTurn = true;
+    return { steps: 0, pathLen: 0, stop: 'ALREADY_THERE', terr: '', bridgeSteps: 0, slid: false };
+  }
+
+  const budget = Math.max(0, moveBudget ?? unit.stats.moveRange);
+  const initialPathLen = findBfsPath(
+    unit.position,
+    targetPosition,
+    state,
+    { respectZoneLockouts: true },
+  ).length;
+  const terrainEntries: string[] = [];
+  let steps = 0;
+  let bridgeSteps = 0;
+  let slid = false;
+  let stop: MoveStopReason = initialPathLen > 0 ? 'REACHED' : 'NO_PATH';
+
+  for (let step = 0; step < budget; step++) {
+    const current = state.units[unitId];
+    if (!current) {
+      stop = 'DIED';
+      break;
+    }
+    if (current.position.x === targetPosition.x && current.position.y === targetPosition.y) {
+      stop = 'REACHED';
+      break;
+    }
+
+    const path = findBfsPath(
+      current.position,
+      targetPosition,
+      state,
+      { respectZoneLockouts: true },
+    );
+    const nextPos = path[0] ?? getEmberlingFallbackStep(current, targetPosition, state);
+    if (!nextPos) {
+      stop = 'NO_PATH';
+      break;
+    }
+    const fromPos = { ...current.position };
+    if (isZoneLockedEnemyStep(state, fromPos, nextPos)) {
+      stop = 'ZONE_LOCKOUT';
+      break;
+    }
+
+    const tile = state.grid[nextPos.y][nextPos.x];
+    const usedBridge = !!getBridgeAt(state, nextPos.x, nextPos.y)
+      && canTraverseEdge(state, fromPos.x, fromPos.y, nextPos.x, nextPos.y, false);
+    moveEnemyUnit(state, unitId, nextPos, events);
+    const afterMove = state.units[unitId];
+    if (recordTrace) {
+      terrainEntries.push(getTerrainTraceCode(tile, usedBridge));
+      if (usedBridge) bridgeSteps += 1;
+    }
+    if (!afterMove) {
+      steps += 1;
+      stop = 'DIED';
+      break;
+    }
+    if (afterMove.position.x === fromPos.x && afterMove.position.y === fromPos.y) {
+      stop = 'BLOCKED_UNIT';
+      break;
+    }
+    steps += 1;
+    if (afterMove.position.x !== nextPos.x || afterMove.position.y !== nextPos.y) {
+      stop = 'SLID';
+      slid = true;
+      const slideTile = state.grid[afterMove.position.y]?.[afterMove.position.x];
+      if (recordTrace && slideTile) {
+        const slideBridge = !!getBridgeAt(state, afterMove.position.x, afterMove.position.y);
+        terrainEntries.push(getTerrainTraceCode(slideTile, slideBridge));
+        if (slideBridge) bridgeSteps += 1;
+      }
+      steps += 1;
+      break;
+    }
+    if (afterMove.position.x === targetPosition.x && afterMove.position.y === targetPosition.y) {
+      stop = 'REACHED';
+      break;
+    }
+    stop = path.length === 0 ? 'FALLBACK' : 'REACHED';
+  }
+
+  const unitAfterLoop = state.units[unitId];
+  if (unitAfterLoop) {
+    unitAfterLoop.hasMovedThisTurn = true;
+    if (
+      steps >= budget
+      && unitAfterLoop.position.x !== targetPosition.x
+      && unitAfterLoop.position.y !== targetPosition.y
+      && canEmberlingContinueTowardLava(unitAfterLoop, state, targetPosition)
+    ) {
+      stop = 'RANGE';
+    }
+  }
+  return {
+    steps,
+    pathLen: initialPathLen,
+    stop,
+    terr: recordTrace ? terrainEntries.join('') : '',
+    bridgeSteps,
+    slid,
+  };
 }
 
 function alliedUnitsNear(pos: Position, radius: number, excludeId: string, state: Draft<GameState>): number {
@@ -1672,16 +1890,20 @@ function moveEnemyUnitToward(
   targetPosition: Position,
   events?: GameEvent[],
   recordTrace = false,
+  moveBudget?: number,
 ): MoveOutcome {
   const unit = state.units[unitId];
   if (!unit) {
     return { steps: 0, pathLen: 0, stop: 'NO_PATH', terr: '', bridgeSteps: 0, slid: false };
   }
+  if (unit.type === UnitType.EMBERLING) {
+    return moveEmberlingToward(state, unitId, targetPosition, events, recordTrace, moveBudget);
+  }
   if (unit.position.x === targetPosition.x && unit.position.y === targetPosition.y) {
     unit.hasMovedThisTurn = true;
     return { steps: 0, pathLen: 0, stop: 'ALREADY_THERE', terr: '', bridgeSteps: 0, slid: false };
   }
-  const moveRange = unit.stats.moveRange;
+  const moveRange = moveBudget ?? unit.stats.moveRange;
   const path = findBfsPath(unit.position, targetPosition, state);
   const terrainEntries: string[] = [];
   let bridgeSteps = 0;
@@ -2026,6 +2248,7 @@ function scoreActionsForUnit(
   recentlyLostBuildingIds: Set<string>,
   portalUsageIntents: Map<string, number>,
   tracing = false,
+  movementStepsThisTurn = 0,
 ): ScoredAction[] {
   const candidates: ScoredAction[] = [];
   const triggerRange = unit.stats.triggerRange;
@@ -2117,10 +2340,10 @@ function scoreActionsForUnit(
       // Exclude buildings that consume the capturing unit (e.g. watchtowers) — they must be attacked/destroyed instead
       if (building && canCapture(state, unit.id, building.id) && !building.consumesUnitOnCapture) {
         const baseScore = AI_SCORING.BASE_CAPTURE_BUILDING;
-        const buildingValue = baseScore * buildingValueMultiplier(building.type);
-        const buildingValueBonus = buildingValue - baseScore;
+        const objectiveValue = captureObjectiveValue(building);
+        const buildingValueBonus = objectiveValue - baseScore;
         const saturation = saturationPenalty(building.id, targetingIntents);
-        const score = buildingValue - saturation;
+        const score = objectiveValue - saturation;
         if (tracing) {
           pushCandidate(candidates, 'CAPTURE_BUILDING', [
             [T.BASE, baseScore],
@@ -2615,20 +2838,15 @@ function scoreActionsForUnit(
   }
 
   // ── PUSH_TO_STRONGHOLD ──
-  if (!unit.hasMovedThisTurn) {
+  if (!unit.hasMovedThisTurn && !unit.tags.includes(UnitTag.BUILDANDCAPTURE)) {
     const playerStrongholds = allBuildings.filter(b => b.type === BuildingType.STRONGHOLD && b.faction === Faction.PLAYER);
     if (playerStrongholds.length > 0) {
-      playerStrongholds.sort((a, b) => edgeCircleDistance(unit.position.x, unit.position.y, a.position.x, a.position.y) - edgeCircleDistance(unit.position.x, unit.position.y, b.position.x, b.position.y));
-      const building = playerStrongholds[0];
-      const distance = edgeCircleDistance(unit.position.x, unit.position.y, building.position.x, building.position.y);
-      // If a player unit is standing on the stronghold and the enemy is already within its attack
-      // range, suppress this action so attack actions take priority instead.
-      // Melee units have attackRange === 1 (adjacent only); ranged units have attackRange > 1.
-      // Using attackRange directly handles both cases without special-casing.
-      const strongholdTile = state.grid[building.position.y][building.position.x];
-      const playerUnitOnStronghold = strongholdTile.unitId != null
-        && state.units[strongholdTile.unitId]?.faction === Faction.PLAYER;
-      if (!(playerUnitOnStronghold && distance <= attackRange)) {
+      for (const building of playerStrongholds) {
+        const strongholdTile = state.grid[building.position.y][building.position.x];
+        if (strongholdTile.unitId !== null) continue;
+        const path = findBfsPath(unit.position, building.position, state, { respectZoneLockouts: true });
+        if (path.length === 0) continue;
+        const distance = path.length;
         const baseScore = AI_SCORING.BASE_PUSH_TO_STRONGHOLD;
         const buildingValue = baseScore * AI_SCORING.BUILDING_VALUE_STRONGHOLD;
         const buildingValueBonus = buildingValue - baseScore;
@@ -2653,28 +2871,65 @@ function scoreActionsForUnit(
 
   // ── MOVE_TO_PLAYER_BUILDING ──
   if (!unit.hasMovedThisTurn) {
-    const playerBuildings = buildingsInTriggerRange.filter(b => b.faction === Faction.PLAYER && b.type !== BuildingType.STRONGHOLD);
-    if (playerBuildings.length > 0) {
-      playerBuildings.sort((a, b) => edgeCircleDistance(unit.position.x, unit.position.y, a.position.x, a.position.y) - edgeCircleDistance(unit.position.x, unit.position.y, b.position.x, b.position.y));
-      const building = playerBuildings[0];
-      const distance = edgeCircleDistance(unit.position.x, unit.position.y, building.position.x, building.position.y);
-      const baseScore = AI_SCORING.BASE_MOVE_TO_PLAYER_BUILDING;
-      const buildingValue = baseScore * buildingValueMultiplier(building.type);
-      const buildingValueBonus = buildingValue - baseScore;
-      const distancePenalty = -distance * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
-      const saturation = saturationPenalty(building.id, targetingIntents);
-      const score = buildingValue
-        + distancePenalty
-        - saturation;
-      if (tracing) {
-        pushCandidate(candidates, 'MOVE_TO_PLAYER_BUILDING', [
-          [T.BASE, baseScore],
-          [T.BUILDING_VALUE, buildingValueBonus],
-          [T.DISTANCE, distancePenalty],
-          [T.SATURATION, -saturation],
-        ], { targetBuildingId: building.id, targetPosition: building.position }, true);
-      } else {
-        candidates.push({ type: 'MOVE_TO_PLAYER_BUILDING', score: Math.max(0, score), targetBuildingId: building.id, targetPosition: building.position });
+    if (unit.tags.includes(UnitTag.BUILDANDCAPTURE)) {
+      for (const building of allBuildings) {
+        const route = getLegalCaptureApproach(unit, building, state);
+        if (!route) continue;
+        const baseScore = AI_SCORING.BASE_CAPTURE_BUILDING;
+        const objectiveValue = captureObjectiveValue(building);
+        const buildingValueBonus = objectiveValue - baseScore;
+        const turnPenalty = objectiveValue / route.turns - objectiveValue;
+        const saturation = saturationPenalty(building.id, targetingIntents);
+        const score = objectiveValue + turnPenalty - saturation;
+        if (tracing) {
+          pushCandidate(candidates, 'MOVE_TO_PLAYER_BUILDING', [
+            [T.BASE, baseScore],
+            [T.BUILDING_VALUE, buildingValueBonus],
+            [T.DISTANCE, turnPenalty],
+            [T.SATURATION, -saturation],
+          ], { targetBuildingId: building.id, targetPosition: building.position }, true);
+        } else {
+          candidates.push({
+            type: 'MOVE_TO_PLAYER_BUILDING',
+            score: Math.max(0, score),
+            targetBuildingId: building.id,
+            targetPosition: building.position,
+          });
+        }
+      }
+    } else {
+      for (const building of allBuildings) {
+        if (
+          building.faction !== Faction.PLAYER
+          || building.type === BuildingType.STRONGHOLD
+          || building.combatStats !== null
+        ) continue;
+        const targetTile = state.grid[building.position.y]?.[building.position.x];
+        if (!targetTile || targetTile.unitId !== null) continue;
+        const path = findBfsPath(unit.position, building.position, state, { respectZoneLockouts: true });
+        if (path.length === 0) continue;
+        const baseScore = AI_SCORING.BASE_MOVE_TO_PLAYER_BUILDING;
+        const buildingValue = baseScore * buildingValueMultiplier(building.type);
+        const buildingValueBonus = buildingValue - baseScore;
+        const distancePenalty = -path.length * AI_SCORING.DISTANCE_PENALTY_PER_TILE;
+        const saturation = saturationPenalty(building.id, targetingIntents);
+        const score = buildingValue + distancePenalty - saturation;
+        if (score <= 0) continue;
+        if (tracing) {
+          pushCandidate(candidates, 'MOVE_TO_PLAYER_BUILDING', [
+            [T.BASE, baseScore],
+            [T.BUILDING_VALUE, buildingValueBonus],
+            [T.DISTANCE, distancePenalty],
+            [T.SATURATION, -saturation],
+          ], { targetBuildingId: building.id, targetPosition: building.position }, true);
+        } else {
+          candidates.push({
+            type: 'MOVE_TO_PLAYER_BUILDING',
+            score,
+            targetBuildingId: building.id,
+            targetPosition: building.position,
+          });
+        }
       }
     }
   }
@@ -2851,16 +3106,26 @@ function scoreActionsForUnit(
   }
 
   // ── Blocked-from-lava detection for SACRIFICIAL units ──
+  const lavaTarget: Position = { x: unit.position.x, y: Math.min(MAP.GRID_HEIGHT - 1, state.lavaFrontRow) };
+  const isEmberling = unit.type === UnitType.EMBERLING;
+  const emberlingWantsToAdvance = isEmberling && unit.position.y < lavaTarget.y;
+  const emberlingMovementRemaining = Math.max(0, unit.stats.moveRange - movementStepsThisTurn);
+  const emberlingCanContinue = emberlingWantsToAdvance
+    && emberlingMovementRemaining > 0
+    && canEmberlingContinueTowardLava(unit, state, lavaTarget);
   const isBlockedFromLava = unit.tags.includes(UnitTag.SACRIFICIAL)
-    ? isUnitBlockedFromLava(unit, state)
+    ? isEmberling
+      ? emberlingWantsToAdvance && emberlingMovementRemaining > 0 && !emberlingCanContinue
+      : isUnitBlockedFromLava(unit, state)
     : false;
 
   // ── ADVANCE_TOWARD_LAVA ──
-  if (!unit.hasMovedThisTurn) {
+  if (!unit.hasMovedThisTurn || (isEmberling && emberlingMovementRemaining > 0)) {
     const sacrificialBonus = unit.tags.includes(UnitTag.SACRIFICIAL) ? AI_SCORING.BONUS_SACRIFICIAL_ADVANCE_TOWARD_LAVA : 0;
     const score = AI_SCORING.BASE_ADVANCE_TOWARD_LAVA + sacrificialBonus;
-    const lavaTarget: Position = { x: unit.position.x, y: Math.min(MAP.GRID_HEIGHT - 1, state.lavaFrontRow) };
-    if (isBlockedFromLava) {
+    if (isEmberling && emberlingMovementRemaining > 0 && !emberlingCanContinue) {
+      // No legal path or fallback step remains this turn.
+    } else if (isBlockedFromLava && !isEmberling) {
       // When blocked, target the nearest player unit to push through the blocker
       const playerUnits = Object.values(state.units).filter(u => u.faction === Faction.PLAYER);
       if (playerUnits.length > 0) {
@@ -2941,7 +3206,10 @@ function scoreActionsForUnit(
       if (hasAdjacentPlayer) {
         // Only award the big "blocked sacrificial" bonus once the unit has already moved this
         // turn — ensuring it tries to advance first and only explodes when truly stuck.
-        const blockedBonus = (isSacrificial && isBlockedFromLava && unit.hasMovedThisTurn) ? AI_SCORING.BONUS_BLOCKED_SACRIFICIAL_EXPLODE : 0;
+        const blockedBonus = isSacrificial && isBlockedFromLava
+          && (isEmberling || unit.hasMovedThisTurn)
+          ? AI_SCORING.BONUS_BLOCKED_SACRIFICIAL_EXPLODE
+          : 0;
         if (tracing) {
           pushCandidate(candidates, 'EXPLODE', [
             [T.BASE, AI_SCORING.BASE_EXPLODE],
@@ -3106,6 +3374,7 @@ function executeAction(
   state: Draft<GameState>,
   events?: GameEvent[],
   recordTrace = false,
+  movementStepsThisTurn = 0,
 ): MoveOutcome | null {
   const currentUnit = state.units[unit.id];
   if (!currentUnit) return null;
@@ -3437,7 +3706,10 @@ function executeAction(
         x: currentUnit.position.x,
         y: Math.min(MAP.GRID_HEIGHT - 1, currentUnit.position.y + currentUnit.stats.moveRange),
       };
-      return moveEnemyUnitToward(state, currentUnit.id, lavaTarget, events, recordTrace);
+      const remainingBudget = currentUnit.type === UnitType.EMBERLING
+        ? Math.max(0, currentUnit.stats.moveRange - movementStepsThisTurn)
+        : undefined;
+      return moveEnemyUnitToward(state, currentUnit.id, lavaTarget, events, recordTrace, remainingBudget);
     }
 
     case 'SACRIFICE_TO_LAVA': {
@@ -3542,6 +3814,7 @@ function decideAndExecute(
   targetingIntents: Map<string, number>,
   recentlyLostBuildingIds: Set<string>,
   portalUsageIntents: Map<string, number>,
+  movementStepsByUnit: Map<string, number>,
   events?: GameEvent[],
   trace?: AiTraceCollector,
   slot = 1,
@@ -3550,7 +3823,16 @@ function decideAndExecute(
   // All units go through the unified scoring — tag-based behaviors
   // (EXPLOSIVE, SACRIFICIAL, etc.) are handled within scoreActionsForUnit
   const tracing = !!trace;
-  const candidates = scoreActionsForUnit(unit, state, targetingIntents, recentlyLostBuildingIds, portalUsageIntents, tracing);
+  const movementStepsThisTurn = movementStepsByUnit.get(unit.id) ?? 0;
+  const candidates = scoreActionsForUnit(
+    unit,
+    state,
+    targetingIntents,
+    recentlyLostBuildingIds,
+    portalUsageIntents,
+    tracing,
+    movementStepsThisTurn,
+  );
 
   candidates.sort((a, b) => b.score - a.score);
 
@@ -3571,7 +3853,13 @@ function decideAndExecute(
   }
 
   if (!trace) {
-    executeAction(unit, chosen, state, events, false);
+    const moveOutcome = executeAction(unit, chosen, state, events, false, movementStepsThisTurn);
+    if (unit.type === UnitType.EMBERLING && moveOutcome) {
+      movementStepsByUnit.set(
+        unit.id,
+        Math.min(unit.stats.moveRange, movementStepsThisTurn + moveOutcome.steps),
+      );
+    }
     return;
   }
 
@@ -3605,7 +3893,13 @@ function decideAndExecute(
   }
   const context = buildTraceContext(beforeUnit, state, trace, threats);
   const eventStart = events?.length ?? 0;
-  const moveOutcome = executeAction(unit, chosen, state, events, true);
+  const moveOutcome = executeAction(unit, chosen, state, events, true, movementStepsThisTurn);
+  if (unit.type === UnitType.EMBERLING && moveOutcome) {
+    movementStepsByUnit.set(
+      unit.id,
+      Math.min(unit.stats.moveRange, movementStepsThisTurn + moveOutcome.steps),
+    );
+  }
   const recentEvents = events ? events.slice(eventStart) : [];
   const actingUnitAfter = state.units[unit.id];
   let to = actingUnitAfter
@@ -3753,21 +4047,13 @@ function executeBuildingAttacks(state: Draft<GameState>, events?: GameEvent[]): 
     // MAGMA_SPYR is handled separately by processMagmaSpyrAttacks (supports multi-attack)
     if (building.type === BuildingType.MAGMASPYR) continue;
 
-    const attackRange = building.combatStats.attackRange;
     const bCombatant = buildingToCombatant(building);
     if (!bCombatant) continue;
 
-    // Find best player unit target in range
+    const eligibleTargets = getBuildingAttackableUnitTargets(building, state.units, state.grid);
     let bestTarget: { id: string; score: number } | null = null;
 
-    for (const unit of Object.values(state.units)) {
-      if (unit.faction !== Faction.PLAYER) continue;
-      if (!isTileWithinEdgeCircleRange(
-        building.position.x, building.position.y,
-        unit.position.x, unit.position.y,
-        attackRange,
-      )) continue;
-
+    for (const unit of eligibleTargets) {
       const dCombatant = unitToCombatant(unit);
       const { defenderHpLost } = calculateCombatFromStats(bCombatant, dCombatant);
       const killBonus = defenderHpLost >= unit.stats.currentHp ? 100 : 0;
@@ -4442,6 +4728,7 @@ export function runEnemyTurn(
     // 3. Process each enemy unit (excluding CAVE_MONSTER — handled above)
     const targetingIntents = new Map<string, number>();
     const portalUsageIntents = new Map<string, number>();
+    const movementStepsByUnit = new Map<string, number>();
     const enemyUnits = Object.values(draft.units).filter(
       u => u.faction === Faction.ENEMY && u.type !== UnitType.CAVE_MONSTER,
     );
@@ -4490,6 +4777,7 @@ export function runEnemyTurn(
           targetingIntents,
           recentlyLostBuildingIds,
           portalUsageIntents,
+          movementStepsByUnit,
           events,
           traceCollector ?? undefined,
           i + 1,

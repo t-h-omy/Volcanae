@@ -15,6 +15,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { runEnemyTurn } from '../enemySystem';
+import { AI_ROW_COLUMNS, getActionCode, getOutcomeBitMask } from '../aiTrace';
 import { MAP, UNIT_DEFINITIONS } from '../gameConfig';
 import { Faction, TileType, UnitTag, UnitType } from '../types';
 import type { GameState, GameStats, Tile, Unit } from '../types';
@@ -268,5 +269,93 @@ describe('VF-10 — Emberling greedy fallback when BFS finds no path', () => {
     // Ember must NOT have moved to the lava tile
     expect(emberAfter!.position).toEqual({ x: 4, y: 8 });
     expect(finalState.grid[9][5].unitId).toBeNull();
+  });
+
+  it('uses its full configured movement budget on an open route', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const budget = ember.stats.moveRange;
+
+    const { finalState } = runEnemyTurn(makeState([ember], undefined, 20));
+
+    expect(finalState.units[emberId]?.position.y).toBe(ember.position.y + budget);
+  });
+
+  it('moves once, then explodes when blocked beside a player before using its budget', () => {
+    const emberId = nextId('ember');
+    const playerId = nextId('player');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const player = makeUnit(playerId, UnitType.SWORDSMAN, Faction.PLAYER, 6, 10);
+    const blockers: Unit[] = [
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 7),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 7),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 7),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 8),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 8),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 9),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 9),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 10),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 10),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 6, 8),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 6, 9),
+    ];
+
+    const { finalState, events, trace } = runEnemyTurn(
+      makeState([ember, player, ...blockers], undefined, 20),
+      { trace: true, slotId: 'ember-shortfall' },
+    );
+    const explodeCode = getActionCode('EXPLODE');
+    const flagsIndex = AI_ROW_COLUMNS.indexOf('flags');
+
+    expect(finalState.units[emberId]).toBeUndefined();
+    expect(events.some(event => event.type === 'EXPLOSION' && event.unitId === emberId)).toBe(true);
+    expect(trace?.rows.some(row => {
+      const flags = row[flagsIndex];
+      return row[3] === explodeCode
+        && typeof flags === 'number'
+        && (flags & getOutcomeBitMask(['EXPLODED'])) !== 0;
+    })).toBe(true);
+  });
+
+  it('does not explode after spending its full movement budget, even beside a player', () => {
+    const emberId = nextId('ember');
+    const playerId = nextId('player');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const player = makeUnit(playerId, UnitType.SWORDSMAN, Faction.PLAYER, 4, 11);
+    const blockers: Unit[] = [
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 7),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 7),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 8),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 8),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 9),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 9),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 10),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 10),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 3, 11),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 4, 12),
+      makeUnit(nextId('g'), UnitType.LAVA_GRUNT, Faction.ENEMY, 5, 11),
+    ];
+    const { finalState, events } = runEnemyTurn(
+      makeState([ember, player, ...blockers], (grid) => {
+        for (const y of [9, 10, 11]) {
+          for (let x = 0; x < MAP.GRID_WIDTH; x++) {
+            if (x !== 4) grid[y][x].terrainType = TileType.CANYON;
+          }
+        }
+      }, 20),
+    );
+
+    expect(finalState.units[emberId]?.position).toEqual({ x: 4, y: 10 });
+    expect(events.some(event => event.type === 'EXPLOSION' && event.unitId === emberId)).toBe(false);
+  });
+
+  it('tracks full movement budgets independently for multiple Emberlings', () => {
+    const first = makeUnit(nextId('ember'), UnitType.EMBERLING, Faction.ENEMY, 2, 8);
+    const second = makeUnit(nextId('ember'), UnitType.EMBERLING, Faction.ENEMY, 6, 8);
+
+    const { finalState } = runEnemyTurn(makeState([first, second], undefined, 20));
+
+    expect(finalState.units[first.id]?.position.y).toBe(first.position.y + first.stats.moveRange);
+    expect(finalState.units[second.id]?.position.y).toBe(second.position.y + second.stats.moveRange);
   });
 });

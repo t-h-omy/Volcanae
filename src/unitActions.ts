@@ -536,6 +536,29 @@ export function getTauntRestrictedAttackTargets<T extends Pick<Unit, 'tags'>>(
   return legalTargets.filter((target) => target.tags.includes(UnitTag.TAUNT));
 }
 
+/** Return legal hostile unit targets for a building attack, applying Taunt after range and visibility checks. */
+export function getBuildingAttackableUnitTargets(
+  building: Building,
+  units: Record<string, Unit>,
+  grid: Tile[][],
+  excludedUnitIds: ReadonlySet<string> = new Set(),
+): Unit[] {
+  if (!building.combatStats || !building.faction) return [];
+  const faction = building.faction;
+  const attackRange = building.combatStats.attackRange;
+  const legalTargets = Object.values(units).filter((unit) =>
+    !excludedUnitIds.has(unit.id)
+    && isAttackableEnemyUnit(unit, faction, grid)
+    && isTileWithinEdgeCircleRange(
+      building.position.x,
+      building.position.y,
+      unit.position.x,
+      unit.position.y,
+      attackRange,
+    ));
+  return getTauntRestrictedAttackTargets(legalTargets);
+}
+
 /** Tile keys for legal hostile unit targets excluded only by another legal Taunt target. */
 export function getTauntBlockedAttackTargetKeys(
   attacker: Unit,

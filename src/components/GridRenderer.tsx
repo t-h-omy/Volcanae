@@ -61,7 +61,7 @@ import { nextTileCycleTarget, tileSelectionState } from '../tileCycleHelper';
 import { attachCameraContainer, setCameraTarget } from '../cameraRig';
 import { clampCameraOffset, shouldRecenterCamera } from '../cameraBounds';
 import type { CameraRecenterKey } from '../cameraBounds';
-import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast } from '../unitActions';
+import { canUnitMove, getMovableTiles, canUnitAttack, getAttackTargets, getAttackableUnitTargets, getTauntRestrictedAttackTargets, getTauntBlockedAttackTargetKeys, explainInvalidAttackTarget, canUnitConstruct, canUnitCapture, getHealTargets, getBridgeBuildTargets, explainInvalidHealTarget, explainInvalidBridgeTarget, canUnitSetTrap, getTrapPlacementTargets, explainInvalidTrapTarget, isUnitDisplayExhausted, canUnitCast, getBuildingAttackableUnitTargets } from '../unitActions';
 import { getValidSpellTargets, explainInvalidSpellTarget, getTransposeTerrainBlockedTargets, getLeashedUnitsForMage, getMageCastBudget, getAmplifiedUnitForMage, getLeashAnchorSelection, isLeashAnchored } from '../spellSystem';
 import { getLeashPathSegments } from '../leashPresentation';
 import { explainBlockedMagePortalEntry } from '../portalSystem';
@@ -128,22 +128,13 @@ function getBuildingAttackableTileKeys(
   building: Building,
   units: Record<string, Unit>,
   buildings: Record<string, Building>,
+  grid: Tile[][],
 ): Set<string> {
   const keys = new Set<string>();
   if (!building.combatStats || building.faction !== Faction.PLAYER || building.hasAttackedThisTurn) return keys;
-
-  // Enemy units in range
-  for (const other of Object.values(units)) {
-    if (other.faction === Faction.ENEMY) {
-      const inRange = isTileWithinEdgeCircleRange(
-        building.position.x, building.position.y,
-        other.position.x, other.position.y,
-        building.combatStats.attackRange,
-      );
-      if (inRange) {
-        keys.add(posKey(other.position.x, other.position.y));
-      }
-    }
+  const attackRange = building.combatStats.attackRange;
+  for (const other of getBuildingAttackableUnitTargets(building, units, grid)) {
+    keys.add(posKey(other.position.x, other.position.y));
   }
 
   // Enemy buildings in range (skip tiles that already have an enemy unit — unit takes priority)
@@ -154,7 +145,7 @@ function getBuildingAttackableTileKeys(
       const inRange = isTileWithinEdgeCircleRange(
         building.position.x, building.position.y,
         other.position.x, other.position.y,
-        building.combatStats.attackRange,
+        attackRange,
       );
       if (inRange) {
         keys.add(key);
@@ -661,7 +652,7 @@ export default function GridRenderer() {
     }
     // Building attack range (e.g. player watchtower)
     if (selectedBuilding && selectedBuilding.combatStats && selectedBuilding.faction === Faction.PLAYER) {
-      return getBuildingAttackableTileKeys(selectedBuilding, units, buildings);
+      return getBuildingAttackableTileKeys(selectedBuilding, units, buildings, grid);
     }
     return new Set();
   }, [selectedUnit, selectedBuilding, units, buildings, grid, pendingSpellCast]);

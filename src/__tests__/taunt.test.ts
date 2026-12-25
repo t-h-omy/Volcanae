@@ -3,13 +3,16 @@ import { produce } from 'immer';
 import { MAGE, BUILDING_DEFINITIONS, MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
 import { ARCANE_RESEARCH_COST_BY_DEPTH, computeResearchCost } from '../../config/tech';
 import { resolveAttack } from '../combatSystem';
-import { computeUnitAiScores } from '../enemySystem';
+import { computeUnitAiScores, runEnemyTurn } from '../enemySystem';
+import { processMagmaSpyrAttacks } from '../corruptionSystem';
+import { useGameStore } from '../gameStore';
 import type { GameEvent } from '../gameEvents';
 import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
 import {
   explainInvalidAttackTarget,
   getAttackableUnitTargets,
   getAttackTargets,
+  getBuildingAttackableUnitTargets,
   getTauntBlockedAttackTargetKeys,
   getTauntRestrictedAttackTargets,
 } from '../unitActions';
@@ -175,6 +178,17 @@ function makeState(units: Unit[], buildings: Building[] = []): GameState {
     specialistSlotCap: 2,
     fortifiedGarrisonActive: false,
   } as unknown as GameState;
+}
+
+function makeSpyr(position: Position): Building {
+  const building = makeBuilding(position);
+  const definition = BUILDING_DEFINITIONS[BuildingType.MAGMASPYR];
+  building.type = BuildingType.MAGMASPYR;
+  building.faction = Faction.ENEMY;
+  building.hp = definition.combatStats!.maxHp;
+  building.maxHp = definition.combatStats!.maxHp;
+  building.combatStats = { ...definition.combatStats! };
+  return building;
 }
 
 describe('Taunt registration and spell', () => {
@@ -352,5 +366,118 @@ describe('Taunt attack targeting', () => {
     expect(t(explainInvalidAttackTarget(
       attacker, state.units, state.grid, state, ordinary.position,
     )!)).toBe('Must attack Taunt');
+  });
+});
+
+describe('Taunt building attacks', () => {
+  it('restricts player Tower target highlights and authoritative attacks to legal Taunt targets', () => {
+    const tower = makeBuilding({ x: 5, y: 5 });
+    const ordinary = makeUnit(UnitType.LAVA_GRUNT, { x: 6, y: 5 }, Faction.ENEMY);
+    const taunt = makeUnit(UnitType.LAVA_GRUNT, { x: 5, y: 6 }, Faction.ENEMY, [UnitTag.TAUNT]);
+    const state = makeState([ordinary, taunt], [tower]);
+
+    expect(getBuildingAttackableUnitTargets(tower, state.units, state.grid).map(unit => unit.id))
+      .toEqual([taunt.id]);
+
+    useGameStore.setState(state as unknown as ReturnType<typeof useGameStore.getState>);
+    const ordinaryHp = useGameStore.getState().units[ordinary.id].stats.currentHp;
+    useGameStore.getState().buildingAttackUnit(tower.id, ordinary.id);
+    expect(useGameStore.getState().units[ordinary.id].stats.currentHp).toBe(ordinaryHp);
+    expect(useGameStore.getState().buildings[tower.id].hasAttackedThisTurn).toBe(false);
+    useGameStore.setState(useGameStore.getInitialState(), true);
+  });
+
+  it('makes enemy Towers choose a legal Taunt target over an easier kill', () => {
+    const tower = makeBuilding({ x: 5, y: 5 });
+    tower.faction = Faction.ENEMY;
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    ordinary.stats.currentHp = 1;
+    const taunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const { finalState } = runEnemyTurn(makeState([ordinary, taunt], [tower]));
+
+    expect(finalState.units[ordinary.id].stats.currentHp).toBe(1);
+    expect(finalState.units[taunt.id].stats.currentHp).toBeLessThan(taunt.stats.currentHp);
+  });
+
+  it('prioritizes multiple Taunts before non-Taunt units for a Spyr activation', () => {
+    const spyr = makeSpyr({ x: 5, y: 5 });
+    spyr.combatStats!.maxAttacksPerTurn = 2;
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 }, Faction.PLAYER, []);
+    const firstTaunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const secondTaunt = makeUnit(UnitType.GUARD, { x: 5, y: 4 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const state = makeState([ordinary, firstTaunt, secondTaunt], [spyr]);
+    const events: GameEvent[] = [];
+
+    const result = produce(state, draft => processMagmaSpyrAttacks(draft, events));
+
+    expect(events.filter(event => event.type === 'BUILDING_ATTACK').map(event => event.defenderId))
+      .toEqual([firstTaunt.id, secondTaunt.id]);
+    expect(result.units[ordinary.id].stats.currentHp).toBe(ordinary.stats.currentHp);
+  });
+
+  it('excludes each hit Taunt from later shots, then resumes normal targeting', () => {
+    const spyr = makeSpyr({ x: 5, y: 5 });
+    spyr.combatStats!.maxAttacksPerTurn = 2;
+    const taunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    const state = makeState([taunt, ordinary], [spyr]);
+    const events: GameEvent[] = [];
+
+    const result = produce(state, draft => processMagmaSpyrAttacks(draft, events));
+
+    expect(events.filter(event => event.type === 'BUILDING_ATTACK').map(event => event.defenderId))
+      .toEqual([taunt.id, ordinary.id]);
+    expect(result.units[taunt.id].stats.currentHp).toBeLessThan(taunt.stats.currentHp);
+    expect(result.units[ordinary.id].stats.currentHp).toBeLessThan(ordinary.stats.currentHp);
+  });
+
+  it('resumes normal targeting when the first Taunt dies', () => {
+    const spyr = makeSpyr({ x: 5, y: 5 });
+    spyr.combatStats!.maxAttacksPerTurn = 2;
+    const taunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    taunt.stats.currentHp = 1;
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    const state = makeState([taunt, ordinary], [spyr]);
+    const events: GameEvent[] = [];
+
+    const result = produce(state, draft => processMagmaSpyrAttacks(draft, events));
+
+    expect(events.filter(event => event.type === 'BUILDING_ATTACK').map(event => event.defenderId))
+      .toEqual([taunt.id, ordinary.id]);
+    expect(result.units[taunt.id]).toBeUndefined();
+    expect(result.units[ordinary.id].stats.currentHp).toBeLessThan(ordinary.stats.currentHp);
+  });
+
+  it('does not let an out-of-range or underground Taunt block a legal target', () => {
+    const spyr = makeSpyr({ x: 5, y: 5 });
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    const undergroundTaunt = makeUnit(UnitType.GUARD, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    undergroundTaunt.tunnelState = 'UNDERGROUND';
+    const distantTaunt = makeUnit(UnitType.GUARD, { x: 1, y: 5 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const state = makeState([ordinary, undergroundTaunt, distantTaunt], [spyr]);
+    const events: GameEvent[] = [];
+
+    const result = produce(state, draft => processMagmaSpyrAttacks(draft, events));
+
+    expect(events.filter(event => event.type === 'BUILDING_ATTACK').map(event => event.defenderId))
+      .toEqual([ordinary.id]);
+    expect(result.units[ordinary.id].stats.currentHp).toBeLessThan(ordinary.stats.currentHp);
+  });
+
+  it('stops Spyr shots after a Taunt target destroys it with counterattack', () => {
+    const spyr = makeSpyr({ x: 5, y: 5 });
+    spyr.hp = 1;
+    spyr.combatStats!.maxAttacksPerTurn = 2;
+    const taunt = makeUnit(UnitType.SWORDSMAN, { x: 5, y: 6 }, Faction.PLAYER, [UnitTag.TAUNT]);
+    const ordinary = makeUnit(UnitType.GUARD, { x: 6, y: 5 });
+    const state = makeState([taunt, ordinary], [spyr]);
+    const events: GameEvent[] = [];
+
+    const result = produce(state, draft => processMagmaSpyrAttacks(draft, events));
+
+    expect(events.filter(event => event.type === 'BUILDING_ATTACK')).toHaveLength(1);
+    expect(events.find(event => event.type === 'BUILDING_ATTACK')).toMatchObject({ defenderId: taunt.id });
+    expect(result.buildings[spyr.id]).toBeUndefined();
+    expect(result.grid[spyr.position.y][spyr.position.x].buildingId).toBeNull();
   });
 });
