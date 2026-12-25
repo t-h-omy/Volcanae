@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import HUD_TSX from '../components/HUD.tsx?raw';
 import HUD_CSS from '../components/HUD.css?raw';
+import { useGameStore } from '../gameStore';
 import { generateInitialGameState } from '../mapGenerator';
 import { applySpawnActionFlags, getActionablePlayerUnits, getNextActionablePlayerUnit } from '../unitActions';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
+import { useNextUnitCursorStore } from '../nextUnitCursorStore';
 import { BuildingType, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Unit } from '../types';
 
@@ -290,6 +292,20 @@ describe('remaining-action selector', () => {
     makeUnit(moved, 'south', UnitType.SWORDSMAN, 1, 8);
     movingCursor.position = { x: 1, y: 12 };
     expect(getNextActionablePlayerUnit(moved, cursor)?.id).toBe('west-a');
+  });
+
+  it('preserves the cycle cursor when another unit is selected manually', () => {
+    const previousSelection = useGameStore.getState().selectedUnitId;
+    const cursor = { unitId: 'last-visited', position: { x: 2, y: 5 } };
+    useNextUnitCursorStore.getState().setCursor(cursor);
+
+    try {
+      useGameStore.getState().selectUnit('manual-selection');
+      expect(useNextUnitCursorStore.getState().cursor).toEqual(cursor);
+    } finally {
+      useGameStore.setState({ selectedUnitId: previousSelection });
+      useNextUnitCursorStore.getState().reset();
+    }
   });
 
   it('does not count enemies or non-player turns and exposes the stable HUD control contract', () => {
