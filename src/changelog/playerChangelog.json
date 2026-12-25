@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.15",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Mage and battle UI",
+    "text": "Mages open spells in a compact Spell Book, enemy XP updates immediately, and leash visuals trace the nearer valid route."
+  },
+  {
     "version": "0.139.14",
     "date": "2026-12-25",
     "category": "changed",

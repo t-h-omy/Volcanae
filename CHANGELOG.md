@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.15 - Mage and battle UI
+
+Mages now open unlocked spells from a compact, scrollable Spell Book, enemy XP synchronizes at each event boundary, and Amplification leash lines follow the nearest valid anchor.
+
 ### v0.139.14 - Scouting and selection
 
 Strongholds reveal more of the map, revealed terrain offers building guidance, and Next Unit keeps its place across selection changes and turns.

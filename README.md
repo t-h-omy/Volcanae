@@ -118,7 +118,7 @@ Crystal Mages, Necromancers and Ember Cultists each cost 1 iron and 1 wood per t
 | Necromancer | Amplification, Transpose, Frostcraft, Rupture | Raise Skeleton, Grave Mark, Death's Door, Embalm, Summon Ghoul, Grave Trap, Ember Rot, Grave Blessing |
 | Ember Cultist | Amplification, Transpose, Frostcraft, Rupture | Brandmark Heal, Blood Frenzy, Emberbind, Corrupted Qork, Explode, Lava Mold, Blood Rush |
 
-Spells are unlocked individually through the tech tree. The selected Mage's spell panel lists only spells it owns and has unlocked. Available spells include:
+Spells are unlocked individually through the tech tree. The selected Mage's compact Spell Book lists only spells it owns and has unlocked, with descriptions and costs shown when opened. Available spells include:
 
 | Spell | Effect |
 |-------|--------|
@@ -163,7 +163,7 @@ The **Lava Mold** tech unlocks a spell after Explode. Infested units take damage
 
 The **Crystal Lightning** tech is a child of Crystal Khyron. It unlocks the spell, which strikes every enemy unit within a player-owned Crystal Chamber's visibility radius. A resonating Chamber can chain to other active player Chambers, each of which fires its own volley.
 
-A summoned Ember Demon or Corrupted Qork is **leashed** to its controller Mage. If the Mage moves more than `MAGE.EMBER_DEMON_LEASH_RANGE` tiles away (see `src/gameConfig.ts` for all balance numbers), the unit defects to the enemy at the end of the player turn. The UI highlights both tiles with a purple glow and switches to a red warning glow when the leash is about to break.
+A summoned Ember Demon or Corrupted Qork is **leashed** to its controller Mage. If the Mage moves more than `MAGE.EMBER_DEMON_LEASH_RANGE` tiles away (see `src/gameConfig.ts` for all balance numbers), the unit defects to the enemy at the end of the player turn. The UI traces the nearest valid leash route with a purple glow and switches to a red warning when no anchor is valid.
 
 A Corrupted Qork follows the same leash and defection rules as an Ember Demon. It can move or attack on the turn it is summoned and gains XP and levels normally. Its **Corruption-Bound** tag causes HP loss at its faction's turn end when it is not on a corrupted tile. While active, player units show a 🥀 icon, an HP-bar debuff outline, and a red Corruption-Bound tag pill. On death, the Qork explodes to damage units on and adjacent to its tile and corrupt that tile when the underlying terrain permits it. Direct attack damage resolves before deaths, and surviving melee attackers advance before death effects, so the burst can hit an attacker on the Qork's former tile.
 
