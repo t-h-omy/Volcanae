@@ -2,8 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { recruitUnit } from '../resourceSystem';
 import { MAP, UNIT_DEFINITIONS } from '../gameConfig';
 import { createInitialSpecialists } from '../specialistSystem';
-import { isUnitDisplayExhausted } from '../unitActions';
-import { BuildingType, DestroyBehavior, Faction, TileType, UnitTag, UnitType } from '../types';
+import {
+  canUnitAttack,
+  canUnitBuildBridge,
+  canUnitCapture,
+  canUnitConstruct,
+  canUnitExtinguish,
+  canUnitFieldwork,
+  canUnitHeal,
+  canUnitMove,
+  canUnitSetTrap,
+  canUnitTrade,
+  getRemainingActions,
+  isUnitDisplayExhausted,
+  tookNoActionThisTurn,
+} from '../unitActions';
+import { canUnitCast } from '../spellSystem';
+import { useGameStore } from '../gameStore';
+import { BuildingType, DestroyBehavior, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Tile, Unit } from '../types';
 
 function makeTile(x: number, y: number): Tile {
@@ -100,6 +116,51 @@ function makeRecruitState(globalSpecialistStorage: string[] = []): { state: Game
   } as unknown as GameState;
 
   return { state, barracksId: barracks.id };
+}
+
+function makeRecruitStateFor(
+  buildingType: BuildingType,
+  globalSpecialistStorage: string[] = [],
+): { state: GameState; buildingId: string } {
+  const building = makeBuilding('recruitment-building', buildingType, 0, 0, {
+    populationCount: buildingType === BuildingType.STRONGHOLD ? 3 : 0,
+    strongholdNobles: buildingType === BuildingType.STRONGHOLD ? 3 : 0,
+    resonanceTurnsRemaining: buildingType === BuildingType.CRYSTAL_CHAMBER ? 3 : 0,
+  });
+  const housing = makeBuilding('housing-stronghold', BuildingType.STRONGHOLD, 2, 0, {
+    populationCount: 3,
+    strongholdNobles: 3,
+  });
+  const grid = [[makeTile(0, 0), makeTile(1, 0), makeTile(2, 0)]];
+  grid[0][0].buildingId = building.id;
+  grid[0][2].buildingId = housing.id;
+  const state = {
+    units: {},
+    buildings: { [building.id]: building, [housing.id]: housing },
+    grid,
+    resources: { iron: 200, wood: 200 },
+    arcaneCrystals: 200,
+    techNodes: {} as GameState['techNodes'],
+    specialists: createInitialSpecialists(),
+    globalSpecialistStorage,
+    gameStats: {
+      unitsKilled: 0,
+      unitsLost: 0,
+      damageDealt: 0,
+      damageReceived: 0,
+      unitsRecruited: 0,
+      buildingsConstructed: 0,
+      buildingsConverted: 0,
+      techsUnlocked: 0,
+      enemyBuildingsDestroyed: 0,
+      enemyBuildingsCaptured: 0,
+      buildingsDestroyedByEnemy: 0,
+      buildingsCapturedByEnemy: 0,
+    },
+    turn: 3,
+    phase: GamePhase.PLAYER_TURN,
+  } as unknown as GameState;
+  return { state, buildingId: building.id };
 }
 
 function makeUnit(type: UnitType, overrides: Partial<Unit> = {}): Unit {
@@ -203,6 +264,98 @@ describe('isUnitDisplayExhausted', () => {
     const recruited = Object.values(state.units)[0];
     expect(recruited.tags).not.toContain(UnitTag.READY);
     expect(isUnitDisplayExhausted(recruited, state)).toBe(true);
+  });
+
+  it('uses an empty recruitment whitelist instead of spent flags for a non-READY recruit', () => {
+    const { state, barracksId } = makeRecruitState([]);
+    recruitUnit(state, barracksId, UnitType.SWORDSMAN);
+    const recruited = Object.values(state.units)[0];
+
+    expect(recruited.recruitmentActionGrants).toEqual({ turn: state.turn, actions: [] });
+    expect(recruited.hasMovedThisTurn).toBe(false);
+    expect(recruited.hasAttackedThisTurn).toBe(false);
+    expect(recruited.hasCapturedThisTurn).toBe(false);
+    expect(recruited.hasConstructedThisTurn).toBe(false);
+    expect(recruited.hasDestroyedThisTurn).toBe(false);
+    expect(recruited.hasConsumedGravestoneThisTurn).toBe(false);
+    expect(getRemainingActions(state, recruited)).toEqual({
+      move: false,
+      attack: false,
+      capture: false,
+      construct: false,
+      cast: false,
+      trade: false,
+    });
+    expect(canUnitMove(recruited, state)).toBe(false);
+    expect(canUnitAttack(recruited, state)).toBe(false);
+    expect(canUnitCapture(recruited, state.turn)).toBe(false);
+    expect(canUnitConstruct(recruited)).toBe(false);
+    expect(canUnitTrade(recruited, state.turn)).toBe(false);
+    expect(tookNoActionThisTurn(recruited)).toBe(false);
+  });
+
+  it('blocks Mage casting and independent Scout abilities for actual non-READY recruits', () => {
+    const mageFixture = makeRecruitStateFor(BuildingType.CRYSTAL_CHAMBER);
+    recruitUnit(mageFixture.state, mageFixture.buildingId, UnitType.CRYSTAL_MAGE);
+    const mage = Object.values(mageFixture.state.units)[0];
+    expect(canUnitCast(mage, mageFixture.state)).toBe(false);
+
+    const scoutFixture = makeRecruitStateFor(
+      BuildingType.STRONGHOLD,
+      ['spec_08', 'spec_10'],
+    );
+    recruitUnit(scoutFixture.state, scoutFixture.buildingId, UnitType.SCOUT);
+    const scout = Object.values(scoutFixture.state.units)[0];
+    scout.tags.push(UnitTag.FIELDWORK, UnitTag.PATCHUP, UnitTag.BRIDGE_BUILDER);
+    expect(canUnitHeal(scout)).toBe(false);
+    expect(canUnitFieldwork(scout)).toBe(false);
+    expect(canUnitBuildBridge(scout, scoutFixture.state)).toBe(false);
+    expect(canUnitSetTrap(scout, scoutFixture.state)).toBe(false);
+    expect(canUnitExtinguish(scout, scoutFixture.state)).toBe(false);
+  });
+
+  it('keeps READY recruits and units without a recruitment lock on their normal action path', () => {
+    const { state, barracksId } = makeRecruitState(['spec_04']);
+    recruitUnit(state, barracksId, UnitType.SPEARMAN);
+    const recruited = Object.values(state.units)[0];
+    expect(recruited.tags).toContain(UnitTag.READY);
+    expect(recruited.recruitmentActionGrants).toBeUndefined();
+    expect(canUnitMove(recruited, state)).toBe(true);
+
+    const existing = makeUnit(UnitType.SWORDSMAN);
+    expect(canUnitMove(existing, state)).toBe(true);
+    expect(getRemainingActions(state, existing).move).toBe(true);
+  });
+
+  it('rejects direct store movement and combat attempts without mutating a locked recruit', () => {
+    const { state, barracksId } = makeRecruitState([]);
+    useGameStore.setState(state);
+    useGameStore.getState().recruitUnit(barracksId, UnitType.SWORDSMAN);
+    const recruited = Object.values(useGameStore.getState().units)[0];
+    const before = {
+      position: { ...recruited.position },
+      flags: [
+        recruited.hasMovedThisTurn,
+        recruited.hasAttackedThisTurn,
+        recruited.hasCapturedThisTurn,
+        recruited.hasConstructedThisTurn,
+      ],
+      resources: { ...useGameStore.getState().resources },
+    };
+
+    useGameStore.getState().moveUnit(recruited.id, { x: 1, y: 0 });
+    useGameStore.getState().attackUnit(recruited.id, 'missing-target');
+    useGameStore.getState().constructBuilding(recruited.id, { x: 0, y: 0 }, BuildingType.WOODCUTTER);
+
+    const after = useGameStore.getState();
+    expect(after.units[recruited.id].position).toEqual(before.position);
+    expect([
+      after.units[recruited.id].hasMovedThisTurn,
+      after.units[recruited.id].hasAttackedThisTurn,
+      after.units[recruited.id].hasCapturedThisTurn,
+      after.units[recruited.id].hasConstructedThisTurn,
+    ]).toEqual(before.flags);
+    expect(after.resources).toEqual(before.resources);
   });
 
   it('exhausts moved units with no attack targets, even if READY', () => {
