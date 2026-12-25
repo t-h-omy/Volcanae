@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.17",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Enemy siege limit",
+    "text": "New enemy Lava Siege units are limited when three or more are already alive."
+  },
+  {
     "version": "0.139.16",
     "date": "2026-12-25",
     "category": "fixed",

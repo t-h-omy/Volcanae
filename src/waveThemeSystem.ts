@@ -287,10 +287,27 @@ function pickWeightedType(entries: readonly WaveThemeEntry[]): UnitType | null {
   return positiveEntries[positiveEntries.length - 1].type;
 }
 
+export function isEnemyThemeTypeEligible(
+  state: GameState,
+  type: UnitType,
+  replacingUnitId?: string,
+): boolean {
+  if (type !== UnitType.LAVA_SIEGE) return true;
+  const existing = replacingUnitId ? state.units[replacingUnitId] : undefined;
+  if (existing?.faction === Faction.ENEMY && existing.type === type && existing.stats.currentHp > 0) {
+    return true;
+  }
+  const aliveCount = Object.values(state.units).filter(
+    (unit) => unit.faction === Faction.ENEMY && unit.type === type && unit.stats.currentHp > 0,
+  ).length;
+  return aliveCount < ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP;
+}
+
 function pickThemeTypeWithZoneCap(
   state: GameState,
   entries: readonly WaveThemeEntry[],
   zoneId: number,
+  replacingUnitId?: string,
 ): UnitType | null {
   const pool = entries
     .map((entry) => ({ ...entry }))
@@ -300,12 +317,13 @@ function pickThemeTypeWithZoneCap(
     const picked = pickWeightedType(pool);
     if (!picked) return null;
     const maxAlivePerZone = UNIT_DEFINITIONS[picked].maxAlivePerZone;
-    if (maxAlivePerZone === undefined) return picked;
-
-    const aliveCount = Object.values(state.units).filter(
-      (u) => u.faction === Faction.ENEMY && u.type === picked && getZoneForRow(u.position.y) === zoneId,
-    ).length;
-    if (aliveCount < maxAlivePerZone) return picked;
+    if (isEnemyThemeTypeEligible(state, picked, replacingUnitId)) {
+      if (maxAlivePerZone === undefined) return picked;
+      const aliveCount = Object.values(state.units).filter(
+        (u) => u.faction === Faction.ENEMY && u.type === picked && getZoneForRow(u.position.y) === zoneId,
+      ).length;
+      if (aliveCount < maxAlivePerZone) return picked;
+    }
 
     const idx = pool.findIndex((entry) => entry.type === picked);
     if (idx >= 0) pool.splice(idx, 1);
@@ -776,7 +794,7 @@ export function applyThemeToFoggedUnits(state: GameState, theme: ActiveWaveTheme
     if (def.themeEligible === false) continue;
 
     const zoneId = getZoneForRow(unit.position.y);
-    const replacementType = pickThemeTypeWithZoneCap(state, entries, zoneId);
+    const replacementType = pickThemeTypeWithZoneCap(state, entries, zoneId, unit.id);
     if (!replacementType) continue;
 
     const replacement = createFreshEnemyUnit(replacementType, unit.position.x, unit.position.y);

@@ -179,6 +179,65 @@ describe('waveThemeSystem', () => {
     setWaveThemeRandomSource();
   });
 
+  it('limits living enemy Siege globally and frees a slot after death', () => {
+    setWaveThemeRandomSource(() => 0);
+    const state = makeState(UNIT_DEFINITIONS.LAVA_SIEGE.enemyUnlockEmber!);
+    state.activeWaveTheme = {
+      entries: [
+        { type: UnitType.LAVA_SIEGE, percent: 90 },
+        { type: UnitType.LAVA_GRUNT, percent: 10 },
+      ],
+      isReadPlayer: false,
+    };
+    const building = { type: BuildingType.LAVALAIR, position: { x: 4, y: 5 } };
+    for (let i = 0; i < ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP; i++) {
+      expect(pickUnitFromTheme(state, building)).toBe(UnitType.LAVA_SIEGE);
+      const siege = makeEnemyUnit(`siege-${i}`, UnitType.LAVA_SIEGE, i, 20 + i);
+      state.units[siege.id] = siege;
+    }
+    expect(pickUnitFromTheme(state, building)).toBe(UnitType.LAVA_GRUNT);
+    state.units['siege-0'].stats.currentHp = 0;
+    expect(pickUnitFromTheme(state, building)).toBe(UnitType.LAVA_SIEGE);
+  });
+
+  it('keeps hidden Siege replacement net neutral even above the cap', () => {
+    setWaveThemeRandomSource(() => 0);
+    const state = makeState(UNIT_DEFINITIONS.LAVA_SIEGE.enemyUnlockEmber!);
+    for (let i = 0; i < ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP + 1; i++) {
+      const siege = makeEnemyUnit(`siege-${i}`, UnitType.LAVA_SIEGE, i, 20);
+      state.units[siege.id] = siege;
+      state.grid[20][i].unitId = siege.id;
+    }
+    state.grid[20][0].isRevealed = false;
+    const grunt = makeEnemyUnit('grunt', UnitType.LAVA_GRUNT, 0, 21);
+    addFoggedEnemy(state, grunt);
+    applyThemeToFoggedUnits(state, {
+      entries: [{ type: UnitType.LAVA_SIEGE, percent: 100 }],
+      isReadPlayer: false,
+    });
+    expect(Object.values(state.units).filter((unit) => unit.type === UnitType.LAVA_SIEGE))
+      .toHaveLength(ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP + 1);
+    expect(state.units.grunt).toBeDefined();
+    expect(state.units['siege-1']).toBeDefined();
+    expect(state.units[state.grid[20][0].unitId!].type).toBe(UnitType.LAVA_SIEGE);
+  });
+
+  it('uses the normal fallback when the only theme type is capped', () => {
+    const state = makeState(UNIT_DEFINITIONS.LAVA_SIEGE.enemyUnlockEmber!);
+    state.activeWaveTheme = {
+      entries: [{ type: UnitType.LAVA_SIEGE, percent: 100 }],
+      isReadPlayer: false,
+    };
+    for (let i = 0; i < ENEMY_WAVE_THEME.LAVA_SIEGE_GLOBAL_LIVE_CAP; i++) {
+      const siege = makeEnemyUnit(`siege-${i}`, UnitType.LAVA_SIEGE, i, 20);
+      state.units[siege.id] = siege;
+    }
+    expect(pickUnitFromTheme(state, { type: BuildingType.LAVALAIR, position: { x: 4, y: 5 } }))
+      .toBe(UnitType.LAVA_GRUNT);
+    expect(pickUnitFromTheme(state, { type: BuildingType.INFERNALSANCTUM, position: { x: 4, y: 5 } }))
+      .toBe(UnitType.LAVA_RIDER);
+  });
+
   it('keeps theme shape in bounds and excludes EMBERLING/CAVE_MONSTER', () => {
     setWaveThemeRandomSource(sequenceRng([0.93, 0.11, 0.42, 0.8, 0.19, 0.77, 0.33]));
     const state = makeState(7);

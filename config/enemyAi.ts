@@ -86,6 +86,8 @@ export const SPAWN_BUDGET = {
 
 
 export const ENEMY_WAVE_THEME = {
+  /** Maximum simultaneous living enemy Lava Siege units across the map */
+  LAVA_SIEGE_GLOBAL_LIVE_CAP: 3,
   /** Number of ember tiers above current ember allowed in theme composition */
   UNLOCK_LOOKAHEAD: 1,
   /** Minimum number of distinct unit types in a themed wave */

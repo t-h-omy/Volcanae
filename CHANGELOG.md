@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.17 - Enemy siege limit
+
+Enemy Lava Siege recruitment now respects a simultaneous global limit while existing units remain in play.
+
 ### v0.139.16 - Enemy tactics
 
 Enemy units now value legal player-building capture objectives by route cost, Emberlings use their configured movement budget before exploding, Magma Spyr constructors remain on the build tile, and hostile Towers and Magma Spyrs respect Taunt.
