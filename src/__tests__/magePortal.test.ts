@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { produce } from 'immer';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
-import { MAP, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
+import { MAP, MAGE, TECH_TREE, UNIT_DEFINITIONS } from '../gameConfig';
 import { ARCANE_RESEARCH_COST_BY_DEPTH } from '../../config/tech';
 import { SPELL_DEFINITIONS } from '../../config/magic';
 import { canConstructAt } from '../constructionSystem';
@@ -18,7 +18,7 @@ import {
   removePortalsOnLava,
   resolvePortalEntry,
 } from '../portalSystem';
-import { explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
+import { castSpell, explainInvalidSpellTarget, getValidSpellTargets } from '../spellSystem';
 import { resolveAttack } from '../combatSystem';
 import { loadSlot, saveSlot } from '../saveSystem';
 import { useGameStore } from '../gameStore';
@@ -260,7 +260,7 @@ describe('Mage Portal tech and spell', () => {
     expect(SPELL_DEFINITIONS[SpellId.PORTAL].emoji).toBeTruthy();
   });
 
-  it('does not spend a cast or crystal on the first endpoint and only commits a valid same-row pair', () => {
+  it('does not spend a cast or crystal on the first endpoint and commits a different-row pair', () => {
     const state = mageState();
     useGameStore.setState(state);
     useGameStore.getState().startSpellCast('mage', SpellId.PORTAL);
@@ -271,9 +271,10 @@ describe('Mage Portal tech and spell', () => {
     expect(current.units.mage.spellsCastThisTurn).toBe(0);
     expect(Object.keys(current.portals)).toHaveLength(0);
 
-    expect(explainInvalidSpellTarget(current, 'mage', SpellId.PORTAL, { x: 7, y: 10 }))
-      .toEqual({ key: 'reason.spell.portalWrongRow' });
-    useGameStore.getState().castSpell(B);
+    const differentRow = { x: 6, y: 10 };
+    expect(getValidSpellTargets(current, 'mage', SpellId.PORTAL)).toContainEqual(differentRow);
+    expect(explainInvalidSpellTarget(current, 'mage', SpellId.PORTAL, differentRow)).toBeNull();
+    useGameStore.getState().castSpell(differentRow);
     current = useGameStore.getState();
     expect(Object.keys(current.portals)).toHaveLength(1);
     expect(current.arcaneCrystals).toBe(4);
@@ -313,12 +314,29 @@ describe('Mage Portal tech and spell', () => {
     expect(getValidSpellTargets(state, mage.id, SpellId.PORTAL)).not.toContainEqual({ x: 0, y: 10 });
   });
 
-  it('constrains the second endpoint to the first row, excludes the first tile, and reports blocked targets', () => {
+  it('uses the Mage range granted by Amplification for either endpoint', () => {
+    const mage = makeUnit('mage', UnitType.CRYSTAL_MAGE, Faction.PLAYER, { x: 1, y: 1 });
+    const outsideBaseRange = {
+      x: mage.position.x + mage.stats.attackRange + MAGE.SPELL_RANGE_BONUS,
+      y: mage.position.y,
+    };
+    const baseState = makeState([mage]);
+    expect(getValidSpellTargets(baseState, mage.id, SpellId.PORTAL)).not.toContainEqual(outsideBaseRange);
+
+    mage.stats.attackRange += MAGE.SPELL_RANGE_BONUS;
+    const amplifiedState = makeState([mage]);
+    const pendingFirst = produce(amplifiedState, (draft) => {
+      draft.pendingMagePortalFirstPos = { x: 1, y: 2 };
+    });
+    expect(getValidSpellTargets(pendingFirst, mage.id, SpellId.PORTAL)).toContainEqual(outsideBaseRange);
+  });
+
+  it('allows same-row endpoints, excludes the first tile, and reports blocked targets', () => {
     const state = produce(mageState(), (draft) => { draft.pendingMagePortalFirstPos = A; });
     const targets = getValidSpellTargets(state, 'mage', SpellId.PORTAL);
-    expect(targets.every((target) => target.y === A.y)).toBe(true);
     expect(targets).not.toContainEqual(A);
     expect(targets).toContainEqual(B);
+    expect(targets).toContainEqual({ x: 6, y: 10 });
 
     const occupied = produce(state, (draft) => {
       draft.grid[B.y][B.x].unitId = 'other';
@@ -327,13 +345,46 @@ describe('Mage Portal tech and spell', () => {
       .toEqual({ key: 'reason.spell.portalBlocked' });
   });
 
+  it.each([
+    { label: 'first', blocked: A },
+    { label: 'second', blocked: B },
+  ])('rechecks the $label endpoint before charging for the pair', ({ blocked }) => {
+    useGameStore.setState(mageState());
+    useGameStore.getState().startSpellCast('mage', SpellId.PORTAL);
+    useGameStore.getState().castSpell(A);
+
+    const current = useGameStore.getState();
+    useGameStore.setState(produce(current, (draft) => {
+      draft.grid[blocked.y][blocked.x].unitId = 'occupant';
+    }));
+    useGameStore.getState().castSpell(B);
+
+    const after = useGameStore.getState();
+    expect(Object.keys(after.portals)).toHaveLength(0);
+    expect(after.arcaneCrystals).toBe(5);
+    expect(after.units.mage.spellsCastThisTurn).toBe(0);
+    expect(after.pendingMagePortalFirstPos).toEqual(A);
+  });
+
+  it('rejects the same tile as both endpoints even when cast directly', () => {
+    const state = produce(mageState(), (draft) => { draft.pendingMagePortalFirstPos = A; });
+    let success = false;
+    const attempted = produce(state, (draft) => {
+      success = castSpell(draft, 'mage', SpellId.PORTAL, A);
+    });
+    expect(success).toBe(false);
+    expect(Object.keys(attempted.portals)).toHaveLength(0);
+    expect(attempted.arcaneCrystals).toBe(5);
+    expect(attempted.units.mage.spellsCastThisTurn).toBe(0);
+  });
+
   it('does not replace an existing pair until a replacement completes successfully', () => {
     const state = addPair(mageState(), 'old', A, B);
     useGameStore.setState(state);
     useGameStore.getState().startSpellCast('mage', SpellId.PORTAL);
     useGameStore.getState().castSpell({ x: 4, y: 12 });
     expect(useGameStore.getState().portals.old).toBeDefined();
-    useGameStore.getState().castSpell({ x: 7, y: 10 });
+    useGameStore.getState().castSpell({ x: 0, y: 10 });
     expect(useGameStore.getState().portals.old).toBeDefined();
     expect(Object.keys(useGameStore.getState().portals)).toEqual(['old']);
 
@@ -349,6 +400,8 @@ describe('Mage Portal tech and spell', () => {
     useGameStore.getState().cancelSpellCast();
     expect(useGameStore.getState().portals.old).toBeDefined();
     expect(useGameStore.getState().pendingMagePortalFirstPos).toBeNull();
+    expect(useGameStore.getState().arcaneCrystals).toBe(5);
+    expect(useGameStore.getState().units.mage.spellsCastThisTurn).toBe(0);
     expect(t('reason.movement.portalExitBlocked')).toBe('Exit portal blocked');
   });
 });

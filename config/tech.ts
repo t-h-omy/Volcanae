@@ -337,17 +337,6 @@ export const TECH_TREE: TechNodeDefinition[] = [
     textParams: { maxHpBonus: ABILITIES.KNIGHT_MAX_HP_BONUS },
   },
   {
-    id: 'HIT_AND_RUN',
-    requires: ['LANCE_CHARGE'],
-    cost: ARCANE_RESEARCH_COST_BY_DEPTH[1],
-    effects: [
-      { type: 'GRANT_UNIT_TAG',  unitType: UnitType.RIDER, tag: UnitTag.HIT_AND_RUN },
-      //{ type: 'UNIT_COST_MOD',   unitType: UnitType.RIDER, resource: 'wood', amount: 1 },
-    ],
-  
-    textParams: { moveCount: ABILITIES.HIT_AND_RUN_MOVE_COUNT, postAttackMoveRange: ABILITIES.HIT_AND_RUN_POST_ATTACK_MOVE_RANGE, defensePenalty: Math.abs(ABILITIES.HIT_AND_RUN_DEFENSE_MOD) },
-  },
-  {
     id: 'OUTRIDERS',
     requires: ['KNIGHTS'],
     cost: ARCANE_RESEARCH_COST_BY_DEPTH[2],

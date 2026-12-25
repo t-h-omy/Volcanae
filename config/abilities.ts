@@ -29,8 +29,6 @@ export const ABILITIES = {
   BRIDGEBUILDER_GAP_TILES: 1,
   /** Specialist slots opened by the Master Recruiter research. */
   MASTER_RECRUITER_SLOT_COUNT: 3,
-  /** Total movement actions available to a Hit and Run Rider. */
-  HIT_AND_RUN_MOVE_COUNT: 2,
   /** Number of turns Pin Down stuns a target. */
   PIN_DOWN_STUN_TURNS: 1,
   /** Preventive Strike shots per siege unit and enemy turn. */

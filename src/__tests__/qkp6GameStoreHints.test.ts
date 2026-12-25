@@ -213,7 +213,7 @@ describe('QKP6 committed spell hints', () => {
     useGameStore.getState().castSpell(first);
     expect(useGameStore.getState().pendingMagePortalFirstPos).toEqual(first);
     expect(trigger).not.toHaveBeenCalled();
-    useGameStore.getState().castSpell({ x: 6, y: 63 });
+    useGameStore.getState().castSpell({ x: 0, y: 0 });
     expect(trigger).not.toHaveBeenCalled();
     expect(Object.keys(useGameStore.getState().portals)).toHaveLength(0);
     useGameStore.getState().castSpell(second);

@@ -240,7 +240,6 @@ const SPELL_TARGET_REASONS: Record<string, TextRef> = {
   FROSTCRAFT_TERRAIN: { key: 'reason.spell.frostcraftTerrain' },
   OCCUPIED: { key: 'reason.spell.occupied' },
   PORTAL_BLOCKED: { key: 'reason.spell.portalBlocked' },
-  PORTAL_WRONG_ROW: { key: 'reason.spell.portalWrongRow' },
   CORRUPTED_QORK_SPAWN: { key: 'reason.spell.corruptedQorkSpawn' },
   CRYSTALLIZE_TERRAIN: { key: 'reason.spell.crystallizeTerrain' },
 } as const;
@@ -449,7 +448,6 @@ export function getValidSpellTargets(
       const first = state.pendingMagePortalFirstPos;
       const targets: Position[] = [];
       for (let y = 0; y < state.grid.length; y++) {
-        if (first && y !== first.y) continue;
         for (let x = 0; x < state.grid[y].length; x++) {
           const pos = { x, y };
           if (first && first.x === x && first.y === y) continue;
@@ -843,10 +841,6 @@ export function explainInvalidSpellTarget(
       const first = state.pendingMagePortalFirstPos;
       if (first && first.x === pos.x && first.y === pos.y) {
         return SPELL_TARGET_REASONS.PORTAL_BLOCKED;
-      }
-      if (first && pos.y !== first.y
-        && isTileInSpellRange(state, mage, pos, range)) {
-        return SPELL_TARGET_REASONS.PORTAL_WRONG_ROW;
       }
       if (isTileInSpellRange(state, mage, pos, range) && !isValidMagePortalEndpoint(state, mage, pos)) {
         return SPELL_TARGET_REASONS.PORTAL_BLOCKED;
@@ -2096,7 +2090,8 @@ export function castSpell(
       state.pendingMagePortalFirstPos = { ...targetPosition };
       return false;
     }
-    if (targetPosition.y !== first.y || !isValidMagePortalEndpoint(state, mage, first)
+    if ((targetPosition.x === first.x && targetPosition.y === first.y)
+      || !isValidMagePortalEndpoint(state, mage, first)
       || !isValidMagePortalEndpoint(state, mage, targetPosition)) return false;
     const created = castMagePortalPair(state, mageId, first, targetPosition, outEvents);
     if (created) {

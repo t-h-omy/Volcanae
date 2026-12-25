@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.13 - Portals and Riders
+
+Mage Portal endpoints can now be on different rows. Riders have Hit and Run from the start, with old saves normalized without refunds. Crystal Lightning regression tests now compare configurable spell damage without pinning its balance.
+
 ### v0.139.12 - Blood Rush recruits
 
 Blood Rush now grants newly recruited units only the donor's transferable actions, without unlocking their other actions or changing ordinary recipients.

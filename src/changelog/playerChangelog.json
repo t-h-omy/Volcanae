@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.13",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Portals and Riders",
+    "text": "Mage Portals can now link different rows, and Riders can reposition after attacking without research."
+  },
+  {
     "version": "0.139.12",
     "date": "2026-12-25",
     "category": "changed",

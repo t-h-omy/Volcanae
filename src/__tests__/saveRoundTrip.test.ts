@@ -14,16 +14,47 @@ import {
   listSlots,
   saveSeenHintsForSlot,
 } from '../saveSystem';
-import { BuildingType, DestroyBehavior, UnitType } from '../types';
+import { BuildingType, DestroyBehavior, UnitTag, UnitType } from '../types';
 import { MARKET, SAVE, UNIT_DEFINITIONS } from '../gameConfig';
 import type { GameState } from '../types';
 import { getRemainingActions } from '../unitActions';
+import { ABILITIES } from '../../config/abilities';
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
 });
 
 describe('saveSlot round-trip', () => {
+  it('normalizes legacy Rider tags and obsolete Hit and Run research without refunding crystals', async () => {
+    const state = generateInitialGameState();
+    const rider = Object.values(state.units).find((unit) => unit.faction === 'PLAYER')!;
+    rider.type = UnitType.RIDER;
+    rider.tags = UNIT_DEFINITIONS[UnitType.RIDER].tags.filter((tag) => tag !== UnitTag.HIT_AND_RUN);
+    rider.stats.defense = UNIT_DEFINITIONS[UnitType.RIDER].defense - ABILITIES.HIT_AND_RUN_DEFENSE_MOD;
+    const taggedRider = structuredClone(rider);
+    taggedRider.id = 'legacy-tagged-rider';
+    taggedRider.tags.push(UnitTag.HIT_AND_RUN);
+    taggedRider.stats.defense = UNIT_DEFINITIONS[UnitType.RIDER].defense;
+    state.units[taggedRider.id] = taggedRider;
+    (state.techNodes as Record<string, { id: string; unlocked: boolean }>).HIT_AND_RUN = {
+      id: 'HIT_AND_RUN',
+      unlocked: true,
+    };
+    const crystalsBefore = state.arcaneCrystals;
+    const techCountBefore = state.gameStats.techsUnlocked;
+
+    await saveSlotStrict({ id: 'legacy_rider', name: 'Legacy Riders', state });
+    const loaded = await loadSlot('legacy_rider');
+
+    expect(loaded?.units[rider.id].tags).toContain(UnitTag.HIT_AND_RUN);
+    expect(loaded?.units[rider.id].stats.defense).toBe(UNIT_DEFINITIONS[UnitType.RIDER].defense);
+    expect(loaded?.units[taggedRider.id].tags).toContain(UnitTag.HIT_AND_RUN);
+    expect(loaded?.units[taggedRider.id].stats.defense).toBe(UNIT_DEFINITIONS[UnitType.RIDER].defense);
+    expect(loaded?.techNodes).not.toHaveProperty('HIT_AND_RUN');
+    expect(loaded?.arcaneCrystals).toBe(crystalsBefore);
+    expect(loaded?.gameStats.techsUnlocked).toBe(techCountBefore);
+  });
+
   it('persists the full state even when the object carries action functions', async () => {
     const base = generateInitialGameState();
     const laterTurn = { ...base, turn: 50 } as GameState & Record<string, unknown>;

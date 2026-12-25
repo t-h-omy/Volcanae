@@ -140,7 +140,7 @@ Spells are unlocked individually through the tech tree. The selected Mage's spel
 | ☠️ Grave Trap | Turn a Gravestone into a trap, even under a unit. It stuns the next enemy to enter and nearby enemies in its area. An enemy already standing on it triggers it at the start of the enemy turn. It bursts and stuns every affected enemy at once. Alert units show their immunity. |
 | 💥 Explode | Sacrifice a player unit to deal damage based on its current HP to each adjacent enemy. Units that leave a Gravestone on death still leave one. Brandmarked units cannot be sacrificed. |
 | 💎 Crystal Tower | Sacrifice the Mage to erect a permanent Crystal Tower on its tile |
-| 🌀 Portal | Create a permanent bidirectional portal pair on the same row; units of any faction can enter either endpoint |
+| 🌀 Portal | Create a permanent bidirectional portal pair on any two distinct empty tiles within Mage range; units of any faction can enter either endpoint |
 
 Eligible units killed by Emberling explosions leave Gravestones on valid tiles. New Gravestones appear with a brief wisp and dust effect. Loaded Gravestones do not replay the effect. Enemies standing on player Gravestones lose DEF, and units raised from them rise from the ground.
 
