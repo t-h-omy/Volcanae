@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 import { ANIMATION } from '../../config/animation';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
@@ -7,6 +7,7 @@ import { canUnitCapture, canUnitTrade, getRemainingActions } from '../unitAction
 import { generateInitialGameState } from '../mapGenerator';
 import { createMarket } from '../marketSystem';
 import { useGameStore } from '../gameStore';
+import { useMarketPanelStore } from '../marketPanelStore';
 import { useCombatAnimationStore } from '../combatAnimationStore';
 import { useShockwaveStore } from '../shockwaveStore';
 import { BuildingType, Faction, GamePhase, SpellId, TileStatus, TileType, UnitTag, UnitType } from '../types';
@@ -97,6 +98,11 @@ beforeEach(() => {
     tileVfx: [],
   });
   useShockwaveStore.setState({ shockwaves: [] });
+});
+
+afterEach(() => {
+  useGameStore.setState(generateInitialGameState());
+  useMarketPanelStore.getState().closePanel();
 });
 
 describe('Brandmarked sacrifice targets', () => {
@@ -398,6 +404,26 @@ describe('Blood Rush', () => {
     expect(after.units[tradedMage.id]?.hasTradedThisTurn).toBe(true);
     expect(after.units[tradedMage.id]?.spellsCastThisTurn).toBe(0);
     expect(canUnitCast(after.units[tradedMage.id]!, after)).toBe(false);
+    expect(after.units[summoned.id]?.hasTradedThisTurn).toBe(true);
+    expect(after.units[mech.id]?.hasTradedThisTurn).toBe(true);
+  });
+
+  it('keeps trade spent for SUMMONED and MECH recipients and preserves same-turn arrival restrictions', () => {
+    const caster = makeUnit('caster', UnitType.EMBER_CULTIST, { x: 4, y: 4 });
+    const donor = makeTradeOnlyDonor();
+    const arrived = makeUnit('arrived-recipient', UnitType.GUARD, { x: 6, y: 5 });
+    arrived.hasTradedThisTurn = true;
+    arrived.lastMovedTurn = 1;
+    const summoned = makeUnit('summoned-recipient', UnitType.GUARD, { x: 5, y: 4 }, [UnitTag.SUMMONED]);
+    summoned.hasTradedThisTurn = true;
+    const mech = makeUnit('mech-recipient', UnitType.GUARD, { x: 6, y: 4 }, [UnitTag.MECH]);
+    mech.hasTradedThisTurn = true;
+    const state = makeState([caster, donor, arrived, summoned, mech]);
+    const after = cast(state, donor);
+
+    expect(after.units[arrived.id]?.hasTradedThisTurn).toBe(false);
+    expect(after.units[arrived.id]?.lastMovedTurn).toBe(state.turn);
+    expect(canUnitTrade(after.units[arrived.id]!, after.turn)).toBe(false);
     expect(after.units[summoned.id]?.hasTradedThisTurn).toBe(true);
     expect(after.units[mech.id]?.hasTradedThisTurn).toBe(true);
   });
