@@ -23,6 +23,8 @@ The playfield is framed by an impassable Basalt Wall left and right, and the cam
 Fog clouds retreat as tiles are revealed.
 Lava advances as a flowing front, then engulfs buildings and units before they disappear beneath it.
 
+Strongholds reveal more nearby tiles. Revealed ruins and empty forests or mountains can be selected for building guidance, and tapping outside the grid clears the current selection. **Next Unit** cycles actionable units independently of the selected unit and keeps its place across turns.
+
 Tile statuses also tint forest, mountain, building and ruin sprites on affected tiles.
 
 ## Features

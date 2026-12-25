@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.14",
+    "date": "2026-12-25",
+    "category": "changed",
+    "title": "Scouting and selection",
+    "text": "Strongholds reveal more of the map, terrain offers building guidance, tapping outside clears selection, and Next Unit keeps its place across turns."
+  },
+  {
     "version": "0.139.13",
     "date": "2026-12-25",
     "category": "changed",

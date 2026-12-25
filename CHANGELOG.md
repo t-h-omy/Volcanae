@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.14 - Scouting and selection
+
+Strongholds reveal more of the map, revealed terrain offers building guidance, and Next Unit keeps its place across selection changes and turns.
+
 ### v0.139.13 - Portals and Riders
 
 Mage Portal endpoints can now be on different rows. Riders have Hit and Run from the start, with old saves normalized without refunds. Crystal Lightning regression tests now compare configurable spell damage without pinning its balance.
