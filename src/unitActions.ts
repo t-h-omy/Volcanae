@@ -199,15 +199,34 @@ export function getActionablePlayerUnits(state: GameState | Draft<GameState>): U
       || a.id.localeCompare(b.id));
 }
 
-/** Returns the next eligible unit after the current selection, wrapping at the end. */
+export interface ActionableUnitCursor {
+  unitId: string;
+  position: Unit['position'];
+}
+
+/** Returns the next eligible unit after a saved cycle cursor, wrapping at the end. */
 export function getNextActionablePlayerUnit(
   state: GameState | Draft<GameState>,
-  selectedUnitId: string | null,
+  cursor: ActionableUnitCursor | string | null,
 ): Unit | null {
   const units = getActionablePlayerUnits(state);
   if (units.length === 0) return null;
-  const selectedIndex = units.findIndex((unit) => unit.id === selectedUnitId);
-  return units[(selectedIndex + 1) % units.length];
+  if (cursor === null) return units[0];
+
+  const unitId = typeof cursor === 'string' ? cursor : cursor.unitId;
+  const currentUnit = state.units[unitId];
+  const position = currentUnit?.position ?? (typeof cursor === 'string' ? null : cursor.position);
+  if (!position) return units[0];
+
+  const nextUnit = units.find((unit) =>
+    unit.position.y > position.y
+    || (unit.position.y === position.y && unit.position.x > position.x)
+    || (
+      unit.position.y === position.y
+      && unit.position.x === position.x
+      && unit.id.localeCompare(unitId) > 0
+    ));
+  return nextUnit ?? units[0];
 }
 
 // ── HELPER ───────────────────────────────────────────────────────────────────

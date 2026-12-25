@@ -40,6 +40,7 @@ import {
 import { checkGameConditions } from './gameConditions';
 import { useFloaterStore } from './floaterStore';
 import { useAnimationStore } from './animationStore';
+import { useNextUnitCursorStore } from './nextUnitCursorStore';
 import { useCombatAnimationStore } from './combatAnimationStore';
 import { playGravestoneRise, playUnitRise, resolveUnitPresentationPosition } from './unitPresentation';
 import { useCaveScreamsStore } from './caveScreamsStore';
@@ -1742,6 +1743,7 @@ export const useGameStore = create<GameStore>()(
     initNewGame: (difficulty: Difficulty) => {
       // Legacy path retained for HUD difficulty change; creates an in-memory
       // game only (no IDB slot). Callers in the main menu should use newGameInSlot.
+      useNextUnitCursorStore.getState().reset();
       const initialState = generateInitialGameState(difficulty);
       set((state) => {
         Object.assign(state, initialState);
@@ -1753,6 +1755,7 @@ export const useGameStore = create<GameStore>()(
 
     newGameInSlot: async (name: string, difficulty: Difficulty) => {
       const id = generateId('slot');
+      useNextUnitCursorStore.getState().reset();
       // Build the full initial state as a pure GameState (no Zustand action
       // methods) using produce() so it can be safely serialized by IDB's
       // structured-clone algorithm.  Passing useGameStore.getState() would
@@ -1789,6 +1792,9 @@ export const useGameStore = create<GameStore>()(
     loadIntoGame: async (id: string) => {
       const loaded = await loadSlot(id);
       if (!loaded) return;
+      if (useMenuStore.getState().activeSaveId !== id) {
+        useNextUnitCursorStore.getState().reset();
+      }
       const checkpoint = await getSlotCheckpoint(id);
       await deleteTurnsAfter(
         id,

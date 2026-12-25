@@ -182,6 +182,7 @@ export default function GridRenderer() {
   const selectedTilePos = useGameStore((s) => s.selectedTilePos);
   const turn = useGameStore((s) => s.turn);
   const isAnimating = useAnimationStore((s) => s.isAnimating);
+  const cameraTargetRevision = useAnimationStore((s) => s.cameraTargetRevision);
   const [tauntGuidanceVisible, setTauntGuidanceVisible] = useState(false);
   const [tauntGuidanceEpoch, setTauntGuidanceEpoch] = useState(0);
   const tauntGuidanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -404,7 +405,7 @@ export default function GridRenderer() {
   useLayoutEffect(() => {
     const viewportEl = viewportRef.current;
     if (!viewportEl) return;
-    const nextKey = { target: cameraTarget, tileSize };
+    const nextKey = { target: cameraTarget, tileSize, requestRevision: cameraTargetRevision };
     const previousKey = lastCameraTargetRef.current;
     lastCameraTargetRef.current = nextKey;
     if (!shouldRecenterCamera(previousKey, nextKey, useAnimationStore.getState().isAnimating)) return;
@@ -420,7 +421,7 @@ export default function GridRenderer() {
       y: viewportH / 2 - (cameraTarget.y * tileSize + tileSize / 2) * currentZoom,
     }, currentZoom);
     if (isInitialPlacement) initialCameraOffsetRef.current = nextOffset;
-  }, [cameraTarget, tileSize, borderPx, overviewZoom, moveCamera]);
+  }, [cameraTarget, cameraTargetRevision, tileSize, borderPx, overviewZoom, moveCamera]);
 
   // ── Pan / Drag handlers ──
   // On desktop: drag is activated only while RMB is held.

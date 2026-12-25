@@ -4,6 +4,7 @@ import HUD_CSS from '../components/HUD.css?raw';
 import { generateInitialGameState } from '../mapGenerator';
 import { applySpawnActionFlags, getActionablePlayerUnits, getNextActionablePlayerUnit } from '../unitActions';
 import { MAGE, UNIT_DEFINITIONS } from '../gameConfig';
+import { useNextUnitCursorStore } from '../nextUnitCursorStore';
 import { BuildingType, Faction, GamePhase, TileType, UnitTag, UnitType } from '../types';
 import type { Building, GameState, Unit } from '../types';
 
@@ -258,6 +259,40 @@ describe('remaining-action selector', () => {
     expect(getNextActionablePlayerUnit(single, 'only')?.id).toBe('only');
   });
 
+  it('advances from a stored cursor through exhaustion, removal, movement, and turn changes', () => {
+    const exhausted = makeState();
+    makeUnit(exhausted, 'east', UnitType.SWORDSMAN, 7, 4);
+    const previous = makeUnit(exhausted, 'west-z', UnitType.ARCHER, 3, 4, {
+      hasMovedThisTurn: true,
+      hasAttackedThisTurn: true,
+    });
+    makeUnit(exhausted, 'west-a', UnitType.ARCHER, 3, 4);
+    makeEnemy(exhausted, 'target', 4, 4);
+    makeUnit(exhausted, 'south', UnitType.SWORDSMAN, 1, 8);
+    const cursor = { unitId: previous.id, position: { ...previous.position } };
+
+    expect(getNextActionablePlayerUnit(exhausted, cursor)?.id).toBe('east');
+    exhausted.turn += 1;
+    previous.hasMovedThisTurn = false;
+    previous.hasAttackedThisTurn = false;
+    expect(getNextActionablePlayerUnit(exhausted, cursor)?.id).toBe('east');
+
+    const removed = makeState();
+    makeUnit(removed, 'east', UnitType.SWORDSMAN, 7, 4);
+    makeUnit(removed, 'west-a', UnitType.ARCHER, 3, 4);
+    makeEnemy(removed, 'target', 4, 4);
+    expect(getNextActionablePlayerUnit(removed, cursor)?.id).toBe('east');
+
+    const moved = makeState();
+    makeUnit(moved, 'east', UnitType.SWORDSMAN, 7, 4);
+    const movingCursor = makeUnit(moved, 'west-z', UnitType.ARCHER, 3, 4);
+    makeUnit(moved, 'west-a', UnitType.ARCHER, 3, 4);
+    makeEnemy(moved, 'target', 4, 4);
+    makeUnit(moved, 'south', UnitType.SWORDSMAN, 1, 8);
+    movingCursor.position = { x: 1, y: 12 };
+    expect(getNextActionablePlayerUnit(moved, cursor)?.id).toBe('west-a');
+  });
+
   it('does not count enemies or non-player turns and exposes the stable HUD control contract', () => {
     const state = makeState();
     makeEnemy(state, 'enemy', 4, 4);
@@ -271,6 +306,11 @@ describe('remaining-action selector', () => {
     expect(bottomBar).toContain('onClick={endPlayerTurn}');
     expect(bottomBar).toContain('selectUnit(nextUnit.id)');
     expect(bottomBar).toContain('setCameraTarget(nextUnit.position)');
+    expect(bottomBar).toContain('useNextUnitCursorStore.getState().cursor');
+    expect(bottomBar).toContain('useNextUnitCursorStore.getState().setCursor');
+    expect(bottomBar).toContain('gameState.phase !== GamePhase.PLAYER_TURN');
+    expect(bottomBar).toContain('useAnimationStore.getState().isAnimating');
+    expect(bottomBar).toContain('useHintStore.getState().activeHintId');
     expect(bottomBar).toContain('!isAnimating && !isHintBlocking');
     expect(HUD_CSS).toContain('grid-template-columns: 3fr 2fr');
     expect(HUD_CSS).toContain('grid-template-columns: 2fr 3fr');

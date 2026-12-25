@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { BACK_PRIORITY } from '../backNavigation';
 import { useBackDismiss } from '../useBackDismiss';
 import { useGameStore } from '../gameStore';
+import { useNextUnitCursorStore } from '../nextUnitCursorStore';
 import { useMenuStore } from '../menuStore';
 import { useAnimationStore } from '../animationStore';
 import { useDevOptionsStore } from '../devOptionsStore';
@@ -3898,11 +3899,25 @@ function BottomBar({ onOpenTechTreeAt }: { onOpenTechTreeAt: (techId: TechId) =>
     }
   }, [selectedUnitId, captureTargetId, captureBuilding]);
   const handleNextUnit = useCallback(() => {
-    const nextUnit = getNextActionablePlayerUnit(useGameStore.getState(), selectedUnitId);
+    const gameState = useGameStore.getState();
+    if (
+      gameState.phase !== GamePhase.PLAYER_TURN
+      || useAnimationStore.getState().isAnimating
+      || useHintStore.getState().activeHintId !== null
+      || useCaveScreamsStore.getState().tilePos !== null
+    ) return;
+    const nextUnit = getNextActionablePlayerUnit(
+      gameState,
+      useNextUnitCursorStore.getState().cursor,
+    );
     if (!nextUnit) return;
-    useGameStore.getState().selectUnit(nextUnit.id);
+    useNextUnitCursorStore.getState().setCursor({
+      unitId: nextUnit.id,
+      position: { ...nextUnit.position },
+    });
+    gameState.selectUnit(nextUnit.id);
     useAnimationStore.getState().setCameraTarget(nextUnit.position);
-  }, [selectedUnitId]);
+  }, []);
 
   // Preview eligibility is separate from authoritative construction legality.
   const showConstruction = useGameStore((s) => {

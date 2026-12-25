@@ -23,6 +23,7 @@ export interface CameraOverscroll {
 export interface CameraRecenterKey {
   target: Position;
   tileSize: number;
+  requestRevision?: number;
 }
 
 function clampAxis(
@@ -60,5 +61,6 @@ export function shouldRecenterCamera(
   isAnimating: boolean,
 ): boolean {
   if (!previous || isAnimating) return true;
+  if (previous.requestRevision !== next.requestRevision) return true;
   return previous.target !== next.target || previous.tileSize !== next.tileSize;
 }

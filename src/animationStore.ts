@@ -32,6 +32,9 @@ interface AnimationState {
   /** Camera target — the grid position the viewport should center on */
   cameraTarget: Position;
 
+  /** Monotonic revision for explicit camera focus requests, including same-position targets */
+  cameraTargetRevision: number;
+
   /** Duration for the next camera-target transition */
   cameraMoveDurationMs: number;
 
@@ -75,6 +78,7 @@ export const useAnimationStore = create<AnimationStore>((set, get) => ({
     x: Math.floor(MAP.GRID_WIDTH / 2),
     y: MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 - Math.floor(MAP.ZONE_HEIGHT / 2),
   },
+  cameraTargetRevision: 0,
   cameraMoveDurationMs: ANIMATION.CAMERA_MOVE_DURATION_MS,
   resonanceOverview: false,
   isAnimating: false,
@@ -98,7 +102,11 @@ export const useAnimationStore = create<AnimationStore>((set, get) => ({
   },
 
   setCameraTarget: (pos, durationMs = ANIMATION.CAMERA_MOVE_DURATION_MS) => {
-    set({ cameraTarget: pos, cameraMoveDurationMs: durationMs });
+    set((state) => ({
+      cameraTarget: pos,
+      cameraMoveDurationMs: durationMs,
+      cameraTargetRevision: state.cameraTargetRevision + 1,
+    }));
   },
 
   setIsAnimating: (v) => {
