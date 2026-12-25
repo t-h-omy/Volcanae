@@ -594,6 +594,8 @@ describe('enemy capture objectives', () => {
       },
     ];
     let captureRankedFirst = 0;
+    let strongholdRankedFirst = 0;
+    let otherBuildingRankedFirst = 0;
 
     for (const scenario of scenarios) {
       const builder = makeUnit(UnitType.LAVA_GRUNT, scenario.unitPosition, Faction.ENEMY);
@@ -610,11 +612,21 @@ describe('enemy capture objectives', () => {
       if (
         ranked[0]?.type === 'MOVE_TO_PLAYER_BUILDING'
         && ranked[0].targetBuildingId === expectedBuilding.id
-      ) captureRankedFirst++;
+      ) {
+        captureRankedFirst++;
+        if (expectedBuilding.type === BuildingType.STRONGHOLD) strongholdRankedFirst++;
+        else otherBuildingRankedFirst++;
+      }
     }
 
+    const strongholdCount = scenarios.filter(scenario =>
+      scenario.buildings[scenario.expectedBuildingIndex].type === BuildingType.STRONGHOLD,
+    ).length;
+    const otherBuildingCount = scenarios.length - strongholdCount;
     expect(captureRankedFirst).toBe(scenarios.length);
     expect(captureRankedFirst / scenarios.length).toBeGreaterThan(0.5);
+    expect(strongholdRankedFirst).toBe(strongholdCount);
+    expect(otherBuildingRankedFirst).toBe(otherBuildingCount);
   });
 
   it('does not approach an occupied or unreachable target and lets an immediate kill take priority', () => {
@@ -644,8 +656,10 @@ describe('enemy capture objectives', () => {
 
   it('moves onto a cave this turn and waits until the next turn to capture it', () => {
     const builder = makeUnit(UnitType.LAVA_GRUNT, { x: 3, y: 5 }, Faction.ENEMY);
+    const drake = makeUnit(UnitType.CRYSTAL_DRAKE, { x: 8, y: 10 });
     const cave = makeCave({ x: 4, y: 5 });
-    const result = runEnemyTurn(makeState([builder], [cave]));
+    drake.roostBuildingId = cave.id;
+    const result = runEnemyTurn(makeState([builder, drake], [cave]));
 
     expect(result.finalState.units[builder.id].position).toEqual(cave.position);
     expect(result.finalState.buildings[cave.id].faction).toBe(Faction.PLAYER);
@@ -659,5 +673,33 @@ describe('enemy capture objectives', () => {
       units: { ...result.finalState.units, [builder.id]: nextTurnBuilder },
     };
     expect(computeUnitAiScores(nextTurnState, builder.id)[0]?.type).toBe('CAPTURE_BUILDING');
+    const captureResult = runEnemyTurn(nextTurnState);
+    expect(captureResult.finalState.buildings[cave.id]).toBeUndefined();
+    expect(captureResult.events.some(event =>
+      event.type === 'BUILDING_CAPTURE' && event.buildingId === cave.id,
+    )).toBe(true);
+    expect(captureResult.finalState.units[drake.id]).toBeUndefined();
+    const captureIndex = captureResult.events.findIndex(event =>
+      event.type === 'BUILDING_CAPTURE' && event.buildingId === cave.id,
+    );
+    const drakeDeathIndex = captureResult.events.findIndex(event =>
+      event.type === 'UNIT_DEATH' && event.unitId === drake.id,
+    );
+    expect(captureResult.events[drakeDeathIndex]).toMatchObject({
+      type: 'UNIT_DEATH',
+      lostRoostBuildingType: BuildingType.CRYSTAL_CAVE,
+    });
+    expect(captureIndex).toBeLessThan(drakeDeathIndex);
+  });
+
+  it('ranks a legal Stronghold completion ahead of approach and incidental actions', () => {
+    const stronghold = makePlayerBuilding(BuildingType.STRONGHOLD, { x: 4, y: 5 });
+    const builder = makeUnit(UnitType.LAVA_GRUNT, stronghold.position, Faction.ENEMY);
+    const ranked = computeUnitAiScores(makeState([builder], [stronghold]), builder.id, true);
+
+    expect(ranked[0]).toMatchObject({
+      type: 'CAPTURE_BUILDING',
+      targetBuildingId: stronghold.id,
+    });
   });
 });

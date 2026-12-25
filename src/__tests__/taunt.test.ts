@@ -379,12 +379,19 @@ describe('Taunt building attacks', () => {
     expect(getBuildingAttackableUnitTargets(tower, state.units, state.grid).map(unit => unit.id))
       .toEqual([taunt.id]);
 
-    useGameStore.setState(state as unknown as ReturnType<typeof useGameStore.getState>);
-    const ordinaryHp = useGameStore.getState().units[ordinary.id].stats.currentHp;
-    useGameStore.getState().buildingAttackUnit(tower.id, ordinary.id);
-    expect(useGameStore.getState().units[ordinary.id].stats.currentHp).toBe(ordinaryHp);
-    expect(useGameStore.getState().buildings[tower.id].hasAttackedThisTurn).toBe(false);
-    useGameStore.setState(useGameStore.getInitialState(), true);
+    try {
+      useGameStore.setState(state as unknown as ReturnType<typeof useGameStore.getState>);
+      const ordinaryHp = useGameStore.getState().units[ordinary.id].stats.currentHp;
+      useGameStore.getState().buildingAttackUnit(tower.id, ordinary.id);
+      expect(useGameStore.getState().units[ordinary.id].stats.currentHp).toBe(ordinaryHp);
+      expect(useGameStore.getState().buildings[tower.id].hasAttackedThisTurn).toBe(false);
+
+      const tauntHp = useGameStore.getState().units[taunt.id].stats.currentHp;
+      useGameStore.getState().buildingAttackUnit(tower.id, taunt.id);
+      expect(useGameStore.getState().units[taunt.id].stats.currentHp).toBeLessThan(tauntHp);
+    } finally {
+      useGameStore.setState(useGameStore.getInitialState(), true);
+    }
   });
 
   it('makes enemy Towers choose a legal Taunt target over an easier kill', () => {

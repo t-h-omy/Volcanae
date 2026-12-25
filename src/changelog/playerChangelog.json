@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.16",
+    "date": "2026-12-25",
+    "category": "fixed",
+    "title": "Enemy tactics",
+    "text": "Enemy units pursue captures more effectively, Emberlings use their full movement, and Towers and Magma Spyrs respect Taunt."
+  },
+  {
     "version": "0.139.15",
     "date": "2026-12-25",
     "category": "changed",

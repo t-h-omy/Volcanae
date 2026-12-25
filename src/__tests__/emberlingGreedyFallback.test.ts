@@ -17,8 +17,8 @@ import { describe, it, expect } from 'vitest';
 import { runEnemyTurn } from '../enemySystem';
 import { AI_ROW_COLUMNS, getActionCode, getOutcomeBitMask } from '../aiTrace';
 import { MAP, UNIT_DEFINITIONS } from '../gameConfig';
-import { Faction, TileType, UnitTag, UnitType } from '../types';
-import type { GameState, GameStats, Tile, Unit } from '../types';
+import { BuildingType, Faction, TileType, UnitTag, UnitType } from '../types';
+import type { Building, GameState, GameStats, Tile, Unit } from '../types';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -96,14 +96,19 @@ function makeState(
   units: Unit[],
   gridMutator?: (grid: Tile[][]) => void,
   lavaFrontRow = 20,
+  buildings: Building[] = [],
 ): GameState {
   const unitsMap: Record<string, Unit> = {};
   for (const u of units) unitsMap[u.id] = u;
+  const buildingsMap = Object.fromEntries(buildings.map(building => [building.id, building]));
   const grid = makeGrid(units.map(u => ({ id: u.id, x: u.position.x, y: u.position.y })));
   gridMutator?.(grid);
+  for (const building of buildings) {
+    grid[building.position.y][building.position.x].buildingId = building.id;
+  }
   return {
     units: unitsMap,
-    buildings: {},
+    buildings: buildingsMap,
     grid,
     techFlags: [],
     gameStats: makeGameStats(),
@@ -140,6 +145,16 @@ function makeState(
     portals: {},
     phase: 'PLAYER_TURN',
   } as unknown as GameState;
+}
+
+function makeBridge(x: number, y: number): Building {
+  return {
+    id: nextId('bridge'),
+    type: BuildingType.BRIDGE,
+    position: { x, y },
+    combatStats: null,
+    bridgeOrientation: 'NS',
+  } as Building;
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -279,6 +294,83 @@ describe('VF-10 — Emberling greedy fallback when BFS finds no path', () => {
     const { finalState } = runEnemyTurn(makeState([ember], undefined, 20));
 
     expect(finalState.units[emberId]?.position.y).toBe(ember.position.y + budget);
+  });
+
+  it('uses two greedy fallback steps before a closed canyon barrier', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const { finalState, events } = runEnemyTurn(makeState([ember], grid => {
+      for (let x = 0; x < MAP.GRID_WIDTH; x++) {
+        grid[11][x].terrainType = TileType.CANYON;
+      }
+    }));
+
+    expect(finalState.units[emberId]?.position.y).toBe(ember.position.y + ember.stats.moveRange);
+    expect(events.filter(event => event.type === 'ENEMY_MOVE' && event.unitId === emberId))
+      .toHaveLength(ember.stats.moveRange);
+  });
+
+  it('routes around an open gap in a canyon barrier', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const { finalState, events } = runEnemyTurn(makeState([ember], grid => {
+      for (let x = 0; x < MAP.GRID_WIDTH; x++) {
+        if (x !== 5) grid[9][x].terrainType = TileType.CANYON;
+      }
+    }));
+
+    expect(finalState.units[emberId]?.position.y).toBe(ember.position.y + ember.stats.moveRange);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'ENEMY_MOVE',
+      unitId: emberId,
+      to: { x: 5, y: 9 },
+    }));
+  });
+
+  it('continues across a north-south bridge through canyon terrain', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const bridge = makeBridge(4, 9);
+    const { finalState, events } = runEnemyTurn(makeState([ember], grid => {
+      for (let x = 0; x < MAP.GRID_WIDTH; x++) {
+        grid[9][x].terrainType = TileType.CANYON;
+      }
+      grid[9][4].terrainType = TileType.CANYON;
+    }, 20, [bridge]));
+
+    expect(finalState.units[emberId]?.position.y).toBeGreaterThan(ember.position.y);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'ENEMY_MOVE',
+      unitId: emberId,
+      to: { x: 4, y: 9 },
+    }));
+  });
+
+  it('treats a zone lockout as a movement shortfall and explodes beside a player', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4,
+      MAP.GRID_HEIGHT - MAP.LAVA_BUFFER_ROWS - 1 - MAP.ZONE_HEIGHT);
+    const player = makeUnit(nextId('player'), UnitType.SWORDSMAN, Faction.PLAYER, 5, ember.position.y);
+    const state = makeState([ember, player], undefined, MAP.GRID_HEIGHT);
+    state.zoneLockoutUntilTurn = { 1: state.turn + 1 };
+
+    const { finalState, events } = runEnemyTurn(state);
+
+    expect(finalState.units[emberId]).toBeUndefined();
+    expect(events.some(event => event.type === 'EXPLOSION' && event.unitId === emberId)).toBe(true);
+    expect(events.some(event => event.type === 'ENEMY_MOVE' && event.unitId === emberId)).toBe(false);
+  });
+
+  it('terminates movement immediately when it sacrifices into adjacent lava', () => {
+    const emberId = nextId('ember');
+    const ember = makeUnit(emberId, UnitType.EMBERLING, Faction.ENEMY, 4, 8);
+    const { finalState, events } = runEnemyTurn(makeState([ember], grid => {
+      grid[9][4].isLava = true;
+    }, 9));
+
+    expect(finalState.units[emberId]).toBeUndefined();
+    expect(events.filter(event => event.type === 'ENEMY_MOVE' && event.unitId === emberId)).toHaveLength(1);
+    expect(events.some(event => event.type === 'EMBER_LEVEL_UP' && event.source === 'EMBERLING_SACRIFICE')).toBe(true);
   });
 
   it('moves once, then explodes when blocked beside a player before using its budget', () => {

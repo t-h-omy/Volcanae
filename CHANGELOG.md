@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.16 - Enemy tactics
+
+Enemy units now value legal player-building capture objectives by route cost, Emberlings use their configured movement budget before exploding, Magma Spyr constructors remain on the build tile, and hostile Towers and Magma Spyrs respect Taunt.
+
 ### v0.139.15 - Mage and battle UI
 
 Mages now open unlocked spells from a compact, scrollable Spell Book, enemy XP synchronizes at each event boundary, and Amplification leash lines follow the nearest valid anchor.
