@@ -3742,6 +3742,7 @@
 
 .hud-spell-book-options {
   flex-direction: column;
+  flex-wrap: nowrap;
   max-height: 50vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3750,6 +3751,7 @@
 
 .hud-spell-book-entry {
   display: grid;
+  flex-shrink: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   width: 100%;
   text-align: left;

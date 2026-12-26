@@ -52,6 +52,9 @@ describe('Mage Spell Book UI contract', () => {
     expect(listRule).toContain('max-height: 215px');
     const fullListRuleStart = HUD_CSS.lastIndexOf('.hud-spell-book-options {');
     const fullListRule = HUD_CSS.slice(fullListRuleStart, HUD_CSS.indexOf('}', fullListRuleStart));
+    const entryRule = HUD_CSS.match(/\.hud-spell-book-entry \{([^}]*)\}/)?.[1] ?? '';
+    expect(fullListRule).toContain('flex-wrap: nowrap');
+    expect(entryRule).toContain('flex-shrink: 0');
     expect(fullListRule).toContain('overflow-y: auto');
     expect(fullListRule).toContain('overscroll-behavior: contain');
     expect(fullListRule).toContain('touch-action: pan-y');

@@ -118,7 +118,7 @@ Crystal Mages, Necromancers and Ember Cultists each cost 1 iron and 1 wood per t
 | Necromancer | Amplification, Transpose, Frostcraft, Rupture | Raise Skeleton, Grave Mark, Death's Door, Embalm, Summon Ghoul, Grave Trap, Ember Rot, Grave Blessing |
 | Ember Cultist | Amplification, Transpose, Frostcraft, Rupture | Brandmark Heal, Blood Frenzy, Emberbind, Corrupted Qork, Explode, Lava Mold, Blood Rush |
 
-Spells are unlocked individually through the tech tree. The selected Mage's compact Spell Book lists only spells it owns and has unlocked, with descriptions and costs shown when opened. Available spells include:
+Spells are unlocked individually through the tech tree. The selected Mage's compact Spell Book lists only spells it owns and has unlocked, with descriptions and costs shown when opened. Scroll the list to see more spells. Available spells include:
 
 | Spell | Effect |
 |-------|--------|
