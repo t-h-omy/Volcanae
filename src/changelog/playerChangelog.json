@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.139.18",
+    "date": "2026-12-26",
+    "category": "fixed",
+    "title": "Spell Book scrolling",
+    "text": "You can now scroll through all unlocked spells in a Mage's Spell Book."
+  },
+  {
     "version": "0.139.17",
     "date": "2026-12-25",
     "category": "changed",

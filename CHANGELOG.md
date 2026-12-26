@@ -1,5 +1,9 @@
 # Changelog
 
+### v0.139.18 - Spell Book scrolling
+
+The Spell Book now keeps unlocked spells in one vertically scrollable list so later entries remain accessible.
+
 ### v0.139.17 - Enemy siege limit
 
 Enemy Lava Siege recruitment now respects a simultaneous global limit while existing units remain in play.
